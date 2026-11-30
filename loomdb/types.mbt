@@ -34,6 +34,7 @@ pub(all) enum LoomError {
   UnknownEvent
   InvalidEvent
   ImportFailed
+  BoxExists
 }
 
 ///|
@@ -57,6 +58,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     UnknownEvent => "E_UNKNOWN_EVENT"
     InvalidEvent => "E_INVALID_EVENT"
     ImportFailed => "E_IMPORT_FAILED"
+    BoxExists => "E_BOX_EXISTS"
   }
 }
 
@@ -135,4 +137,15 @@ pub(all) struct MergeReport {
   added : Int32
   duplicates : Int32
   state_hash : String
+}
+
+///|
+pub(all) struct BoxInfo {
+  task_id : String
+  status : String
+}
+
+///|
+pub fn BoxInfo::display(self : BoxInfo) -> String {
+  self.task_id + " " + self.status
 }

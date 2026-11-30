@@ -10,6 +10,8 @@ pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
 pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
 
+pub fn new_store() -> Store
+
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
 
 // Errors
@@ -49,6 +51,12 @@ pub fn Box::snapshot(Self) -> String
 pub fn Box::state_hash(Self) -> String
 pub fn Box::task_id(Self) -> String
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
+
+pub(all) struct BoxInfo {
+  task_id : String
+  status : String
+}
+pub fn BoxInfo::display(Self) -> String
 
 pub(all) struct ContextPack {
   agent_id : String
@@ -137,6 +145,7 @@ pub(all) enum LoomError {
   UnknownEvent
   InvalidEvent
   ImportFailed
+  BoxExists
 }
 pub fn LoomError::code(Self) -> String
 
@@ -155,6 +164,18 @@ pub(all) struct ObservationView {
   summary : String
   task_id : String
 }
+
+pub struct Store {
+  boxes : Map[String, Box]
+  statuses : Map[String, String]
+}
+pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
+pub fn Store::box(Self, String) -> Box?
+pub fn Store::box_count(Self) -> Int32
+pub fn Store::create_box(Self, String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::has_box(Self, String) -> Bool
+pub fn Store::list_boxes(Self) -> Array[BoxInfo]
+pub fn Store::status(Self, String) -> String?
 
 // Type aliases
 

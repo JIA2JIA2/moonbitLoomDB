@@ -191,3 +191,35 @@ test "N-08 errors expose stable codes" {
   let import_error = @loomdb.import_box("not-a-snapshot", "agent:x").unwrap_err()
   assert_eq(import_error.code(), "E_IMPORT_FAILED")
 }
+
+///|
+test "list boxes shows task id and status" {
+  let store = @loomdb.new_store()
+  let issue42 = expect(store.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(issue42.put_fact("repo:loom", "buildTool", "pnpm"))
+  let issue43 = expect(store.create_box("issue-43", agent_id="agent:b"))
+  let _ = expect(issue43.set_task("issue-43", "status", "blocked"))
+  let _ = expect(store.archive_box("issue-43"))
+  assert_eq(store.box_count(), 2)
+  let infos = store.list_boxes()
+  assert_eq(infos.length(), 2)
+  assert_eq(infos[0].display(), "issue-42 active")
+  assert_eq(infos[1].display(), "issue-43 archived")
+  assert_true(store.has_box("issue-42"))
+  let reopened = match store.box("issue-42") {
+    Some(box) => box
+    None => abort("missing issue-42")
+  }
+  let context = expect(reopened.context("agent:a", "issue-42"))
+  assert_eq(context.facts.length(), 1)
+}
+
+///|
+test "store lifecycle errors use stable codes" {
+  let store = @loomdb.new_store()
+  let _ = expect(store.create_box("issue-42"))
+  let duplicate = store.create_box("issue-42").unwrap_err()
+  assert_eq(duplicate.code(), "E_BOX_EXISTS")
+  let missing = store.archive_box("issue-404").unwrap_err()
+  assert_eq(missing.code(), "E_TASK_NOT_FOUND")
+}
