@@ -30,13 +30,26 @@ fn sorted_events(events : Array[Event]) -> Array[Event] {
 ///|
 fn encode_kind(kind : EventKind) -> String {
   match kind {
-    FactSet(subject, predicate, object) =>
+    FactSet(subject, predicate, object, valid_from, valid_to) => {
+      let from = match valid_from {
+        Some(value) => escape_field(value)
+        None => ""
+      }
+      let to = match valid_to {
+        Some(value) => escape_field(value)
+        None => ""
+      }
       "fact|" +
       escape_field(subject) +
       "|" +
       escape_field(predicate) +
       "|" +
-      escape_field(object)
+      escape_field(object) +
+      "|" +
+      from +
+      "|" +
+      to
+    }
     FactRetracted(subject, predicate) =>
       "retract|" + escape_field(subject) + "|" + escape_field(predicate)
     TaskFieldSet(task_id, field, value) =>
@@ -247,7 +260,17 @@ fn Box::canonical(self : Box) -> String {
           "|" +
           escape_field(fact.event_id) +
           "|" +
-          (if fact.retracted { "1" } else { "0" })
+          (if fact.retracted { "1" } else { "0" }) +
+          "|" +
+          (match fact.valid_from {
+            Some(value) => escape_field(value)
+            None => ""
+          }) +
+          "|" +
+          (match fact.valid_to {
+            Some(value) => escape_field(value)
+            None => ""
+          })
       None => ()
     }
   }
@@ -375,14 +398,25 @@ fn event_json(event : Event) -> String {
     "\",\"clock\":" +
     event.clock.to_string()
   let body = match event.kind {
-    FactSet(subject, predicate, object) =>
+    FactSet(subject, predicate, object, valid_from, valid_to) => {
+      let from = match valid_from {
+        Some(value) => ",\"validFrom\":\"" + json_escape(value) + "\""
+        None => ""
+      }
+      let to = match valid_to {
+        Some(value) => ",\"validTo\":\"" + json_escape(value) + "\""
+        None => ""
+      }
       ",\"kind\":\"fact\",\"subject\":\"" +
       json_escape(subject) +
       "\",\"predicate\":\"" +
       json_escape(predicate) +
       "\",\"object\":\"" +
       json_escape(object) +
-      "\""
+      "\"" +
+      from +
+      to
+    }
     FactRetracted(subject, predicate) =>
       ",\"kind\":\"retract\",\"subject\":\"" +
       json_escape(subject) +

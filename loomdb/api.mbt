@@ -41,11 +41,25 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
   }
   let tag = tokens[offset]
   if tag == "fact" && tokens.length() >= offset + 4 {
+    let valid_from = if tokens.length() >= offset + 6 &&
+      !tokens[offset + 4].is_empty() {
+      Some(unescape_field(tokens[offset + 4]))
+    } else {
+      None
+    }
+    let valid_to = if tokens.length() >= offset + 6 &&
+      !tokens[offset + 5].is_empty() {
+      Some(unescape_field(tokens[offset + 5]))
+    } else {
+      None
+    }
     Some(
       FactSet(
         unescape_field(tokens[offset + 1]),
         unescape_field(tokens[offset + 2]),
         unescape_field(tokens[offset + 3]),
+        valid_from,
+        valid_to,
       ),
     )
   } else if tag == "retract" && tokens.length() >= offset + 3 {
@@ -161,6 +175,16 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.event_id) +
           "|" +
           (if value.retracted { "1" } else { "0" }) +
+          "|" +
+          (match value.valid_from {
+            Some(valid) => escape_field(valid)
+            None => ""
+          }) +
+          "|" +
+          (match value.valid_to {
+            Some(valid) => escape_field(valid)
+            None => ""
+          }) +
           "\n"
       None => ()
     }
@@ -344,14 +368,14 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         observation_ids: [],
       })
     } else if tokens[0] == "bfact" {
-      if tokens.length() != 4 && tokens.length() != 5 {
+      if tokens.length() != 4 && tokens.length() != 5 && tokens.length() != 7 {
         return Err(ImportFailed)
       }
       let base = match base_state {
         Some(value) => value
         None => return Err(ImportFailed)
       }
-      let retracted = if tokens.length() == 5 {
+      let retracted = if tokens.length() >= 5 {
         if tokens[4] == "1" {
           true
         } else if tokens[4] == "0" {
@@ -362,10 +386,22 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       } else {
         false
       }
+      let valid_from = if tokens.length() == 7 && !tokens[5].is_empty() {
+        Some(unescape_field(tokens[5]))
+      } else {
+        None
+      }
+      let valid_to = if tokens.length() == 7 && !tokens[6].is_empty() {
+        Some(unescape_field(tokens[6]))
+      } else {
+        None
+      }
       base.facts.set(unescape_field(tokens[1]), {
         object: unescape_field(tokens[2]),
         event_id: unescape_field(tokens[3]),
         retracted,
+        valid_from,
+        valid_to,
       })
     } else if tokens[0] == "bfield" {
       if tokens.length() != 5 {
@@ -512,6 +548,7 @@ pub fn Box::at_event(self : Box, event_id : String) -> Result[Box, LoomError] {
     Some(base) => Some(base.copy())
     None => None
   }
+  box.now = self.now
   box.events = subset
   box.clock = subset[subset.length() - 1].clock
   box.rebuild()

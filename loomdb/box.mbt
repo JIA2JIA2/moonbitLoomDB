@@ -3,6 +3,8 @@ struct FactState {
   object : String
   event_id : String
   retracted : Bool
+  valid_from : String?
+  valid_to : String?
 }
 
 ///|
@@ -52,6 +54,7 @@ pub struct Box {
   mut clock : Int32
   mut events : Array[Event]
   mut base : BoxBase?
+  mut now : String
   facts : Map[String, FactState]
   tasks : Map[String, Map[String, FieldState]]
   decisions : Map[String, DecisionState]
@@ -84,6 +87,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     clock: 0,
     events: [],
     base: None,
+    now: "9999-12-31",
     facts: Map([]),
     tasks: Map([]),
     decisions: Map([]),
@@ -103,6 +107,8 @@ fn copy_facts(source : Map[String, FactState]) -> Map[String, FactState] {
           object: value.object,
           event_id: value.event_id,
           retracted: value.retracted,
+          valid_from: value.valid_from,
+          valid_to: value.valid_to,
         })
       None => ()
     }
@@ -257,6 +263,8 @@ fn Box::rebuild(self : Box) -> Unit {
               object: value.object,
               event_id: value.event_id,
               retracted: value.retracted,
+              valid_from: value.valid_from,
+              valid_to: value.valid_to,
             })
           None => ()
         }
@@ -302,13 +310,25 @@ fn Box::rebuild(self : Box) -> Unit {
   let ordered = sorted_events(self.events)
   for event in ordered {
     match event.kind {
-      FactSet(subject, predicate, object) => {
+      FactSet(subject, predicate, object, valid_from, valid_to) => {
         let key = subject + "\u{1f}" + predicate
-        self.facts.set(key, { object, event_id: event.id, retracted: false, })
+        self.facts.set(key, {
+          object,
+          event_id: event.id,
+          retracted: false,
+          valid_from,
+          valid_to,
+        })
       }
       FactRetracted(subject, predicate) => {
         let key = subject + "\u{1f}" + predicate
-        self.facts.set(key, { object: "", event_id: event.id, retracted: true, })
+        self.facts.set(key, {
+          object: "",
+          event_id: event.id,
+          retracted: true,
+          valid_from: None,
+          valid_to: None,
+        })
       }
       TaskFieldSet(task_id, field, value) => {
         let fields = self.tasks.get_or_init(task_id, fn() {
@@ -378,6 +398,7 @@ fn Box::copy_box(self : Box) -> Box {
     Some(base) => Some(base.copy())
     None => None
   }
+  copy.now = self.now
   copy.clock = self.clock
   copy.rebuild()
   copy
@@ -439,11 +460,84 @@ pub fn Box::stored_event_count(self : Box) -> Int32 {
 }
 
 ///|
+fn digit_at(value : String, index : Int32) -> Int32? {
+  match value.get_char(index) {
+    Some(char) =>
+      if char.is_ascii_digit() {
+        Some(char.to_int() - '0'.to_int())
+      } else {
+        None
+      }
+    None => None
+  }
+}
+
+///|
+fn valid_date(value : String) -> Bool {
+  if value.length() != 10 {
+    return false
+  }
+  if value.get_char(4) != Some('-') || value.get_char(7) != Some('-') {
+    return false
+  }
+  let month_high = match digit_at(value, 5) {
+    Some(digit) => digit
+    None => return false
+  }
+  let month_low = match digit_at(value, 6) {
+    Some(digit) => digit
+    None => return false
+  }
+  let day_high = match digit_at(value, 8) {
+    Some(digit) => digit
+    None => return false
+  }
+  let day_low = match digit_at(value, 9) {
+    Some(digit) => digit
+    None => return false
+  }
+  for index in [0, 1, 2, 3] {
+    match digit_at(value, index) {
+      Some(_) => ()
+      None => return false
+    }
+  }
+  let month = month_high * 10 + month_low
+  let day = day_high * 10 + day_low
+  month >= 1 && month <= 12 && day >= 1 && day <= 31
+}
+
+///|
+fn valid_fact_range(valid_from : String?, valid_to : String?) -> Bool {
+  let start = match valid_from {
+    Some(value) => if valid_date(value) { true } else { return false }
+    None => true
+  }
+  let end = match valid_to {
+    Some(value) => if valid_date(value) { true } else { return false }
+    None => true
+  }
+  if !start || !end {
+    return false
+  }
+  match valid_from {
+    Some(from) =>
+      match valid_to {
+        Some(to) => from <= to
+        None => true
+      }
+    None => true
+  }
+}
+
+///|
 pub fn Box::put_fact(
   self : Box,
   subject : String,
   predicate : String,
   object : String,
+  valid_from? : String,
+  valid_to? : String,
 ) -> Result[Event, LoomError] {
   if subject.is_blank() {
     return Err(EmptySubject)
@@ -454,7 +548,51 @@ pub fn Box::put_fact(
   if object.is_blank() {
     return Err(EmptyObject)
   }
-  Ok(self.append(FactSet(subject, predicate, object)))
+  let from = match valid_from {
+    Some(value) =>
+      if value.is_blank() {
+        None
+      } else if !valid_date(value) {
+        return Err(InvalidDate)
+      } else {
+        Some(value)
+      }
+    None => None
+  }
+  let to = match valid_to {
+    Some(value) =>
+      if value.is_blank() {
+        None
+      } else if !valid_date(value) {
+        return Err(InvalidDate)
+      } else {
+        Some(value)
+      }
+    None => None
+  }
+  match from {
+    Some(start) =>
+      match to {
+        Some(end) => if start > end { return Err(InvalidDate) }
+        None => ()
+      }
+    None => ()
+  }
+  Ok(self.append(FactSet(subject, predicate, object, from, to)))
+}
+
+///|
+pub fn Box::now(self : Box) -> String {
+  self.now
+}
+
+///|
+pub fn Box::set_now(self : Box, date : String) -> Result[Unit, LoomError] {
+  if !valid_date(date) {
+    return Err(InvalidDate)
+  }
+  self.now = date
+  Ok(())
 }
 
 ///|
@@ -537,9 +675,20 @@ pub fn Box::add_observation(
 
 ///|
 fn valid_event(event : Event) -> Bool {
+  let kind_valid = match event.kind {
+    FactSet(subject, predicate, object, valid_from, valid_to) =>
+      !subject.is_blank() &&
+      !predicate.is_blank() &&
+      !object.is_blank() &&
+      valid_fact_range(valid_from, valid_to)
+    FactRetracted(subject, predicate) =>
+      !subject.is_blank() && !predicate.is_blank()
+    _ => true
+  }
   !event.author.is_blank() &&
   event.clock > 0 &&
-  event.id == event.author + "#" + event.clock.to_string()
+  event.id == event.author + "#" + event.clock.to_string() &&
+  kind_valid
 }
 
 ///|
@@ -632,6 +781,7 @@ pub fn Box::fork(
   forked.template = self.template
   forked.slots = self.slots.copy()
   forked.clock = self.clock
+  forked.now = self.now
   forked.base = match self.base {
     Some(base) => Some(base.fork(self.task_id, new_task_id))
     None => None

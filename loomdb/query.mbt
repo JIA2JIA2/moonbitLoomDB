@@ -42,19 +42,34 @@ fn ObservationState::view(self : ObservationState) -> ObservationView {
 }
 
 ///|
-fn Box::fact_views(self : Box) -> Array[FactView] {
+fn FactState::valid_at(self : FactState, as_of : String) -> Bool {
+  let after_start = match self.valid_from {
+    Some(value) => value <= as_of
+    None => true
+  }
+  let before_end = match self.valid_to {
+    Some(value) => as_of <= value
+    None => true
+  }
+  after_start && before_end
+}
+
+///|
+fn Box::fact_views(self : Box, as_of : String) -> Array[FactView] {
   let entries = self.facts.to_array()
   entries.sort_by(fn(a, b) { a.0.compare(b.0) })
   let views : Array[FactView] = []
   for entry in entries {
     let (key, state) = entry
     let parts = Array::from_iter(key.split("\u{1f}"))
-    if parts.length() == 2 && !state.retracted {
+    if parts.length() == 2 && !state.retracted && state.valid_at(as_of) {
       views.push({
         subject: parts[0].to_owned(),
         predicate: parts[1].to_owned(),
         object: state.object,
         event_id: state.event_id,
+        valid_from: state.valid_from,
+        valid_to: state.valid_to,
       })
     }
   }
@@ -143,9 +158,14 @@ pub fn Box::context(
   self : Box,
   agent_id : String,
   task_id : String,
+  as_of? : String,
 ) -> Result[ContextPack, LoomError] {
   if task_id != self.task_id {
     return Err(TaskMismatch)
+  }
+  let effective = as_of.unwrap_or(self.now)
+  if !valid_date(effective) {
+    return Err(InvalidDate)
   }
   let status = self.status_of(task_id)
   let owner = match self.field_state(task_id, "owner") {
@@ -167,12 +187,13 @@ pub fn Box::context(
   Ok({
     agent_id,
     task_id,
+    as_of: effective,
     template: self.template,
     status,
     owner,
     slots: self.slots.copy(),
     fields: self.field_views(task_id),
-    facts: self.fact_views(),
+    facts: self.fact_views(effective),
     current_decision: self.current_decision(),
     decisions: self.decision_views(),
     observations,

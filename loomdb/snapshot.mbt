@@ -77,6 +77,7 @@ pub fn Box::snapshot_at(
     Some(base) => Some(base.copy())
     None => None
   }
+  prefix_box.now = self.now
   prefix_box.events = prefix
   prefix_box.clock = prefix[prefix.length() - 1].clock
   prefix_box.rebuild()

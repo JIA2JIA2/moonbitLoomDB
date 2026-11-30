@@ -1,6 +1,6 @@
 ///|
 pub(all) enum EventKind {
-  FactSet(String, String, String)
+  FactSet(String, String, String, String?, String?)
   FactRetracted(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
@@ -39,6 +39,7 @@ pub(all) enum LoomError {
   UnknownTemplate
   TemplateMismatch
   CompactedSource
+  InvalidDate
 }
 
 ///|
@@ -66,6 +67,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     UnknownTemplate => "E_UNKNOWN_TEMPLATE"
     TemplateMismatch => "E_TEMPLATE_MISMATCH"
     CompactedSource => "E_COMPACTED_SOURCE"
+    InvalidDate => "E_INVALID_DATE"
   }
 }
 
@@ -75,6 +77,8 @@ pub(all) struct FactView {
   predicate : String
   object : String
   event_id : String
+  valid_from : String?
+  valid_to : String?
 }
 
 ///|
@@ -107,6 +111,7 @@ pub(all) struct ObservationView {
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
+  as_of : String
   template : String?
   status : String
   owner : String?

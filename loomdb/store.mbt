@@ -110,9 +110,24 @@ pub fn Store::put_fact(
   subject : String,
   predicate : String,
   object : String,
+  valid_from? : String,
+  valid_to? : String,
 ) -> Result[Event, LoomError] {
   match self.boxes.get(task_id) {
-    Some(box) => box.put_fact(subject, predicate, object)
+    Some(box) =>
+      box.put_fact(subject, predicate, object, valid_from?, valid_to?)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::set_now(
+  self : Store,
+  task_id : String,
+  date : String,
+) -> Result[Unit, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.set_now(date)
     None => Err(TaskNotFound)
   }
 }
