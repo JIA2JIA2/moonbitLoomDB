@@ -55,7 +55,43 @@ fn FactState::valid_at(self : FactState, as_of : String) -> Bool {
 }
 
 ///|
-fn Box::fact_views(self : Box, as_of : String) -> Array[FactView] {
+fn confidence_display(confidence : Double?) -> String? {
+  match confidence {
+    Some(value) => Some((value * 100.0 + 0.5).to_int().to_string() + "%")
+    None => None
+  }
+}
+
+///|
+fn fact_key(view : FactView) -> String {
+  view.subject + "\u{1f}" + view.predicate
+}
+
+///|
+fn compare_fact_confidence(a : FactView, b : FactView) -> Int32 {
+  let left = match a.confidence {
+    Some(value) => value
+    None => -1.0
+  }
+  let right = match b.confidence {
+    Some(value) => value
+    None => -1.0
+  }
+  if left > right {
+    -1
+  } else if left < right {
+    1
+  } else {
+    fact_key(a).compare(fact_key(b))
+  }
+}
+
+///|
+fn Box::fact_views(
+  self : Box,
+  as_of : String,
+  sort_order : String,
+) -> Array[FactView] {
   let entries = self.facts.to_array()
   entries.sort_by(fn(a, b) { a.0.compare(b.0) })
   let views : Array[FactView] = []
@@ -71,8 +107,13 @@ fn Box::fact_views(self : Box, as_of : String) -> Array[FactView] {
         valid_from: state.valid_from,
         valid_to: state.valid_to,
         source: state.source,
+        confidence: state.confidence,
+        confidence_display: confidence_display(state.confidence),
       })
     }
+  }
+  if sort_order == "confidence" {
+    views.sort_by(compare_fact_confidence)
   }
   views
 }
@@ -160,11 +201,16 @@ pub fn Box::context(
   agent_id : String,
   task_id : String,
   as_of? : String,
+  sort? : String,
 ) -> Result[ContextPack, LoomError] {
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
   let effective = as_of.unwrap_or(self.now)
+  let sort_order = sort.unwrap_or("key")
+  if sort_order != "key" && sort_order != "confidence" {
+    return Err(InvalidSort)
+  }
   if !valid_date(effective) {
     return Err(InvalidDate)
   }
@@ -189,12 +235,13 @@ pub fn Box::context(
     agent_id,
     task_id,
     as_of: effective,
+    sort: sort_order,
     template: self.template,
     status,
     owner,
     slots: self.slots.copy(),
     fields: self.field_views(task_id),
-    facts: self.fact_views(effective),
+    facts: self.fact_views(effective, sort_order),
     current_decision: self.current_decision(),
     decisions: self.decision_views(),
     observations,
@@ -225,6 +272,7 @@ pub fn Box::why_fact(
         event_id: state.event_id,
         valid_from: state.valid_from,
         valid_to: state.valid_to,
+        confidence: state.confidence,
         retracted: state.retracted,
       })
     None => Err(FactNotFound)

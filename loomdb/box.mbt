@@ -6,6 +6,7 @@ struct FactState {
   valid_from : String?
   valid_to : String?
   source : String?
+  confidence : Double?
 }
 
 ///|
@@ -111,6 +112,7 @@ fn copy_facts(source : Map[String, FactState]) -> Map[String, FactState] {
           valid_from: value.valid_from,
           valid_to: value.valid_to,
           source: value.source,
+          confidence: value.confidence,
         })
       None => ()
     }
@@ -268,6 +270,7 @@ fn Box::rebuild(self : Box) -> Unit {
               valid_from: value.valid_from,
               valid_to: value.valid_to,
               source: value.source,
+              confidence: value.confidence,
             })
           None => ()
         }
@@ -313,7 +316,15 @@ fn Box::rebuild(self : Box) -> Unit {
   let ordered = sorted_events(self.events)
   for event in ordered {
     match event.kind {
-      FactSet(subject, predicate, object, valid_from, valid_to, source) => {
+      FactSet(
+        subject,
+        predicate,
+        object,
+        valid_from,
+        valid_to,
+        source,
+        confidence,
+      ) => {
         let key = subject + "\u{1f}" + predicate
         self.facts.set(key, {
           object,
@@ -322,21 +333,26 @@ fn Box::rebuild(self : Box) -> Unit {
           valid_from,
           valid_to,
           source,
+          confidence,
         })
       }
       FactRetracted(subject, predicate) => {
         let key = subject + "\u{1f}" + predicate
-        let source = match self.facts.get(key) {
-          Some(previous) => previous.source
-          None => None
-        }
+        let previous = self.facts.get(key)
         self.facts.set(key, {
           object: "",
           event_id: event.id,
           retracted: true,
           valid_from: None,
           valid_to: None,
-          source,
+          source: match previous {
+            Some(state) => state.source
+            None => None
+          },
+          confidence: match previous {
+            Some(state) => state.confidence
+            None => None
+          },
         })
       }
       TaskFieldSet(task_id, field, value) => {
@@ -517,6 +533,14 @@ fn valid_date(value : String) -> Bool {
 }
 
 ///|
+fn valid_confidence(confidence : Double?) -> Bool {
+  match confidence {
+    Some(value) => value.is_finite() && value >= 0.0 && value <= 1.0
+    None => true
+  }
+}
+
+///|
 fn valid_fact_range(valid_from : String?, valid_to : String?) -> Bool {
   let start = match valid_from {
     Some(value) => if valid_date(value) { true } else { return false }
@@ -548,6 +572,7 @@ pub fn Box::put_fact(
   valid_from? : String,
   valid_to? : String,
   source? : String,
+  confidence? : Double,
 ) -> Result[Event, LoomError] {
   if subject.is_blank() {
     return Err(EmptySubject)
@@ -592,9 +617,26 @@ pub fn Box::put_fact(
     Some(value) => if value.is_blank() { self.agent_id } else { value }
     None => self.agent_id
   }
+  let confidence_value = match confidence {
+    Some(value) =>
+      if !valid_confidence(Some(value)) {
+        return Err(InvalidConfidence)
+      } else {
+        Some(value)
+      }
+    None => None
+  }
   Ok(
     self.append(
-      FactSet(subject, predicate, object, from, to, Some(effective_source)),
+      FactSet(
+        subject,
+        predicate,
+        object,
+        from,
+        to,
+        Some(effective_source),
+        confidence_value,
+      ),
     ),
   )
 }
@@ -694,7 +736,15 @@ pub fn Box::add_observation(
 ///|
 fn valid_event(event : Event) -> Bool {
   let kind_valid = match event.kind {
-    FactSet(subject, predicate, object, valid_from, valid_to, source) =>
+    FactSet(
+      subject,
+      predicate,
+      object,
+      valid_from,
+      valid_to,
+      source,
+      confidence,
+    ) =>
       !subject.is_blank() &&
       !predicate.is_blank() &&
       !object.is_blank() &&
@@ -702,7 +752,8 @@ fn valid_event(event : Event) -> Bool {
       (match source {
         Some(value) => !value.is_blank()
         None => true
-      })
+      }) &&
+      valid_confidence(confidence)
     FactRetracted(subject, predicate) =>
       !subject.is_blank() && !predicate.is_blank()
     _ => true

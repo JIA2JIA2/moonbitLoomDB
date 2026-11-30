@@ -35,6 +35,20 @@ fn parse_int(text : String) -> Int32? {
 }
 
 ///|
+fn parse_confidence_text(text : String) -> Double? {
+  let parsed = @json.parse(text) catch { _ => return None }
+  match parsed {
+    Number(value, ..) =>
+      if value.is_finite() && value >= 0.0 && value <= 1.0 {
+        Some(value)
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
 fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
   if tokens.length() <= offset {
     return None
@@ -59,6 +73,15 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
     } else {
       None
     }
+    let confidence = if tokens.length() >= offset + 8 &&
+      !tokens[offset + 7].is_empty() {
+      match parse_confidence_text(tokens[offset + 7]) {
+        Some(value) => Some(value)
+        None => return None
+      }
+    } else {
+      None
+    }
     Some(
       FactSet(
         unescape_field(tokens[offset + 1]),
@@ -67,6 +90,7 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         valid_from,
         valid_to,
         source,
+        confidence,
       ),
     )
   } else if tag == "retract" && tokens.length() >= offset + 3 {
@@ -195,6 +219,11 @@ fn Box::export_base_text(self : Box) -> String {
           "|" +
           (match value.source {
             Some(valid) => escape_field(valid)
+            None => ""
+          }) +
+          "|" +
+          (match value.confidence {
+            Some(score) => score.to_string()
             None => ""
           }) +
           "\n"
@@ -383,7 +412,8 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       if tokens.length() != 4 &&
         tokens.length() != 5 &&
         tokens.length() != 7 &&
-        tokens.length() != 8 {
+        tokens.length() != 8 &&
+        tokens.length() != 9 {
         return Err(ImportFailed)
       }
       let base = match base_state {
@@ -411,8 +441,16 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       } else {
         None
       }
-      let source = if tokens.length() == 8 && !tokens[7].is_empty() {
+      let source = if tokens.length() >= 8 && !tokens[7].is_empty() {
         Some(unescape_field(tokens[7]))
+      } else {
+        None
+      }
+      let confidence = if tokens.length() == 9 && !tokens[8].is_empty() {
+        match parse_confidence_text(tokens[8]) {
+          Some(value) => Some(value)
+          None => return Err(ImportFailed)
+        }
       } else {
         None
       }
@@ -423,6 +461,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         valid_from,
         valid_to,
         source,
+        confidence,
       })
     } else if tokens[0] == "bfield" {
       if tokens.length() != 5 {

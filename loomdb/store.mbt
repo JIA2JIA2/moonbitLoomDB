@@ -113,10 +113,19 @@ pub fn Store::put_fact(
   valid_from? : String,
   valid_to? : String,
   source? : String,
+  confidence? : Double,
 ) -> Result[Event, LoomError] {
   match self.boxes.get(task_id) {
     Some(box) =>
-      box.put_fact(subject, predicate, object, valid_from?, valid_to?, source?)
+      box.put_fact(
+        subject,
+        predicate,
+        object,
+        valid_from?,
+        valid_to?,
+        source?,
+        confidence?,
+      )
     None => Err(TaskNotFound)
   }
 }

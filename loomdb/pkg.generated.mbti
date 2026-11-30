@@ -53,7 +53,7 @@ pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
-pub fn Box::context(Self, String, String, as_of? : String) -> Result[ContextPack, LoomError]
+pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::export_events_jsonl(Self) -> String
@@ -62,7 +62,7 @@ pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
-pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String) -> Result[Event, LoomError]
+pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
@@ -120,6 +120,7 @@ pub(all) struct ContextPack {
   agent_id : String
   task_id : String
   as_of : String
+  sort : String
   template : String?
   status : String
   owner : String?
@@ -151,7 +152,7 @@ pub(all) struct Event {
 }
 
 pub(all) enum EventKind {
-  FactSet(String, String, String, String?, String?, String?)
+  FactSet(String, String, String, String?, String?, String?, Double?)
   FactRetracted(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
@@ -179,6 +180,7 @@ pub(all) struct FactExplanation {
   event_id : String
   valid_from : String?
   valid_to : String?
+  confidence : Double?
   retracted : Bool
 }
 
@@ -192,6 +194,8 @@ pub(all) struct FactView {
   valid_from : String?
   valid_to : String?
   source : String?
+  confidence : Double?
+  confidence_display : String?
 }
 
 type FieldState
@@ -227,6 +231,8 @@ pub(all) enum LoomError {
   CompactedSource
   InvalidDate
   FactNotFound
+  InvalidConfidence
+  InvalidSort
 }
 pub fn LoomError::code(Self) -> String
 
@@ -264,7 +270,7 @@ pub fn Store::import_events(Self, String, agent_id? : String, template? : String
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
-pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String) -> Result[Event, LoomError]
+pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]

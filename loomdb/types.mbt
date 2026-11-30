@@ -1,6 +1,6 @@
 ///|
 pub(all) enum EventKind {
-  FactSet(String, String, String, String?, String?, String?)
+  FactSet(String, String, String, String?, String?, String?, Double?)
   FactRetracted(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
@@ -41,6 +41,8 @@ pub(all) enum LoomError {
   CompactedSource
   InvalidDate
   FactNotFound
+  InvalidConfidence
+  InvalidSort
 }
 
 ///|
@@ -70,6 +72,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     CompactedSource => "E_COMPACTED_SOURCE"
     InvalidDate => "E_INVALID_DATE"
     FactNotFound => "E_FACT_NOT_FOUND"
+    InvalidConfidence => "E_INVALID_CONFIDENCE"
+    InvalidSort => "E_INVALID_SORT"
   }
 }
 
@@ -82,6 +86,8 @@ pub(all) struct FactView {
   valid_from : String?
   valid_to : String?
   source : String?
+  confidence : Double?
+  confidence_display : String?
 }
 
 ///|
@@ -93,6 +99,7 @@ pub(all) struct FactExplanation {
   event_id : String
   valid_from : String?
   valid_to : String?
+  confidence : Double?
   retracted : Bool
 }
 
@@ -127,6 +134,7 @@ pub(all) struct ContextPack {
   agent_id : String
   task_id : String
   as_of : String
+  sort : String
   template : String?
   status : String
   owner : String?

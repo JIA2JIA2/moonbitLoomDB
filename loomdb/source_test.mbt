@@ -5,7 +5,7 @@ test "fact source appears in context and why_fact" {
     box.put_fact("repo:loombot", "buildTool", "pnpm", source="agent:planner"),
   )
   let source = match event.kind {
-    FactSet(_, _, _, _, _, source) => source
+    FactSet(_, _, _, _, _, source, _) => source
     _ => abort("expected fact event")
   }
   assert_eq(source, Some("agent:planner"))

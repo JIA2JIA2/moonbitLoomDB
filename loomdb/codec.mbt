@@ -30,7 +30,15 @@ fn sorted_events(events : Array[Event]) -> Array[Event] {
 ///|
 fn encode_kind(kind : EventKind) -> String {
   match kind {
-    FactSet(subject, predicate, object, valid_from, valid_to, source) => {
+    FactSet(
+      subject,
+      predicate,
+      object,
+      valid_from,
+      valid_to,
+      source,
+      confidence,
+    ) => {
       let from = match valid_from {
         Some(value) => escape_field(value)
         None => ""
@@ -41,6 +49,10 @@ fn encode_kind(kind : EventKind) -> String {
       }
       let origin = match source {
         Some(value) => escape_field(value)
+        None => ""
+      }
+      let score = match confidence {
+        Some(value) => value.to_string()
         None => ""
       }
       "fact|" +
@@ -54,7 +66,9 @@ fn encode_kind(kind : EventKind) -> String {
       "|" +
       to +
       "|" +
-      origin
+      origin +
+      "|" +
+      score
     }
     FactRetracted(subject, predicate) =>
       "retract|" + escape_field(subject) + "|" + escape_field(predicate)
@@ -281,6 +295,11 @@ fn Box::canonical(self : Box) -> String {
           (match fact.source {
             Some(value) => escape_field(value)
             None => ""
+          }) +
+          "|" +
+          (match fact.confidence {
+            Some(value) => value.to_string()
+            None => ""
           })
       None => ()
     }
@@ -409,7 +428,15 @@ fn event_json(event : Event) -> String {
     "\",\"clock\":" +
     event.clock.to_string()
   let body = match event.kind {
-    FactSet(subject, predicate, object, valid_from, valid_to, source) => {
+    FactSet(
+      subject,
+      predicate,
+      object,
+      valid_from,
+      valid_to,
+      source,
+      confidence,
+    ) => {
       let from = match valid_from {
         Some(value) => ",\"validFrom\":\"" + json_escape(value) + "\""
         None => ""
@@ -422,6 +449,10 @@ fn event_json(event : Event) -> String {
         Some(value) => ",\"source\":\"" + json_escape(value) + "\""
         None => ""
       }
+      let score = match confidence {
+        Some(value) => ",\"confidence\":" + value.to_string()
+        None => ""
+      }
       ",\"kind\":\"fact\",\"subject\":\"" +
       json_escape(subject) +
       "\",\"predicate\":\"" +
@@ -431,7 +462,8 @@ fn event_json(event : Event) -> String {
       "\"" +
       from +
       to +
-      origin
+      origin +
+      score
     }
     FactRetracted(subject, predicate) =>
       ",\"kind\":\"retract\",\"subject\":\"" +
