@@ -32,6 +32,14 @@ pub(all) struct Action {
   assignee : String?
 }
 
+pub(all) struct Blocker {
+  observation_id : String
+  tool : String
+  status : String
+  summary : String
+  reason : String
+}
+
 pub struct Box {
   task_id : String
   agent_id : String
@@ -54,6 +62,7 @@ pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, String) -> Result[Event, LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
+pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
@@ -285,6 +294,7 @@ pub struct Store {
 }
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
+pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
 pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]

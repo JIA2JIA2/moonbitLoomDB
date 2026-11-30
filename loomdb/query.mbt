@@ -349,6 +349,32 @@ pub fn Box::why(
 }
 
 ///|
+pub fn Box::blockers(
+  self : Box,
+  task_id : String,
+) -> Result[Array[Blocker], LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  let blockers : Array[Blocker] = []
+  if self.status_of(task_id) != "blocked" {
+    return Ok(blockers)
+  }
+  for observation in self.observation_views(task_id) {
+    if failed_status(observation.status) {
+      blockers.push({
+        observation_id: observation.id,
+        tool: observation.tool,
+        status: observation.status,
+        summary: observation.summary,
+        reason: "observation:" + observation.id + " " + observation.status,
+      })
+    }
+  }
+  Ok(blockers)
+}
+
+///|
 pub fn Box::next(
   self : Box,
   agent_id : String,

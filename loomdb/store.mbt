@@ -179,6 +179,17 @@ pub fn Store::set_task(
 }
 
 ///|
+pub fn Store::blockers(
+  self : Store,
+  task_id : String,
+) -> Result[Array[Blocker], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.blockers(task_id)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::next(
   self : Store,
   task_id : String,

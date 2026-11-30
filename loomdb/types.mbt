@@ -95,6 +95,15 @@ pub(all) struct FactView {
 }
 
 ///|
+pub(all) struct Blocker {
+  observation_id : String
+  tool : String
+  status : String
+  summary : String
+  reason : String
+}
+
+///|
 pub(all) struct DependencyView {
   dependency : String
   event_id : String
