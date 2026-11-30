@@ -78,18 +78,23 @@ pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Even
 pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
+pub fn Box::causal_graph(Self) -> Array[CausalEdge]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::dependencies(Self) -> Array[String]
+pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
 pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
+pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
+pub fn Box::export_audit(Self) -> String
 pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
+pub fn Box::health(Self) -> HealthReport
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::list_decisions(Self) -> Array[DecisionView]
@@ -111,6 +116,7 @@ pub fn Box::state_hash(Self) -> String
 pub fn Box::stored_event_count(Self) -> Int32
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
+pub fn Box::timeline(Self) -> Array[TimelineEntry]
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
 pub fn Box::why_decision(Self, String) -> Result[DecisionExplanation, LoomError]
 pub fn Box::why_fact(Self, String, String) -> Result[FactExplanation, LoomError]
@@ -144,6 +150,12 @@ pub(all) struct BoxSnapshot {
   content : String
 }
 pub fn BoxSnapshot::restore(Self, agent_id? : String) -> Result[Box, LoomError]
+
+pub(all) struct CausalEdge {
+  from : String
+  to : String
+  relation : String
+}
 
 pub(all) struct CompactReport {
   task_id : String
@@ -210,6 +222,20 @@ type DependencyState
 pub(all) struct DependencyView {
   dependency : String
   event_id : String
+}
+
+pub(all) struct DiffReport {
+  from : String
+  to : String
+  facts_added : Array[String]
+  facts_removed : Array[String]
+  facts_changed : Array[String]
+  decisions_added : Array[String]
+  decisions_removed : Array[String]
+  observations_added : Array[String]
+  artifacts_added : Array[String]
+  status_before : String
+  status_after : String
 }
 
 pub(all) struct Event {
@@ -289,6 +315,12 @@ pub(all) struct FieldView {
   event_id : String
 }
 
+pub(all) struct HealthReport {
+  contradictions : Int32
+  stale_decisions : Int32
+  unlinked_observations : Int32
+}
+
 pub(all) enum LoomError {
   EmptyTaskId
   EmptyAgentId
@@ -327,6 +359,7 @@ pub(all) enum LoomError {
   EmptyPolicyScope
   InvalidView
   InvalidBudget
+  InvalidRange
 }
 pub fn LoomError::code(Self) -> String
 
@@ -364,6 +397,12 @@ pub(all) struct PolicyView {
   enabled : Bool
 }
 
+pub(all) struct RuleHit {
+  rule : String
+  matched : Bool
+  description : String
+}
+
 pub(all) struct StaleDecision {
   id : String
   superseded_by : String
@@ -391,6 +430,7 @@ pub fn Store::artifacts(Self, String) -> Result[Array[ArtifactView], LoomError]
 pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
+pub fn Store::causal_graph(Self, String) -> Result[Array[CausalEdge], LoomError]
 pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]
 pub fn Store::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Store::contradictions(Self, String) -> Result[Array[FactContradiction], LoomError]
@@ -398,11 +438,15 @@ pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::decision_history(Self, String, String) -> Result[Array[DecisionView], LoomError]
 pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
+pub fn Store::diff(Self, String, String, String) -> Result[DiffReport, LoomError]
 pub fn Store::disable_policy(Self, String, String, String, scope? : String) -> Result[Event, LoomError]
+pub fn Store::explain_rules(Self, String, String) -> Result[Array[RuleHit], LoomError]
+pub fn Store::export_audit(Self, String) -> Result[String, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
+pub fn Store::health(Self, String) -> Result[HealthReport, LoomError]
 pub fn Store::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
@@ -421,7 +465,17 @@ pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]
 pub fn Store::status(Self, String) -> String?
+pub fn Store::timeline(Self, String) -> Result[Array[TimelineEntry], LoomError]
 pub fn Store::why_decision(Self, String, String) -> Result[DecisionExplanation, LoomError]
+
+pub(all) struct TimelineEntry {
+  position : Int32
+  event_id : String
+  clock : Int32
+  author : String
+  kind : String
+  summary : String
+}
 
 // Type aliases
 

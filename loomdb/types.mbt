@@ -59,6 +59,7 @@ pub(all) enum LoomError {
   EmptyPolicyScope
   InvalidView
   InvalidBudget
+  InvalidRange
 }
 
 ///|
@@ -101,6 +102,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     EmptyPolicyScope => "E_EMPTY_POLICY_SCOPE"
     InvalidView => "E_INVALID_VIEW"
     InvalidBudget => "E_INVALID_BUDGET"
+    InvalidRange => "E_INVALID_RANGE"
   }
 }
 
@@ -228,6 +230,52 @@ pub(all) struct PolicyView {
 pub(all) struct ContextBudget {
   max_items : Int32?
   max_chars : Int32?
+}
+
+///|
+pub(all) struct TimelineEntry {
+  position : Int32
+  event_id : String
+  clock : Int32
+  author : String
+  kind : String
+  summary : String
+}
+
+///|
+pub(all) struct CausalEdge {
+  from : String
+  to : String
+  relation : String
+}
+
+///|
+pub(all) struct DiffReport {
+  from : String
+  to : String
+  facts_added : Array[String]
+  facts_removed : Array[String]
+  facts_changed : Array[String]
+  decisions_added : Array[String]
+  decisions_removed : Array[String]
+  observations_added : Array[String]
+  artifacts_added : Array[String]
+  status_before : String
+  status_after : String
+}
+
+///|
+pub(all) struct RuleHit {
+  rule : String
+  matched : Bool
+  description : String
+}
+
+///|
+pub(all) struct HealthReport {
+  contradictions : Int32
+  stale_decisions : Int32
+  unlinked_observations : Int32
 }
 
 ///|

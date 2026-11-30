@@ -1,0 +1,500 @@
+///|
+fn timeline_kind_name(kind : EventKind) -> String {
+  match kind {
+    FactSet(_, _, _, _, _, _, _) => "fact"
+    FactRetracted(_, _) => "retract"
+    DependencyAdded(_, _) => "dependency"
+    DependencyRemoved(_, _) => "undependency"
+    TaskFieldSet(_, _, _) => "field"
+    DecisionAdded(_, _, _, _, _) => "decision"
+    DecisionDepends(_, _) => "decision-depends"
+    ObservationAdded(_, _, _, _, _, _) => "observation"
+    ArtifactAdded(_, _, _, _) => "artifact"
+    PolicySet(_, _, _, _) => "policy"
+  }
+}
+
+///|
+fn timeline_summary(kind : EventKind) -> String {
+  match kind {
+    FactSet(subject, predicate, object, _, _, _, _) =>
+      "fact " + subject + "#" + predicate + "=" + object
+    FactRetracted(subject, predicate) => "retract " + subject + "#" + predicate
+    DependencyAdded(_, dependency) => "dependency added " + dependency
+    DependencyRemoved(_, dependency) => "dependency removed " + dependency
+    TaskFieldSet(_, field, value) => "set " + field + "=" + value
+    DecisionAdded(id, question, choice, _, _) =>
+      "decision " + id + ": " + question + " -> " + choice
+    DecisionDepends(id, dependency) =>
+      "decision " + id + " depends on " + dependency
+    ObservationAdded(id, tool, status, _, _, _) =>
+      "observation " + id + ": " + tool + " " + status
+    ArtifactAdded(id, name, uri, _) =>
+      "artifact " + id + ": " + name + " -> " + uri
+    PolicySet(scope, key, value, enabled) =>
+      "policy " +
+      scope +
+      "." +
+      key +
+      "=" +
+      value +
+      (if enabled { " on" } else { " off" })
+  }
+}
+
+///|
+pub fn Box::timeline(self : Box) -> Array[TimelineEntry] {
+  let ordered = sorted_events(self.events)
+  let dropped = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
+  let entries : Array[TimelineEntry] = []
+  for index in 0..<ordered.length() {
+    let event = ordered[index]
+    entries.push({
+      position: dropped + index + 1,
+      event_id: event.id,
+      clock: event.clock,
+      author: event.author,
+      kind: timeline_kind_name(event.kind),
+      summary: timeline_summary(event.kind),
+    })
+  }
+  entries
+}
+
+///|
+fn normalize_causal_node(box : Box, dependency : String) -> String {
+  if box.observations.contains(dependency) {
+    dependency
+  } else if dependency.has_prefix("observation:") {
+    dependency[12:].to_owned()
+  } else {
+    dependency
+  }
+}
+
+///|
+fn add_causal_edge(
+  edges : Array[CausalEdge],
+  seen : Map[String, Bool],
+  from : String,
+  to : String,
+  relation : String,
+) -> Unit {
+  let key = from + "\u{1f}" + to + "\u{1f}" + relation
+  if !seen.contains(key) {
+    seen.set(key, true)
+    edges.push({ from, to, relation, })
+  }
+}
+
+///|
+pub fn Box::causal_graph(self : Box) -> Array[CausalEdge] {
+  let edges : Array[CausalEdge] = []
+  let seen : Map[String, Bool] = Map([])
+  for id in self.decision_ids {
+    match self.decisions.get(id) {
+      Some(decision) =>
+        for dependency in decision.depends_on {
+          add_causal_edge(
+            edges,
+            seen,
+            normalize_causal_node(self, dependency),
+            id,
+            "depends",
+          )
+        }
+      None => ()
+    }
+  }
+  let status = self.status_of(self.task_id)
+  if status == "blocked" {
+    for id in self.observation_ids {
+      match self.observations.get(id) {
+        Some(observation) =>
+          if observation.task_id == self.task_id &&
+            failed_status(observation.status) {
+            add_causal_edge(edges, seen, id, "status", "blocks")
+          }
+        None => ()
+      }
+    }
+    match self.current_decision() {
+      Some(decision) =>
+        add_causal_edge(edges, seen, decision.id, "status", "explains")
+      None => ()
+    }
+  }
+  match self.field_state(self.task_id, "status") {
+    Some(state) =>
+      add_causal_edge(edges, seen, state.event_id, "status", "sets")
+    None => ()
+  }
+  edges
+}
+
+///|
+fn fact_label(key : String) -> String {
+  let parts = Array::from_iter(key.split("\u{1f}"))
+  if parts.length() == 2 {
+    parts[0].to_owned() + "#" + parts[1].to_owned()
+  } else {
+    key
+  }
+}
+
+///|
+pub fn Box::diff(
+  self : Box,
+  from : String,
+  to : String,
+) -> Result[DiffReport, LoomError] {
+  let from_snapshot = match self.snapshot_at(from) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let to_snapshot = match self.snapshot_at(to) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  if from_snapshot.position > to_snapshot.position {
+    return Err(InvalidRange)
+  }
+  let from_box = match from_snapshot.restore(agent_id=self.agent_id) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let to_box = match to_snapshot.restore(agent_id=self.agent_id) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let facts_added : Array[String] = []
+  let facts_removed : Array[String] = []
+  let facts_changed : Array[String] = []
+  for key in sorted_keys(to_box.facts) {
+    if !from_box.facts.contains(key) {
+      facts_added.push(fact_label(key))
+    } else {
+      let before = from_box.facts.get(key)
+      let after = to_box.facts.get(key)
+      match (before, after) {
+        (Some(old), Some(current)) =>
+          if old.object != current.object || old.retracted != current.retracted {
+            facts_changed.push(fact_label(key))
+          }
+        _ => ()
+      }
+    }
+  }
+  for key in sorted_keys(from_box.facts) {
+    if !to_box.facts.contains(key) {
+      facts_removed.push(fact_label(key))
+    }
+  }
+  let decisions_added : Array[String] = []
+  let decisions_removed : Array[String] = []
+  for id in to_box.decision_ids {
+    if !from_box.decisions.contains(id) {
+      decisions_added.push(id)
+    }
+  }
+  for id in from_box.decision_ids {
+    if !to_box.decisions.contains(id) {
+      decisions_removed.push(id)
+    }
+  }
+  let observations_added : Array[String] = []
+  for id in to_box.observation_ids {
+    if !from_box.observations.contains(id) {
+      observations_added.push(id)
+    }
+  }
+  let artifacts_added : Array[String] = []
+  for id in to_box.artifact_ids {
+    if !from_box.artifacts.contains(id) {
+      artifacts_added.push(id)
+    }
+  }
+  Ok({
+    from,
+    to,
+    facts_added,
+    facts_removed,
+    facts_changed,
+    decisions_added,
+    decisions_removed,
+    observations_added,
+    artifacts_added,
+    status_before: from_box.status_of(self.task_id),
+    status_after: to_box.status_of(self.task_id),
+  })
+}
+
+///|
+pub fn Box::explain_rules(
+  self : Box,
+  agent_id : String,
+) -> Result[Array[RuleHit], LoomError] {
+  let task_id = self.task_id
+  let status = self.status_of(task_id)
+  let owner = match self.field_state(task_id, "owner") {
+    Some(state) => Some(state.value)
+    None => None
+  }
+  let owner_mismatch = match owner {
+    Some(value) => value != agent_id
+    None => false
+  }
+  let only_blocked = match self.policy_for(task_id, "next") {
+    Some(policy) => policy.enabled && policy.value == "only_blocked"
+    None => false
+  }
+  let blocked_hit = !owner_mismatch && status == "blocked"
+  let open_hit = !owner_mismatch && status == "open" && !only_blocked
+  let rules : Array[RuleHit] = []
+  rules.push({
+    rule: "R1",
+    matched: only_blocked,
+    description: if only_blocked {
+      "policy only_blocked matched"
+    } else {
+      "policy only_blocked not matched"
+    },
+  })
+  rules.push({
+    rule: "R2",
+    matched: owner_mismatch,
+    description: if owner_mismatch {
+      "agent does not own task; no actions"
+    } else {
+      "agent owns task"
+    },
+  })
+  rules.push({
+    rule: "R3",
+    matched: blocked_hit,
+    description: if blocked_hit {
+      "task is blocked; regression test suggested"
+    } else {
+      "task is not blocked"
+    },
+  })
+  rules.push({
+    rule: "R4",
+    matched: open_hit,
+    description: if open_hit {
+      "task is open; start work suggested"
+    } else {
+      "task is not open or next is restricted"
+    },
+  })
+  Ok(rules)
+}
+
+///|
+pub fn Box::health(self : Box) -> HealthReport {
+  let mut unlinked = 0
+  for id in self.observation_ids {
+    match self.observations.get(id) {
+      Some(observation) =>
+        if observation.task_id.is_blank() || observation.task_id != self.task_id {
+          unlinked = unlinked + 1
+        }
+      None => ()
+    }
+  }
+  {
+    contradictions: self.contradictions().length(),
+    stale_decisions: self.stale_decisions().length(),
+    unlinked_observations: unlinked,
+  }
+}
+
+///|
+fn audit_json_optional(value : String?) -> String {
+  match value {
+    Some(text) => "\"" + json_escape(text) + "\""
+    None => "null"
+  }
+}
+
+///|
+fn audit_json_chain(chain : Array[ExplanationStep]) -> String {
+  let mut output = "["
+  for index in 0..<chain.length() {
+    if index > 0 {
+      output = output + ","
+    }
+    let step = chain[index]
+    output = output +
+      "{\"kind\":\"" +
+      json_escape(step.kind) +
+      "\",\"id\":\"" +
+      json_escape(step.id) +
+      "\",\"text\":\"" +
+      json_escape(step.text) +
+      "\",\"rationale\":" +
+      audit_json_optional(step.rationale) +
+      "}"
+  }
+  output + "]"
+}
+
+///|
+fn audit_json_field(field : FieldView, explanation : Explanation) -> String {
+  "{\"field\":\"" +
+  json_escape(field.field) +
+  "\",\"value\":\"" +
+  json_escape(field.value) +
+  "\",\"chain\":" +
+  audit_json_chain(explanation.chain) +
+  "}"
+}
+
+///|
+pub fn Box::export_audit(self : Box) -> String {
+  let ordered = sorted_events(self.events)
+  let mut events = "["
+  for index in 0..<ordered.length() {
+    if index > 0 {
+      events = events + ","
+    }
+    events = events + event_json(ordered[index])
+  }
+  events = events + "]"
+  let mut explanations = "["
+  let mut first = true
+  for field in self.field_views(self.task_id) {
+    match self.why(self.task_id, field.field) {
+      Ok(explanation) => {
+        if !first {
+          explanations = explanations + ","
+        }
+        first = false
+        explanations = explanations + audit_json_field(field, explanation)
+      }
+      Err(_) => ()
+    }
+  }
+  match self.current_decision() {
+    Some(decision) =>
+      match self.why_decision(decision.id) {
+        Ok(explanation) => {
+          if !first {
+            explanations = explanations + ","
+          }
+          first = false
+          explanations = explanations +
+            "{\"decisionId\":\"" +
+            json_escape(decision.id) +
+            "\",\"chain\":" +
+            audit_json_chain(explanation.chain) +
+            "}"
+        }
+        Err(_) => ()
+      }
+    None => ()
+  }
+  explanations = explanations + "]"
+  let health = self.health()
+  let dropped = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
+  "{\"taskId\":\"" +
+  json_escape(self.task_id) +
+  "\",\"agentId\":\"" +
+  json_escape(self.agent_id) +
+  "\",\"stateHash\":\"" +
+  json_escape(self.state_hash()) +
+  "\",\"eventCount\":" +
+  self.event_count().to_string() +
+  ",\"events\":" +
+  events +
+  ",\"explanations\":" +
+  explanations +
+  ",\"health\":{\"contradictions\":" +
+  health.contradictions.to_string() +
+  ",\"staleDecisions\":" +
+  health.stale_decisions.to_string() +
+  ",\"unlinkedObservations\":" +
+  health.unlinked_observations.to_string() +
+  "},\"mergeReport\":{\"stateHash\":\"" +
+  json_escape(self.state_hash()) +
+  "\",\"eventCount\":" +
+  self.event_count().to_string() +
+  ",\"baseEventsDropped\":" +
+  dropped.to_string() +
+  "}}"
+}
+
+///|
+pub fn Store::timeline(
+  self : Store,
+  task_id : String,
+) -> Result[Array[TimelineEntry], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.timeline())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::causal_graph(
+  self : Store,
+  task_id : String,
+) -> Result[Array[CausalEdge], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.causal_graph())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::diff(
+  self : Store,
+  task_id : String,
+  from : String,
+  to : String,
+) -> Result[DiffReport, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.diff(from, to)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::explain_rules(
+  self : Store,
+  task_id : String,
+  agent_id : String,
+) -> Result[Array[RuleHit], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.explain_rules(agent_id)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::health(
+  self : Store,
+  task_id : String,
+) -> Result[HealthReport, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.health())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::export_audit(
+  self : Store,
+  task_id : String,
+) -> Result[String, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.export_audit())
+    None => Err(TaskNotFound)
+  }
+}
