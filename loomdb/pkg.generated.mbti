@@ -241,6 +241,7 @@ pub fn Store::import_events(Self, String, agent_id? : String, template? : String
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
+pub fn Store::put_fact(Self, String, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::status(Self, String) -> String?
 

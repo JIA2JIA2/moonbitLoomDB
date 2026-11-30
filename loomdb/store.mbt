@@ -104,6 +104,20 @@ pub fn Store::archive_box(
 }
 
 ///|
+pub fn Store::put_fact(
+  self : Store,
+  task_id : String,
+  subject : String,
+  predicate : String,
+  object : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.put_fact(subject, predicate, object)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::box(self : Store, task_id : String) -> Box? {
   self.boxes.get(task_id)
 }
