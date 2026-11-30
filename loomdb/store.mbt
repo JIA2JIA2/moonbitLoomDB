@@ -68,6 +68,30 @@ pub fn Store::create_templated_box(
 }
 
 ///|
+pub fn Store::fork_box(
+  self : Store,
+  source_task_id : String,
+  new_task_id : String,
+  agent_id? : String,
+) -> Result[Box, LoomError] {
+  if self.boxes.contains(new_task_id) {
+    return Err(BoxExists)
+  }
+  let source = match self.boxes.get(source_task_id) {
+    Some(box) => box
+    None => return Err(TaskNotFound)
+  }
+  let agent = agent_id.unwrap_or(source.agent_id)
+  let forked = match source.fork(new_task_id, agent_id=agent) {
+    Ok(box) => box
+    Err(error) => return Err(error)
+  }
+  self.boxes.set(new_task_id, forked)
+  self.statuses.set(new_task_id, "active")
+  Ok(forked)
+}
+
+///|
 pub fn Store::archive_box(
   self : Store,
   task_id : String,

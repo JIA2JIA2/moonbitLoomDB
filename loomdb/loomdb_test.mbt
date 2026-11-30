@@ -301,3 +301,64 @@ test "store supports template box creation" {
   assert_eq(box.template(), Some("bugfix"))
   assert_eq(store.list_boxes().length(), 1)
 }
+
+///|
+test "fork inherits state and stays independent" {
+  let original = expect(@loomdb.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(original.put_fact("repo:loom", "buildTool", "pnpm"))
+  let _ = expect(original.set_task("issue-42", "status", "blocked"))
+  let _ = expect(
+    original.add_decision("下一步", "先补回归测试", "风险高"),
+  )
+  let _ = expect(
+    original.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+  )
+  let forked = expect(original.fork("issue-43"))
+  assert_eq(forked.task_id(), "issue-43")
+  let inherited = expect(forked.context("agent:a", "issue-43"))
+  assert_eq(inherited.status, "blocked")
+  assert_eq(inherited.facts.length(), 1)
+  assert_eq(inherited.decisions.length(), 1)
+  assert_eq(inherited.observations.length(), 1)
+  assert_eq(inherited.observations[0].task_id, "issue-43")
+  let _ = expect(forked.put_fact("repo:loom", "buildTool", "npm"))
+  let _ = expect(forked.set_task("issue-43", "status", "open"))
+  let original_context = expect(original.context("agent:a", "issue-42"))
+  assert_eq(original_context.status, "blocked")
+  assert_eq(original_context.facts[0].object, "pnpm")
+  let forked_context = expect(forked.context("agent:a", "issue-43"))
+  assert_eq(forked_context.status, "open")
+  assert_eq(forked_context.facts[0].object, "npm")
+  assert_true(original.state_hash() != forked.state_hash())
+}
+
+///|
+test "fork rejects same task and existing targets" {
+  let box = expect(@loomdb.create_box("issue-42"))
+  let same = box.fork("issue-42").unwrap_err()
+  assert_eq(same.code(), "E_TASK_MISMATCH")
+  let store = @loomdb.new_store()
+  let _ = expect(store.create_box("issue-42"))
+  let _ = expect(store.create_box("issue-43"))
+  let existing = store.fork_box("issue-42", "issue-43").unwrap_err()
+  assert_eq(existing.code(), "E_BOX_EXISTS")
+  let missing = store.fork_box("issue-404", "issue-44").unwrap_err()
+  assert_eq(missing.code(), "E_TASK_NOT_FOUND")
+}
+
+///|
+test "store fork registers active box and inherits template" {
+  let store = @loomdb.new_store()
+  let original = expect(
+    store.create_templated_box("issue-42", "bugfix", agent_id="agent:a"),
+  )
+  let _ = expect(original.put_fact("repo:loom", "buildTool", "pnpm"))
+  let forked = expect(store.fork_box("issue-42", "issue-43"))
+  assert_eq(store.box_count(), 2)
+  assert_eq(store.list_boxes().length(), 2)
+  assert_eq(forked.task_id(), "issue-43")
+  assert_eq(forked.template(), Some("bugfix"))
+  assert_eq(forked.slots().length(), 4)
+  let context = expect(forked.context("agent:a", "issue-43"))
+  assert_eq(context.facts.length(), 1)
+}

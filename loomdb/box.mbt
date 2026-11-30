@@ -351,3 +351,43 @@ fn Box::find_event(self : Box, event_id : String) -> Event? {
   }
   None
 }
+
+///|
+fn rewrite_event_for_task(event : Event, new_task_id : String) -> Event {
+  let kind = match event.kind {
+    TaskFieldSet(_, field, value) => TaskFieldSet(new_task_id, field, value)
+    ObservationAdded(id, tool, status, summary, _) =>
+      ObservationAdded(id, tool, status, summary, new_task_id)
+    _ => event.kind
+  }
+  { id: event.id, author: event.author, clock: event.clock, kind, }
+}
+
+///|
+pub fn Box::fork(
+  self : Box,
+  new_task_id : String,
+  agent_id? : String,
+) -> Result[Box, LoomError] {
+  if new_task_id.is_blank() {
+    return Err(EmptyTaskId)
+  }
+  if new_task_id == self.task_id {
+    return Err(TaskMismatch)
+  }
+  let agent = agent_id.unwrap_or(self.agent_id)
+  if agent.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  let forked = new_box(new_task_id, agent)
+  forked.template = self.template
+  forked.slots = self.slots.copy()
+  forked.clock = self.clock
+  let copied : Array[Event] = []
+  for event in self.events {
+    copied.push(rewrite_event_for_task(event, new_task_id))
+  }
+  forked.events = copied
+  forked.rebuild()
+  Ok(forked)
+}
