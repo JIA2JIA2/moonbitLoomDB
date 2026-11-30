@@ -161,6 +161,52 @@ pub fn Store::link_decision(
 }
 
 ///|
+pub fn Store::list_decisions(
+  self : Store,
+  task_id : String,
+) -> Result[Array[DecisionView], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.list_decisions())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::why_decision(
+  self : Store,
+  task_id : String,
+  decision_id : String,
+) -> Result[DecisionExplanation, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.why_decision(decision_id)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::decision_history(
+  self : Store,
+  task_id : String,
+  question : String,
+) -> Result[Array[DecisionView], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.decision_history(question)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::stale_decisions(
+  self : Store,
+  task_id : String,
+) -> Result[Array[StaleDecision], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.stale_decisions())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_dep(
   self : Store,
   task_id : String,

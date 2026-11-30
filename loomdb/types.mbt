@@ -48,6 +48,7 @@ pub(all) enum LoomError {
   InvalidSort
   EmptyDependency
   DecisionNotFound
+  DecisionCycle
 }
 
 ///|
@@ -81,6 +82,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidSort => "E_INVALID_SORT"
     EmptyDependency => "E_EMPTY_DEPENDENCY"
     DecisionNotFound => "E_DECISION_NOT_FOUND"
+    DecisionCycle => "E_DECISION_CYCLE"
   }
 }
 
@@ -162,6 +164,13 @@ pub(all) struct DecisionView {
 }
 
 ///|
+pub(all) struct StaleDecision {
+  id : String
+  superseded_by : String
+  referenced_by : Array[String]
+}
+
+///|
 pub(all) struct ObservationView {
   id : String
   tool : String
@@ -203,6 +212,18 @@ pub(all) struct Explanation {
   task_id : String
   field : String
   value : String?
+  chain : Array[ExplanationStep]
+}
+
+///|
+pub(all) struct DecisionExplanation {
+  id : String
+  question : String
+  choice : String
+  rationale : String
+  supersedes : String?
+  superseded_by : String?
+  depends_on : Array[String]
   chain : Array[ExplanationStep]
 }
 

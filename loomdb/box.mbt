@@ -801,6 +801,11 @@ pub fn Box::add_decision(
   }
   let next_clock = self.clock + 1
   let id = "decision:d" + next_clock.to_string()
+  for dependency in dependencies {
+    if decision_would_cycle(self, id, dependency) {
+      return Err(DecisionCycle)
+    }
+  }
   let decision = self.append(
     DecisionAdded(id, question, choice, rationale, supersedes),
   )
@@ -821,6 +826,9 @@ pub fn Box::link_decision(
   }
   if dependency.is_blank() {
     return Err(EmptyDependency)
+  }
+  if decision_would_cycle(self, decision_id, dependency) {
+    return Err(DecisionCycle)
   }
   Ok(self.append(DecisionDepends(decision_id, dependency)))
 }

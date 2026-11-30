@@ -67,6 +67,7 @@ pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
+pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
@@ -75,6 +76,7 @@ pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
+pub fn Box::list_decisions(Self) -> Array[DecisionView]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
@@ -86,11 +88,13 @@ pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
 pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
+pub fn Box::stale_decisions(Self) -> Array[StaleDecision]
 pub fn Box::state_hash(Self) -> String
 pub fn Box::stored_event_count(Self) -> Int32
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
+pub fn Box::why_decision(Self, String) -> Result[DecisionExplanation, LoomError]
 pub fn Box::why_fact(Self, String, String) -> Result[FactExplanation, LoomError]
 
 type BoxBase
@@ -150,6 +154,17 @@ pub(all) struct ContextPack {
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
   blocked_reasons : Array[String]
+}
+
+pub(all) struct DecisionExplanation {
+  id : String
+  question : String
+  choice : String
+  rationale : String
+  supersedes : String?
+  superseded_by : String?
+  depends_on : Array[String]
+  chain : Array[ExplanationStep]
 }
 
 type DecisionState
@@ -275,6 +290,7 @@ pub(all) enum LoomError {
   InvalidSort
   EmptyDependency
   DecisionNotFound
+  DecisionCycle
 }
 pub fn LoomError::code(Self) -> String
 
@@ -292,6 +308,12 @@ pub(all) struct ObservationView {
   status : String
   summary : String
   task_id : String
+}
+
+pub(all) struct StaleDecision {
+  id : String
+  superseded_by : String
+  referenced_by : Array[String]
 }
 
 pub(all) struct StateChange {
@@ -315,6 +337,7 @@ pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomE
 pub fn Store::contradictions(Self, String) -> Result[Array[FactContradiction], LoomError]
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::decision_history(Self, String, String) -> Result[Array[DecisionView], LoomError]
 pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
@@ -325,6 +348,7 @@ pub fn Store::import_events(Self, String, agent_id? : String, template? : String
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::link_decision(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
+pub fn Store::list_decisions(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
@@ -333,7 +357,9 @@ pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomEr
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
 pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
+pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]
 pub fn Store::status(Self, String) -> String?
+pub fn Store::why_decision(Self, String, String) -> Result[DecisionExplanation, LoomError]
 
 // Type aliases
 
