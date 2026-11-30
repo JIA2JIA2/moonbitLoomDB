@@ -84,6 +84,8 @@ pub(all) enum LoomError {
   EmptyGoal
   InvalidMergeStrategy
   InvalidIncrement
+  InvalidQuery
+  InvalidVector
 }
 
 ///|
@@ -136,6 +138,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     EmptyGoal => "E_EMPTY_GOAL"
     InvalidMergeStrategy => "E_INVALID_MERGE_STRATEGY"
     InvalidIncrement => "E_INVALID_INCREMENT"
+    InvalidQuery => "E_INVALID_QUERY"
+    InvalidVector => "E_INVALID_VECTOR"
   }
 }
 
@@ -429,6 +433,51 @@ pub(all) struct EventPack {
   hash : String
   original_size : Int32
   packed_size : Int32
+}
+
+///|
+pub(all) struct SearchHit {
+  kind : String
+  id : String
+  text : String
+  task_id : String
+  event_id : String
+  position : Int32
+  fields : Map[String, String]
+}
+
+///|
+pub(all) struct QueryOptions {
+  kind : String?
+  field : String?
+  value : String?
+  limit : Int32?
+  cursor : String?
+}
+
+///|
+pub(all) struct AggregateGroup {
+  key : String
+  count : Int32
+}
+
+///|
+pub(all) struct DependencyHop {
+  from : String
+  to : String
+  depth : Int32
+}
+
+///|
+pub(all) struct VectorEntry {
+  id : String
+  vector : Array[Double]
+}
+
+///|
+pub(all) struct VectorHit {
+  id : String
+  score : Double
 }
 
 ///|

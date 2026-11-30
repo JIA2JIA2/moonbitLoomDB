@@ -24,6 +24,8 @@ pub fn pack_events(Array[Event]) -> EventPack
 
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
 
+pub fn search_by_vector(Array[Double], Array[VectorEntry], limit? : Int32) -> Result[Array[VectorHit], LoomError]
+
 pub fn sign_event(Event, String) -> String
 
 pub fn unpack_box(String, agent_id? : String) -> Result[Box, LoomError]
@@ -49,6 +51,11 @@ pub(all) struct Action {
 }
 
 type ActionState
+
+pub(all) struct AggregateGroup {
+  key : String
+  count : Int32
+}
 
 type ArtifactState
 
@@ -99,6 +106,7 @@ pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, task_id? : String, output_ref? : String) -> Result[Event, LoomError]
 pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Box::agent_id(Self) -> String
+pub fn Box::aggregate(Self, String) -> Result[Array[AggregateGroup], LoomError]
 pub fn Box::approve_action(Self, String) -> Result[Event, LoomError]
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
@@ -134,10 +142,13 @@ pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
 pub fn Box::plan(Self, String) -> Result[PlanView, LoomError]
 pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
+pub fn Box::query(Self, QueryOptions) -> Result[Array[SearchHit], LoomError]
+pub fn Box::recursive_dependencies(Self, Int32) -> Result[Array[DependencyHop], LoomError]
 pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::replay(Self, Array[Event]) -> Result[Self, LoomError]
 pub fn Box::replay_step(Self, Int32) -> Result[Self, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
+pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
 pub fn Box::set_merge_strategy(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
@@ -148,6 +159,7 @@ pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
 pub fn Box::stale_decisions(Self) -> Array[StaleDecision]
 pub fn Box::state_hash(Self) -> String
 pub fn Box::stored_event_count(Self) -> Int32
+pub fn Box::stream_search(Self, String, cursor? : String) -> Result[SearchHit?, LoomError]
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
@@ -267,6 +279,12 @@ pub(all) struct DecisionView {
   supersedes : String?
   superseded_by : String?
   depends_on : Array[String]
+}
+
+pub(all) struct DependencyHop {
+  from : String
+  to : String
+  depth : Int32
 }
 
 type DependencyState
@@ -430,6 +448,8 @@ pub(all) enum LoomError {
   EmptyGoal
   InvalidMergeStrategy
   InvalidIncrement
+  InvalidQuery
+  InvalidVector
 }
 pub fn LoomError::code(Self) -> String
 
@@ -481,10 +501,28 @@ pub(all) struct PolicyView {
   enabled : Bool
 }
 
+pub(all) struct QueryOptions {
+  kind : String?
+  field : String?
+  value : String?
+  limit : Int32?
+  cursor : String?
+}
+
 pub(all) struct RuleHit {
   rule : String
   matched : Bool
   description : String
+}
+
+pub(all) struct SearchHit {
+  kind : String
+  id : String
+  text : String
+  task_id : String
+  event_id : String
+  position : Int32
+  fields : Map[String, String]
 }
 
 pub(all) struct StaleDecision {
@@ -511,6 +549,7 @@ pub fn Store::add_decision(Self, String, String, String, String, supersedes? : S
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::add_observation(Self, String, String, String, String, output_ref? : String) -> Result[Event, LoomError]
 pub fn Store::add_observations(Self, String, Array[ObservationInput]) -> Result[Array[Event], LoomError]
+pub fn Store::aggregate(Self, String, String) -> Result[Array[AggregateGroup], LoomError]
 pub fn Store::approve_action(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::artifacts(Self, String) -> Result[Array[ArtifactView], LoomError]
@@ -518,6 +557,7 @@ pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
 pub fn Store::causal_graph(Self, String) -> Result[Array[CausalEdge], LoomError]
+pub fn Store::common_dependencies(Self, Array[String]) -> Result[Array[String], LoomError]
 pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]
 pub fn Store::complete_action(Self, String, String, ObservationInput) -> Result[Array[Event], LoomError]
 pub fn Store::conflict_log(Self, String) -> Result[Array[ConflictEntry], LoomError]
@@ -553,10 +593,14 @@ pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::plan(Self, String, String) -> Result[PlanView, LoomError]
 pub fn Store::policies(Self, String) -> Result[Array[PolicyView], LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
+pub fn Store::query(Self, String, QueryOptions) -> Result[Array[SearchHit], LoomError]
+pub fn Store::query_across(Self, Array[String], QueryOptions) -> Result[Array[SearchHit], LoomError]
+pub fn Store::recursive_dependencies(Self, String, Int32) -> Result[Array[DependencyHop], LoomError]
 pub fn Store::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::replay(Self, String, Array[Event]) -> Result[Box, LoomError]
 pub fn Store::replay_step(Self, String, Int32) -> Result[Box, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Store::search(Self, String, String) -> Result[Array[SearchHit], LoomError]
 pub fn Store::set_merge_strategy(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
 pub fn Store::set_policy(Self, String, String, String, Bool, scope? : String) -> Result[Event, LoomError]
@@ -564,6 +608,7 @@ pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]
 pub fn Store::status(Self, String) -> String?
+pub fn Store::stream_search(Self, String, String, cursor? : String) -> Result[SearchHit?, LoomError]
 pub fn Store::timeline(Self, String) -> Result[Array[TimelineEntry], LoomError]
 pub fn Store::version_vector(Self, String) -> Result[Array[VersionEntry], LoomError]
 pub fn Store::why_decision(Self, String, String) -> Result[DecisionExplanation, LoomError]
@@ -575,6 +620,16 @@ pub(all) struct TimelineEntry {
   author : String
   kind : String
   summary : String
+}
+
+pub(all) struct VectorEntry {
+  id : String
+  vector : Array[Double]
+}
+
+pub(all) struct VectorHit {
+  id : String
+  score : Double
 }
 
 pub(all) struct VersionEntry {
