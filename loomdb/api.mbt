@@ -161,6 +161,15 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         output_ref,
       ),
     )
+  } else if tag == "artifact" && tokens.length() >= offset + 5 {
+    Some(
+      ArtifactAdded(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+        unescape_field(tokens[offset + 3]),
+        unescape_field(tokens[offset + 4]),
+      ),
+    )
   } else {
     None
   }
@@ -351,6 +360,22 @@ fn Box::export_base_text(self : Box) -> String {
       None => ()
     }
   }
+  for id in base.artifact_ids {
+    match base.artifacts.get(id) {
+      Some(value) =>
+        output = output +
+          "bartifact|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.name) +
+          "|" +
+          escape_field(value.uri) +
+          "|" +
+          escape_field(value.content_hash) +
+          "\n"
+      None => ()
+    }
+  }
   output
 }
 
@@ -459,6 +484,8 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         decision_ids: [],
         observations: Map([]),
         observation_ids: [],
+        artifacts: Map([]),
+        artifact_ids: [],
         dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
@@ -620,6 +647,25 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         output_ref,
       })
       base.observation_ids.push(id)
+    } else if tokens[0] == "bartifact" {
+      if tokens.length() != 5 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let id = unescape_field(tokens[1])
+      if base.artifacts.contains(id) {
+        return Err(ImportFailed)
+      }
+      base.artifacts.set(id, {
+        id,
+        name: unescape_field(tokens[2]),
+        uri: unescape_field(tokens[3]),
+        content_hash: unescape_field(tokens[4]),
+      })
+      base.artifact_ids.push(id)
     } else {
       return Err(ImportFailed)
     }

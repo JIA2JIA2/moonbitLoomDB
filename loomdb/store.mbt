@@ -235,6 +235,31 @@ pub fn Store::add_observations(
 }
 
 ///|
+pub fn Store::add_artifact(
+  self : Store,
+  task_id : String,
+  name : String,
+  uri : String,
+  content_hash : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.add_artifact(name, uri, content_hash)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::artifacts(
+  self : Store,
+  task_id : String,
+) -> Result[Array[ArtifactView], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.artifact_views())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_dep(
   self : Store,
   task_id : String,

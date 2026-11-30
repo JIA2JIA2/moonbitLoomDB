@@ -77,6 +77,16 @@ fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
       }
     None => ()
   }
+  match self.artifacts.get(dependency) {
+    Some(artifact) =>
+      return {
+        kind: "artifact",
+        id: dependency,
+        text: artifact.name + " (" + artifact.uri + ")",
+        rationale: None,
+      }
+    None => ()
+  }
   if dependency.has_prefix("fact:") {
     let reference = dependency[5:].to_owned()
     let parts = Array::from_iter(reference.split("#"))

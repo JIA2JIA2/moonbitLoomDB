@@ -8,6 +8,7 @@ pub(all) enum EventKind {
   DecisionAdded(String, String, String, String, String?)
   DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String, String?)
+  ArtifactAdded(String, String, String, String)
 }
 
 ///|
@@ -49,6 +50,9 @@ pub(all) enum LoomError {
   EmptyDependency
   DecisionNotFound
   DecisionCycle
+  EmptyArtifactName
+  EmptyArtifactUri
+  EmptyContentHash
 }
 
 ///|
@@ -83,6 +87,9 @@ pub fn LoomError::code(self : LoomError) -> String {
     EmptyDependency => "E_EMPTY_DEPENDENCY"
     DecisionNotFound => "E_DECISION_NOT_FOUND"
     DecisionCycle => "E_DECISION_CYCLE"
+    EmptyArtifactName => "E_EMPTY_ARTIFACT_NAME"
+    EmptyArtifactUri => "E_EMPTY_ARTIFACT_URI"
+    EmptyContentHash => "E_EMPTY_CONTENT_HASH"
   }
 }
 
@@ -191,6 +198,14 @@ pub(all) struct ObservationInput {
 }
 
 ///|
+pub(all) struct ArtifactView {
+  id : String
+  name : String
+  uri : String
+  content_hash : String
+}
+
+///|
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
@@ -207,6 +222,7 @@ pub(all) struct ContextPack {
   current_decision : DecisionView?
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
+  artifacts : Array[ArtifactView]
   blocked_reasons : Array[String]
 }
 

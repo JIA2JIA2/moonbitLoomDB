@@ -118,6 +118,15 @@ fn encode_kind(kind : EventKind) -> String {
       }
       line
     }
+    ArtifactAdded(id, name, uri, content_hash) =>
+      "artifact|" +
+      escape_field(id) +
+      "|" +
+      escape_field(name) +
+      "|" +
+      escape_field(uri) +
+      "|" +
+      escape_field(content_hash)
   }
 }
 
@@ -403,6 +412,21 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for id in self.artifact_ids {
+    match self.artifacts.get(id) {
+      Some(value) =>
+        output = output +
+          "|artifact|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.name) +
+          "|" +
+          escape_field(value.uri) +
+          "|" +
+          escape_field(value.content_hash)
+      None => ()
+    }
+  }
   output
 }
 
@@ -565,6 +589,16 @@ fn event_json(event : Event) -> String {
       }
       body
     }
+    ArtifactAdded(id, name, uri, content_hash) =>
+      ",\"kind\":\"artifact\",\"artifactId\":\"" +
+      json_escape(id) +
+      "\",\"name\":\"" +
+      json_escape(name) +
+      "\",\"uri\":\"" +
+      json_escape(uri) +
+      "\",\"contentHash\":\"" +
+      json_escape(content_hash) +
+      "\""
   }
   head + body + "}"
 }

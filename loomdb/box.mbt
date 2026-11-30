@@ -37,6 +37,14 @@ struct ObservationState {
 }
 
 ///|
+struct ArtifactState {
+  id : String
+  name : String
+  uri : String
+  content_hash : String
+}
+
+///|
 struct DependencyState {
   event_id : String
 }
@@ -52,6 +60,8 @@ struct BoxBase {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  artifacts : Map[String, ArtifactState]
+  artifact_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -71,6 +81,8 @@ pub struct Box {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  artifacts : Map[String, ArtifactState]
+  artifact_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -105,6 +117,8 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     decision_ids: [],
     observations: Map([]),
     observation_ids: [],
+    artifacts: Map([]),
+    artifact_ids: [],
     dependencies: Map([]),
   }
 }
@@ -217,6 +231,26 @@ fn copy_observations(
 }
 
 ///|
+fn copy_artifacts(
+  source : Map[String, ArtifactState],
+) -> Map[String, ArtifactState] {
+  let result : Map[String, ArtifactState] = Map([])
+  for id in source.keys() {
+    match source.get(id) {
+      Some(value) =>
+        result.set(id, {
+          id: value.id,
+          name: value.name,
+          uri: value.uri,
+          content_hash: value.content_hash,
+        })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
@@ -228,6 +262,8 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     decision_ids: self.decision_ids.copy(),
     observations: copy_observations(self.observations),
     observation_ids: self.observation_ids.copy(),
+    artifacts: copy_artifacts(self.artifacts),
+    artifact_ids: self.artifact_ids.copy(),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -275,6 +311,8 @@ fn BoxBase::fork(
     decision_ids: self.decision_ids.copy(),
     observations,
     observation_ids: self.observation_ids.copy(),
+    artifacts: copy_artifacts(self.artifacts),
+    artifact_ids: self.artifact_ids.copy(),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -287,6 +325,8 @@ fn Box::rebuild(self : Box) -> Unit {
   self.decision_ids.clear()
   self.observations.clear()
   self.observation_ids.clear()
+  self.artifacts.clear()
+  self.artifact_ids.clear()
   self.dependencies.clear()
   match self.base {
     Some(base) => {
@@ -348,6 +388,19 @@ fn Box::rebuild(self : Box) -> Unit {
           None => ()
         }
         self.observation_ids.push(id)
+      }
+      for id in base.artifact_ids {
+        match base.artifacts.get(id) {
+          Some(value) =>
+            self.artifacts.set(id, {
+              id: value.id,
+              name: value.name,
+              uri: value.uri,
+              content_hash: value.content_hash,
+            })
+          None => ()
+        }
+        self.artifact_ids.push(id)
       }
     }
     None => ()
@@ -434,6 +487,13 @@ fn Box::rebuild(self : Box) -> Unit {
           output_ref,
         })
       }
+      ArtifactAdded(id, name, uri, content_hash) =>
+        if self.artifact_by_hash(content_hash) is None {
+          if !self.artifacts.contains(id) {
+            self.artifact_ids.push(id)
+          }
+          self.artifacts.set(id, { id, name, uri, content_hash, })
+        }
     }
   }
   for link in dependency_links {
@@ -932,6 +992,41 @@ pub fn Box::add_observations(
 }
 
 ///|
+fn Box::artifact_by_hash(self : Box, content_hash : String) -> ArtifactState? {
+  for id in self.artifact_ids {
+    match self.artifacts.get(id) {
+      Some(value) =>
+        if value.content_hash == content_hash {
+          return Some(value)
+        }
+      None => ()
+    }
+  }
+  None
+}
+
+///|
+pub fn Box::add_artifact(
+  self : Box,
+  name : String,
+  uri : String,
+  content_hash : String,
+) -> Result[Event, LoomError] {
+  if name.is_blank() {
+    return Err(EmptyArtifactName)
+  }
+  if uri.is_blank() {
+    return Err(EmptyArtifactUri)
+  }
+  if content_hash.is_blank() {
+    return Err(EmptyContentHash)
+  }
+  let next_clock = self.clock + 1
+  let id = "artifact:a" + next_clock.to_string()
+  Ok(self.append(ArtifactAdded(id, name, uri, content_hash)))
+}
+
+///|
 fn valid_event(event : Event) -> Bool {
   let kind_valid = match event.kind {
     FactSet(
@@ -960,6 +1055,11 @@ fn valid_event(event : Event) -> Bool {
       !task_id.is_blank() && !dependency.is_blank()
     DecisionDepends(decision_id, dependency) =>
       !decision_id.is_blank() && !dependency.is_blank()
+    ArtifactAdded(id, name, uri, content_hash) =>
+      !id.is_blank() &&
+      !name.is_blank() &&
+      !uri.is_blank() &&
+      !content_hash.is_blank()
     _ => true
   }
   !event.author.is_blank() &&

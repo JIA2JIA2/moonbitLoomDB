@@ -71,6 +71,16 @@ fn ObservationState::view(self : ObservationState) -> ObservationView {
 }
 
 ///|
+fn ArtifactState::view(self : ArtifactState) -> ArtifactView {
+  {
+    id: self.id,
+    name: self.name,
+    uri: self.uri,
+    content_hash: self.content_hash,
+  }
+}
+
+///|
 fn FactState::valid_at(self : FactState, as_of : String) -> Bool {
   let after_start = match self.valid_from {
     Some(value) => value <= as_of
@@ -222,6 +232,18 @@ fn Box::observation_views(
 }
 
 ///|
+fn Box::artifact_views(self : Box) -> Array[ArtifactView] {
+  let views : Array[ArtifactView] = []
+  for id in self.artifact_ids {
+    match self.artifacts.get(id) {
+      Some(state) => views.push(state.view())
+      None => ()
+    }
+  }
+  views
+}
+
+///|
 fn Box::field_views(self : Box, task_id : String) -> Array[FieldView] {
   let views : Array[FieldView] = []
   match self.tasks.get(task_id) {
@@ -294,6 +316,7 @@ pub fn Box::context(
     current_decision: self.current_decision(),
     decisions: self.decision_views(),
     observations,
+    artifacts: self.artifact_views(),
     blocked_reasons: reasons,
   })
 }

@@ -211,6 +211,24 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
     }
     let output_ref = text_field(fields, "outputRef")
     ObservationAdded(observation_id, tool, status, summary, task_id, output_ref)
+  } else if kind_name == "artifact" {
+    let artifact_id = match text_field(fields, "artifactId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let name = match text_field(fields, "name") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let uri = match text_field(fields, "uri") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let content_hash = match text_field(fields, "contentHash") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    ArtifactAdded(artifact_id, name, uri, content_hash)
   } else {
     return Err(ImportFailed)
   }

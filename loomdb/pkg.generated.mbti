@@ -32,6 +32,15 @@ pub(all) struct Action {
   assignee : String?
 }
 
+type ArtifactState
+
+pub(all) struct ArtifactView {
+  id : String
+  name : String
+  uri : String
+  content_hash : String
+}
+
 pub(all) struct Blocker {
   observation_id : String
   tool : String
@@ -56,8 +65,11 @@ pub struct Box {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  artifacts : Map[String, ArtifactState]
+  artifact_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
+pub fn Box::add_artifact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::add_decision(Self, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, task_id? : String, output_ref? : String) -> Result[Event, LoomError]
@@ -155,6 +167,7 @@ pub(all) struct ContextPack {
   current_decision : DecisionView?
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
+  artifacts : Array[ArtifactView]
   blocked_reasons : Array[String]
 }
 
@@ -204,6 +217,7 @@ pub(all) enum EventKind {
   DecisionAdded(String, String, String, String, String?)
   DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String, String?)
+  ArtifactAdded(String, String, String, String)
 }
 
 pub(all) struct Explanation {
@@ -293,6 +307,9 @@ pub(all) enum LoomError {
   EmptyDependency
   DecisionNotFound
   DecisionCycle
+  EmptyArtifactName
+  EmptyArtifactUri
+  EmptyContentHash
 }
 pub fn LoomError::code(Self) -> String
 
@@ -338,11 +355,13 @@ pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
 }
+pub fn Store::add_artifact(Self, String, String, String, String) -> Result[Event, LoomError]
 pub fn Store::add_decision(Self, String, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::add_observation(Self, String, String, String, String, output_ref? : String) -> Result[Event, LoomError]
 pub fn Store::add_observations(Self, String, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
+pub fn Store::artifacts(Self, String) -> Result[Array[ArtifactView], LoomError]
 pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
