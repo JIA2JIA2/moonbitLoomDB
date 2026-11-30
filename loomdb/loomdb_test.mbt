@@ -193,7 +193,7 @@ test "N-08 errors expose stable codes" {
 }
 
 ///|
-test "list boxes shows task id and status" {
+test "list boxes hides archived boxes by default" {
   let store = @loomdb.new_store()
   let issue42 = expect(store.create_box("issue-42", agent_id="agent:a"))
   let _ = expect(issue42.put_fact("repo:loom", "buildTool", "pnpm"))
@@ -201,10 +201,13 @@ test "list boxes shows task id and status" {
   let _ = expect(issue43.set_task("issue-43", "status", "blocked"))
   let _ = expect(store.archive_box("issue-43"))
   assert_eq(store.box_count(), 2)
-  let infos = store.list_boxes()
-  assert_eq(infos.length(), 2)
-  assert_eq(infos[0].display(), "issue-42 active")
-  assert_eq(infos[1].display(), "issue-43 archived")
+  let active = store.list_boxes()
+  assert_eq(active.length(), 1)
+  assert_eq(active[0].display(), "issue-42 active")
+  let all = store.list_boxes(include_archived=true)
+  assert_eq(all.length(), 2)
+  assert_eq(all[0].display(), "issue-42 active")
+  assert_eq(all[1].display(), "issue-43 archived")
   assert_true(store.has_box("issue-42"))
   let reopened = match store.box("issue-42") {
     Some(box) => box
@@ -222,4 +225,19 @@ test "store lifecycle errors use stable codes" {
   assert_eq(duplicate.code(), "E_BOX_EXISTS")
   let missing = store.archive_box("issue-404").unwrap_err()
   assert_eq(missing.code(), "E_TASK_NOT_FOUND")
+}
+
+///|
+test "archived boxes stay exportable" {
+  let store = @loomdb.new_store()
+  let box = expect(store.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(box.put_fact("repo:loom", "buildTool", "pnpm"))
+  let before = box.export_text()
+  let _ = expect(store.archive_box("issue-42"))
+  assert_eq(store.list_boxes().length(), 0)
+  assert_eq(store.list_boxes(include_archived=true).length(), 1)
+  let exported = expect(store.export_box("issue-42"))
+  assert_eq(exported, before)
+  let restored = expect(@loomdb.import_box(exported, "agent:copy"))
+  assert_eq(restored.state_hash(), box.state_hash())
 }

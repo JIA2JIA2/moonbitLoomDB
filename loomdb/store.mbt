@@ -64,15 +64,30 @@ pub fn Store::box_count(self : Store) -> Int32 {
 }
 
 ///|
-pub fn Store::list_boxes(self : Store) -> Array[BoxInfo] {
+pub fn Store::list_boxes(
+  self : Store,
+  include_archived? : Bool,
+) -> Array[BoxInfo] {
+  let with_archived = include_archived.unwrap_or(false)
   let ids = Array::from_iter(self.boxes.keys())
   ids.sort_by(fn(a, b) { a.compare(b) })
   let infos : Array[BoxInfo] = []
   for id in ids {
-    infos.push({
-      task_id: id,
-      status: self.statuses.get_or_default(id, "active"),
-    })
+    let status = self.statuses.get_or_default(id, "active")
+    if with_archived || status != "archived" {
+      infos.push({ task_id: id, status, })
+    }
   }
   infos
+}
+
+///|
+pub fn Store::export_box(
+  self : Store,
+  task_id : String,
+) -> Result[String, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.export_text())
+    None => Err(TaskNotFound)
+  }
 }

@@ -173,8 +173,9 @@ pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
 pub fn Store::create_box(Self, String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
-pub fn Store::list_boxes(Self) -> Array[BoxInfo]
+pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::status(Self, String) -> String?
 
 // Type aliases
