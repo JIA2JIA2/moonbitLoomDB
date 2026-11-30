@@ -13,6 +13,7 @@ test "R-01 create empty box has stable hash" {
   assert_eq(box.task_id(), "issue-42")
   assert_eq(box.agent_id(), "agent:planner")
   assert_eq(box.event_count(), 0)
+  assert_eq(box.state_hash(), "sha256:" + "0".repeat(64))
   assert_eq(box.state_hash(), other.state_hash())
 }
 
@@ -58,6 +59,8 @@ test "acceptance: two agents fix issue-42" {
   assert_eq(actions.length(), 1)
   assert_eq(actions[0].description, "write regression test for issue-42")
   assert_eq(forward.state_hash(), backward.state_hash())
+  assert_eq(forward.state_hash().length(), 71)
+  assert_true(forward.state_hash().has_prefix("sha256:"))
 }
 
 ///|

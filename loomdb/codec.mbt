@@ -86,23 +86,142 @@ fn encode_event(event : Event) -> String {
 }
 
 ///|
-fn fnv1a(text : String) -> UInt32 {
-  let mut hash : UInt32 = 2166136261U
-  for code_unit in text {
-    hash = hash ^ code_unit.to_uint()
-    hash = hash * 16777619U
-  }
-  hash
+fn rotate_right(value : UInt32, bits : Int32) -> UInt32 {
+  (value >> bits) | (value << (32 - bits))
 }
 
 ///|
-fn hash_hex(text : String) -> String {
-  let raw = fnv1a(text).to_string(radix=16)
-  let mut prefix = ""
-  for _ in 0..<(8 - raw.length()) {
-    prefix = prefix + "0"
+fn as_uint(value : Int32) -> UInt32 {
+  value.reinterpret_as_uint()
+}
+
+///|
+fn utf8_encode(text : String) -> Array[UInt32] {
+  let bytes : Array[UInt32] = []
+  for char in text {
+    let code = char.to_int()
+    if code < 0x80 {
+      bytes.push(as_uint(code))
+    } else if code < 0x800 {
+      bytes.push(0xC0U | as_uint(code >> 6))
+      bytes.push(0x80U | as_uint(code & 0x3F))
+    } else if code < 0x10000 {
+      bytes.push(0xE0U | as_uint(code >> 12))
+      bytes.push(0x80U | as_uint((code >> 6) & 0x3F))
+      bytes.push(0x80U | as_uint(code & 0x3F))
+    } else {
+      bytes.push(0xF0U | as_uint(code >> 18))
+      bytes.push(0x80U | as_uint((code >> 12) & 0x3F))
+      bytes.push(0x80U | as_uint((code >> 6) & 0x3F))
+      bytes.push(0x80U | as_uint(code & 0x3F))
+    }
   }
-  prefix + raw
+  bytes
+}
+
+///|
+fn sha256_hex(text : String) -> String {
+  let message = utf8_encode(text)
+  let original_length = message.length()
+  message.push(0x80U)
+  while message.length() % 64 != 56 {
+    message.push(0U)
+  }
+  let bit_length = as_uint(original_length) * 8U
+  message.push(0U)
+  message.push(0U)
+  message.push(0U)
+  message.push(0U)
+  message.push((bit_length >> 24) & 0xFFU)
+  message.push((bit_length >> 16) & 0xFFU)
+  message.push((bit_length >> 8) & 0xFFU)
+  message.push(bit_length & 0xFFU)
+  let state : Array[UInt32] = [
+    0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU, 0x510e527fU, 0x9b05688cU,
+    0x1f83d9abU, 0x5be0cd19U,
+  ]
+  let constants : Array[UInt32] = [
+    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
+    0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+    0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
+    0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+    0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
+    0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
+    0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+  ]
+  let schedule : Array[UInt32] = Array::make(64, 0U)
+  let mut offset = 0
+  while offset < message.length() {
+    for index in 0..<16 {
+      let base = offset + index * 4
+      schedule[index] = (message[base] << 24) |
+        (message[base + 1] << 16) |
+        (message[base + 2] << 8) |
+        message[base + 3]
+    }
+    for index in 16..<64 {
+      let small0 = rotate_right(schedule[index - 15], 7) ^
+        rotate_right(schedule[index - 15], 18) ^
+        (schedule[index - 15] >> 3)
+      let small1 = rotate_right(schedule[index - 2], 17) ^
+        rotate_right(schedule[index - 2], 19) ^
+        (schedule[index - 2] >> 10)
+      schedule[index] = schedule[index - 16] +
+        small0 +
+        schedule[index - 7] +
+        small1
+    }
+    let mut a = state[0]
+    let mut b = state[1]
+    let mut c = state[2]
+    let mut d = state[3]
+    let mut e = state[4]
+    let mut f = state[5]
+    let mut g = state[6]
+    let mut h = state[7]
+    for index in 0..<64 {
+      let sigma1 = rotate_right(e, 6) ^
+        rotate_right(e, 11) ^
+        rotate_right(e, 25)
+      let choose = (e & f) ^ ((e ^ 0xFFFFFFFFU) & g)
+      let temp1 = h + sigma1 + choose + constants[index] + schedule[index]
+      let sigma0 = rotate_right(a, 2) ^
+        rotate_right(a, 13) ^
+        rotate_right(a, 22)
+      let majority = (a & b) ^ (a & c) ^ (b & c)
+      let temp2 = sigma0 + majority
+      h = g
+      g = f
+      f = e
+      e = d + temp1
+      d = c
+      c = b
+      b = a
+      a = temp1 + temp2
+    }
+    state[0] = state[0] + a
+    state[1] = state[1] + b
+    state[2] = state[2] + c
+    state[3] = state[3] + d
+    state[4] = state[4] + e
+    state[5] = state[5] + f
+    state[6] = state[6] + g
+    state[7] = state[7] + h
+    offset = offset + 64
+  }
+  let mut output = ""
+  for index in 0..<8 {
+    let part = state[index].to_string(radix=16)
+    for _ in 0..<(8 - part.length()) {
+      output = output + "0"
+    }
+    output = output + part
+  }
+  output
 }
 
 ///|
@@ -117,5 +236,9 @@ fn Box::canonical(self : Box) -> String {
 
 ///|
 pub fn Box::state_hash(self : Box) -> String {
-  hash_hex(self.canonical())
+  if self.events.length() == 0 {
+    "sha256:" + "0".repeat(64)
+  } else {
+    "sha256:" + sha256_hex(self.canonical())
+  }
 }
