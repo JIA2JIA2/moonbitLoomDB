@@ -104,7 +104,7 @@ fn Box::is_sensitive_field(self : Box, field : String) -> Bool {
 
 ///|
 fn Box::build_integrity_ledger(self : Box) -> String {
-  let ordered = sorted_events(self.events)
+  let (ordered, _, _) = self.build_event_index()
   let mut output = ""
   for index in 0..<ordered.length() {
     if index > 0 {
@@ -212,105 +212,6 @@ pub fn Box::verify_integrity(self : Box) -> IntegrityReport {
 }
 
 ///|
-fn hex_value(code : Int32) -> Int32? {
-  let zero = '0'.to_int()
-  let nine = '9'.to_int()
-  let lower_a = 'a'.to_int()
-  let lower_f = 'f'.to_int()
-  if code >= zero && code <= nine {
-    Some(code - zero)
-  } else if code >= lower_a && code <= lower_f {
-    Some(code - lower_a + 10)
-  } else {
-    None
-  }
-}
-
-///|
-pub fn Box::encrypt(self : Box, key : String) -> Result[String, LoomError] {
-  if key.is_blank() {
-    return Err(InvalidKey)
-  }
-  let plaintext = self.export_text()
-  let payload = "sha256:" + sha256_hex(plaintext) + "\n" + plaintext
-  let key_hex = sha256_hex(key)
-  let key_length = key_hex.length()
-  let mut cipher = "LOOMENC1\n"
-  let mut index = 0
-  for char in payload {
-    let code = char.to_int()
-    for shift in [20, 16, 12, 8, 4, 0] {
-      let plain_digit = (code >> shift) & 0xF
-      let key_char = key_hex[index % key_length]
-      let key_digit = match hex_value(key_char.to_int()) {
-        Some(value) => value
-        None => return Err(IntegrityFailed)
-      }
-      cipher = cipher + hex_digit(plain_digit ^ key_digit).to_string()
-      index = index + 1
-    }
-  }
-  Ok(cipher)
-}
-
-///|
-pub fn decrypt_box(
-  data : String,
-  key : String,
-  agent_id? : String,
-) -> Result[Box, LoomError] {
-  if key.is_blank() {
-    return Err(InvalidKey)
-  }
-  if !data.has_prefix("LOOMENC1\n") {
-    return Err(IntegrityFailed)
-  }
-  let body = data[9:].to_owned()
-  if body.length() % 6 != 0 {
-    return Err(IntegrityFailed)
-  }
-  let key_hex = sha256_hex(key)
-  let key_length = key_hex.length()
-  let mut payload = ""
-  let mut index = 0
-  let mut offset = 0
-  while offset < body.length() {
-    let mut code = 0
-    for digit_index in 0..<6 {
-      let cipher_char = body[offset + digit_index]
-      let cipher_digit = match hex_value(cipher_char.to_int()) {
-        Some(value) => value
-        None => return Err(IntegrityFailed)
-      }
-      let key_digit = match hex_value(key_hex[index % key_length].to_int()) {
-        Some(value) => value
-        None => return Err(IntegrityFailed)
-      }
-      code = (code << 4) | (cipher_digit ^ key_digit)
-      index = index + 1
-    }
-    let char = match code.to_char() {
-      Some(value) => value
-      None => return Err(IntegrityFailed)
-    }
-    payload = payload + char.to_string()
-    offset = offset + 6
-  }
-  if payload.length() < 72 || payload[71].to_int() != '\n'.to_int() {
-    return Err(IntegrityFailed)
-  }
-  let expected = payload[0:71].to_owned()
-  let plaintext = payload[72:].to_owned()
-  if expected != "sha256:" + sha256_hex(plaintext) {
-    return Err(IntegrityFailed)
-  }
-  match agent_id {
-    Some(value) => import_box(plaintext, value)
-    None => import_box(plaintext, "agent:restored")
-  }
-}
-
-///|
 pub fn Store::set_permission(
   self : Store,
   task_id : String,
@@ -368,18 +269,6 @@ pub fn Store::verify_integrity(
 ) -> Result[IntegrityReport, LoomError] {
   match self.boxes.get(task_id) {
     Some(box) => Ok(box.verify_integrity())
-    None => Err(TaskNotFound)
-  }
-}
-
-///|
-pub fn Store::encrypt_box(
-  self : Store,
-  task_id : String,
-  key : String,
-) -> Result[String, LoomError] {
-  match self.boxes.get(task_id) {
-    Some(box) => box.encrypt(key)
     None => Err(TaskNotFound)
   }
 }

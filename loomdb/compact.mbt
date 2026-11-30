@@ -8,7 +8,7 @@ pub fn Box::compact(
     Some(base) => base.events_dropped
     None => 0
   }
-  let ordered = sorted_events(self.events)
+  let (ordered, _, _) = self.build_event_index()
   let mut prefix_count = 0
   match at {
     Some(value) =>

@@ -1,7 +1,7 @@
 ///|
 pub fn Box::contradictions(self : Box) -> Array[FactContradiction] {
   let grouped : Map[String, Map[String, Event]] = Map([])
-  for event in sorted_events(self.events) {
+  for event in self.build_event_index().0 {
     match event.kind {
       FactSet(subject, predicate, object, _, _, _, _) => {
         let key = subject + "\u{1f}" + predicate

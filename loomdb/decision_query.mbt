@@ -283,23 +283,29 @@ pub fn Box::decision_history(
 
 ///|
 pub fn Box::stale_decisions(self : Box) -> Array[StaleDecision] {
+  let reverse_map : Map[String, Array[String]] = Map([])
+  for other_id in self.decision_ids {
+    match self.decisions.get(other_id) {
+      Some(other) =>
+        for dep in other.depends_on {
+          let refs = reverse_map.get_or_init(dep, fn() {
+            let arr : Array[String] = []
+            arr
+          })
+          refs.push(other_id)
+        }
+      None => ()
+    }
+  }
   let stale : Array[StaleDecision] = []
   for id in self.decision_ids {
     match self.decisions.get(id) {
       Some(decision) =>
         match decision.superseded_by {
           Some(replacement) => {
-            let referenced_by : Array[String] = []
-            for other_id in self.decision_ids {
-              if other_id != id {
-                match self.decisions.get(other_id) {
-                  Some(other) =>
-                    if other.depends_on.contains(id) {
-                      referenced_by.push(other_id)
-                    }
-                  None => ()
-                }
-              }
+            let referenced_by = match reverse_map.get(id) {
+              Some(refs) => refs.copy()
+              None => []
             }
             if !referenced_by.is_empty() {
               stale.push({ id, superseded_by: replacement, referenced_by, })

@@ -75,28 +75,6 @@ test "sensitive fields are redacted in context output" {
 }
 
 ///|
-test "encrypted box round trips and rejects wrong keys" {
-  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:owner"))
-  let _ = expect(box.put_fact("repo", "buildTool", "pnpm"))
-  let encrypted = expect(box.encrypt("secret-key"))
-  assert_true(encrypted.has_prefix("LOOMENC1\n"))
-  assert_false(encrypted.contains("LOOMDB1"))
-  let restored = expect(
-    @loomdb.decrypt_box(encrypted, "secret-key", agent_id="agent:copy"),
-  )
-  assert_eq(restored.state_hash(), box.state_hash())
-  assert_eq(
-    @loomdb.decrypt_box(encrypted, "wrong-key").unwrap_err().code(),
-    "E_INTEGRITY_FAILED",
-  )
-  assert_eq(
-    @loomdb.decrypt_box(encrypted + "00", "secret-key").unwrap_err().code(),
-    "E_INTEGRITY_FAILED",
-  )
-  assert_eq(box.encrypt(" ").unwrap_err().code(), "E_INVALID_KEY")
-}
-
-///|
 test "integrity seal locates a tampered event" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:owner"))
   let _ = expect(box.set_task("issue-42", "status", "in_progress"))
@@ -155,7 +133,7 @@ test "security settings survive export compaction and jsonl" {
 }
 
 ///|
-test "store security wrappers cover settings and encryption" {
+test "store security wrappers cover settings" {
   let store = @loomdb.new_store()
   let box = expect(store.create_box("issue-42", agent_id="agent:owner"))
   let _ = expect(store.set_permission("issue-42", "agent:planner", "read"))
@@ -166,8 +144,6 @@ test "store security wrappers cover settings and encryption" {
   let _ = expect(box.set_task("issue-42", "token", "abc123"))
   let _ = expect(store.seal_integrity("issue-42"))
   assert_true(expect(store.verify_integrity("issue-42")).ok)
-  let encrypted = expect(store.encrypt_box("issue-42", "secret"))
-  assert_true(encrypted.has_prefix("LOOMENC1\n"))
   assert_eq(
     store.set_permission("issue-404", "agent:x", "read").unwrap_err().code(),
     "E_TASK_NOT_FOUND",
@@ -189,10 +165,6 @@ test "store security wrappers cover settings and encryption" {
   )
   assert_eq(
     store.verify_integrity("issue-404").unwrap_err().code(),
-    "E_TASK_NOT_FOUND",
-  )
-  assert_eq(
-    store.encrypt_box("issue-404", "key").unwrap_err().code(),
     "E_TASK_NOT_FOUND",
   )
 }

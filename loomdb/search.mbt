@@ -1,16 +1,31 @@
 ///|
 fn Box::search_index(self : Box) -> Array[SearchHit] {
-  let ordered = sorted_events(self.events)
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
+  match self.search_index_cache {
+    Some(cached) => cached
+    None => {
+      let result = self.build_search_index_inner()
+      self.search_index_cache = Some(result)
+      // 填充 id_index 供后续增量 patch 使用
+      self.search_index_id_index = Map([])
+      for index in 0..<result.length() {
+        let hit = result[index]
+        let key = hit.kind + ":" + hit.id
+        self.search_index_id_index.set(key, index)
+      }
+      result
+    }
   }
-  let event_positions : Map[String, Int32] = Map([])
+}
+
+///|
+fn Box::build_search_index_inner(self : Box) -> Array[SearchHit] {
+  let (ordered, event_positions, _) = self.build_event_index()
   let source_positions : Map[String, (String, Int32)] = Map([])
-  for index in 0..<ordered.length() {
-    let event = ordered[index]
-    let position = dropped + index + 1
-    event_positions.set(event.id, position)
+  for event in ordered {
+    let position = match event_positions.get(event.id) {
+      Some(p) => p
+      None => 0
+    }
     match event.kind {
       FactSet(subject, predicate, _, _, _, _, _) =>
         source_positions.set(
@@ -185,17 +200,32 @@ fn Box::cursor_position(
   match parse_snapshot_at(cursor) {
     Some(value) => Ok(value)
     None => {
+      let (_, positions, _) = self.build_event_index()
+      match positions.get(cursor) {
+        Some(pos) => Ok(pos)
+        None => Err(InvalidQuery)
+      }
+    }
+  }
+}
+
+///|
+fn Box::build_event_index(self : Box) -> (Array[Event], Map[String, Int32], Int32) {
+  match self.event_index_cache {
+    Some(cached) => cached
+    None => {
       let ordered = sorted_events(self.events)
       let dropped = match self.base {
         Some(base) => base.events_dropped
         None => 0
       }
+      let positions : Map[String, Int32] = Map([])
       for index in 0..<ordered.length() {
-        if ordered[index].id == cursor {
-          return Ok(dropped + index + 1)
-        }
+        positions.set(ordered[index].id, dropped + index + 1)
       }
-      Err(InvalidQuery)
+      let result = (ordered, positions, dropped)
+      self.event_index_cache = Some(result)
+      result
     }
   }
 }
@@ -592,15 +622,12 @@ pub fn Store::common_dependencies(
         common.set(dependency.dependency, true)
       }
     } else {
+      let deps_set : Map[String, Bool] = Map([])
+      for dependency in dependencies {
+        deps_set.set(dependency.dependency, true)
+      }
       for key in sorted_keys(common) {
-        let mut found = false
-        for dependency in dependencies {
-          if dependency.dependency == key {
-            found = true
-            break
-          }
-        }
-        if !found {
+        if !deps_set.contains(key) {
           common.remove(key)
         }
       }

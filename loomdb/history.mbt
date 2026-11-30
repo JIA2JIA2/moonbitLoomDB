@@ -1,10 +1,10 @@
 ///|
-fn Box::history_position(self : Box, at : String) -> Result[Int32, LoomError] {
-  let ordered = sorted_events(self.events)
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
-  }
+fn resolve_position(
+  at : String,
+  ordered : Array[Event],
+  id_to_position : Map[String, Int32],
+  dropped : Int32,
+) -> Result[Int32, LoomError] {
   match parse_snapshot_at(at) {
     Some(index) =>
       if index <= dropped || index > dropped + ordered.length() {
@@ -12,13 +12,9 @@ fn Box::history_position(self : Box, at : String) -> Result[Int32, LoomError] {
       } else {
         Ok(index)
       }
-    None => {
-      for index in 0..<ordered.length() {
-        if ordered[index].id == at {
-          return Ok(dropped + index + 1)
-        }
-      }
-      Err(UnknownEvent)
+    None => match id_to_position.get(at) {
+      Some(pos) => Ok(dropped + pos + 1)
+      None => Err(UnknownEvent)
     }
   }
 }
@@ -29,21 +25,21 @@ pub fn Box::load_history(
   from : String,
   to : String,
 ) -> Result[Array[Event], LoomError] {
-  let from_position = match self.history_position(from) {
+  let (ordered, _, dropped) = self.build_event_index()
+  let id_to_position : Map[String, Int32] = Map([])
+  for index in 0..<ordered.length() {
+    id_to_position.set(ordered[index].id, index)
+  }
+  let from_position = match resolve_position(from, ordered, id_to_position, dropped) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  let to_position = match self.history_position(to) {
+  let to_position = match resolve_position(to, ordered, id_to_position, dropped) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
   if from_position > to_position {
     return Err(InvalidRange)
-  }
-  let ordered = sorted_events(self.events)
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
   }
   let start = from_position - dropped - 1
   let count = to_position - from_position + 1

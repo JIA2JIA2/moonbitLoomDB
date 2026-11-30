@@ -5,7 +5,8 @@ fn Box::candidates_for_field(
 ) -> Array[CandidateView] {
   let seen : Map[String, Bool] = Map([])
   let candidates : Array[CandidateView] = []
-  for event in sorted_events(self.events) {
+  let (ordered, _, _) = self.build_event_index()
+  for event in ordered {
     match event.kind {
       TaskFieldSet(task_id, name, value) =>
         if task_id == self.task_id && name == field && !seen.contains(value) {
@@ -112,7 +113,7 @@ pub fn Box::increment(
 ///|
 pub fn Box::version_vector(self : Box) -> Array[VersionEntry] {
   let clocks : Map[String, Int32] = Map([])
-  for event in sorted_events(self.events) {
+  for event in self.build_event_index().0 {
     let current = match clocks.get(event.author) {
       Some(value) => value
       None => 0
@@ -158,7 +159,7 @@ pub fn Box::delta_sync(
     known.set(entry.agent, entry.clock)
   }
   let events : Array[Event] = []
-  for event in sorted_events(self.events) {
+  for event in self.build_event_index().0 {
     let baseline = match known.get(event.author) {
       Some(value) => value
       None => 0
@@ -177,7 +178,7 @@ pub fn Box::conflict_log(self : Box) -> Array[ConflictEntry] {
   let field_events : Map[String, String] = Map([])
   let fact_values : Map[String, String] = Map([])
   let fact_events : Map[String, String] = Map([])
-  for event in sorted_events(self.events) {
+  for event in self.build_event_index().0 {
     match event.kind {
       TaskFieldSet(task_id, field, value) =>
         if task_id == self.task_id {
@@ -252,13 +253,12 @@ pub fn Box::conflict_log(self : Box) -> Array[ConflictEntry] {
 }
 
 ///|
-fn event_id_known(events : Array[Event], event_id : String) -> Bool {
+fn event_set(events : Array[Event]) -> Map[String, Unit] {
+  let set : Map[String, Unit] = Map([])
   for event in events {
-    if event.id == event_id {
-      return true
-    }
+    set.set(event.id, ())
   }
-  false
+  set
 }
 
 ///|
@@ -272,9 +272,10 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
   if a.base is Some(_) || b.base is Some(_) {
     return Err(CompactedSource)
   }
+  let a_set = event_set(a.events)
+  let b_set = event_set(b.events)
   for event in base.events {
-    if !event_id_known(a.events, event.id) ||
-      !event_id_known(b.events, event.id) {
+    if !a_set.contains(event.id) || !b_set.contains(event.id) {
       return Err(ImportFailed)
     }
   }

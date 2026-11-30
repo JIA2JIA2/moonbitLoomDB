@@ -177,16 +177,39 @@ fn Box::action_views(self : Box, agent_id : String) -> Array[Action] {
     None => None
   }
   let result = self.derived_action_views(agent_id)
+  let key_index : Map[String, Int32] = Map([])
+  let id_index : Map[String, Int32] = Map([])
+  for index in 0..<result.length() {
+    key_index.set(result[index].key, index)
+    id_index.set(result[index].id, index)
+  }
   for action in self.persisted_action_views(owner) {
-    let mut replaced = false
-    for index in 0..<result.length() {
-      if result[index].key == action.key || result[index].id == action.id {
-        result[index] = action
-        replaced = true
-        break
+    let mut target = -1
+    match key_index.get(action.key) {
+      Some(index) => target = index
+      None => ()
+    }
+    if target < 0 {
+      match id_index.get(action.id) {
+        Some(index) => target = index
+        None => ()
       }
     }
-    if !replaced {
+    if target >= 0 {
+      let old_key = result[target].key
+      let old_id = result[target].id
+      result[target] = action
+      if old_key != action.key {
+        key_index.remove(old_key)
+        key_index.set(action.key, target)
+      }
+      if old_id != action.id {
+        id_index.remove(old_id)
+        id_index.set(action.id, target)
+      }
+    } else {
+      key_index.set(action.key, result.length())
+      id_index.set(action.id, result.length())
       result.push(action)
     }
   }

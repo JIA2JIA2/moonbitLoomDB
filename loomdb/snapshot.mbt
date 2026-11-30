@@ -33,11 +33,7 @@ pub fn Box::snapshot_at(
   self : Box,
   at : String,
 ) -> Result[BoxSnapshot, LoomError] {
-  let ordered = sorted_events(self.events)
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
-  }
+  let (ordered, _, dropped) = self.build_event_index()
   let prefix : Array[Event] = []
   let mut event_id = ""
   let mut position = 0

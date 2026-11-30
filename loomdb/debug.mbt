@@ -59,11 +59,7 @@ fn timeline_summary(kind : EventKind) -> String {
 
 ///|
 pub fn Box::timeline(self : Box) -> Array[TimelineEntry] {
-  let ordered = sorted_events(self.events)
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
-  }
+  let (ordered, _, dropped) = self.build_event_index()
   let entries : Array[TimelineEntry] = []
   for index in 0..<ordered.length() {
     let event = ordered[index]
@@ -370,7 +366,7 @@ fn audit_json_field(field : FieldView, explanation : Explanation) -> String {
 
 ///|
 pub fn Box::export_audit(self : Box) -> String {
-  let ordered = sorted_events(self.events)
+  let (ordered, _, _) = self.build_event_index()
   let mut events = "["
   for index in 0..<ordered.length() {
     if index > 0 {

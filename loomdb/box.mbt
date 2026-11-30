@@ -124,6 +124,10 @@ pub struct Box {
   sensitive_fields : Map[String, Bool]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
+  mut search_index_cache : Array[SearchHit]?
+  mut search_index_id_index : Map[String, Int32]
+  mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
+  mut cache_version : Int32
 }
 
 ///|
@@ -168,6 +172,10 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     sensitive_fields: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
+    search_index_cache: None,
+    search_index_id_index: Map([]),
+    event_index_cache: None,
+    cache_version: 0,
   }
 }
 
@@ -486,7 +494,173 @@ fn action_depends(csv : String) -> Array[String] {
 }
 
 ///|
+///|
+fn Box::apply_one_event(self : Box, event : Event) -> Unit {
+  match event.kind {
+    FactSet(subject, predicate, object, valid_from, valid_to, source, confidence) => {
+      let key = subject + "\u{1f}" + predicate
+      self.facts.set(key, {
+        object,
+        event_id: event.id,
+        retracted: false,
+        valid_from,
+        valid_to,
+        source,
+        confidence,
+      })
+    }
+    DependencyAdded(_, dependency) =>
+      self.dependencies.set(dependency, { event_id: event.id, })
+    DependencyRemoved(_, dependency) => self.dependencies.remove(dependency)
+    FactRetracted(subject, predicate) => {
+      let key = subject + "\u{1f}" + predicate
+      let previous = self.facts.get(key)
+      self.facts.set(key, {
+        object: "",
+        event_id: event.id,
+        retracted: true,
+        valid_from: None,
+        valid_to: None,
+        source: match previous {
+          Some(state) => state.source
+          None => None
+        },
+        confidence: match previous {
+          Some(state) => state.confidence
+          None => None
+        },
+      })
+    }
+    TaskFieldSet(task_id, field, value) => {
+      let fields = self.tasks.get_or_init(task_id, fn() {
+        let inner : Map[String, FieldState] = Map([])
+        inner
+      })
+      let is_counter = match self.merge_strategies.get(field) {
+        Some(strategy) => strategy == "counter"
+        None => false
+      }
+      if is_counter {
+        let previous = match fields.get(field) {
+          Some(state) => parse_int(state.value).unwrap_or(0)
+          None => 0
+        }
+        let increment = parse_int(value).unwrap_or(0)
+        fields.set(field, {
+          value: (previous + increment).to_string(),
+          event_id: event.id,
+        })
+      } else {
+        fields.set(field, { value, event_id: event.id, })
+      }
+    }
+    DecisionAdded(id, question, choice, rationale, supersedes) => {
+      if !self.decisions.contains(id) {
+        self.decision_ids.push(id)
+      }
+      self.decisions.set(id, {
+        id,
+        question,
+        choice,
+        rationale,
+        supersedes,
+        superseded_by: None,
+        depends_on: [],
+      })
+      match supersedes {
+        Some(previous) =>
+          match self.decisions.get(previous) {
+            Some(old) => old.superseded_by = Some(id)
+            None => ()
+          }
+        None => ()
+      }
+    }
+    DecisionDepends(decision_id, dependency) =>
+      match self.decisions.get(decision_id) {
+        Some(decision) =>
+          if !decision.depends_on.contains(dependency) {
+            decision.depends_on.push(dependency)
+          }
+        None => ()
+      }
+    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
+      if !self.observations.contains(id) {
+        self.observation_ids.push(id)
+      }
+      self.observations.set(id, {
+        id,
+        tool,
+        status,
+        summary,
+        task_id,
+        output_ref,
+      })
+    }
+    ArtifactAdded(id, name, uri, content_hash) =>
+      if self.artifact_by_hash(content_hash) is None {
+        if !self.artifacts.contains(id) {
+          self.artifact_ids.push(id)
+        }
+        self.artifacts.set(id, { id, name, uri, content_hash, })
+      }
+    PolicySet(scope, key, value, enabled) =>
+      self.policies.set(policy_storage_key(scope, key), {
+        scope,
+        key,
+        value,
+        enabled,
+      })
+    ActionStateSet(
+      id,
+      key,
+      description,
+      priority,
+      depends_display,
+      requires_approval,
+      retry_delay,
+      retry_max,
+      attempts,
+      status,
+      observation_id,
+      plan_id,
+    ) => {
+      if !self.actions.contains(id) {
+        self.action_ids.push(id)
+      }
+      self.actions.set(id, {
+        id,
+        key,
+        description,
+        priority,
+        depends_on: action_depends(depends_display),
+        requires_approval,
+        retry_delay,
+        retry_max,
+        attempts,
+        status,
+        observation_id,
+        plan_id,
+      })
+    }
+    MergeStrategySet(field, strategy) =>
+      self.merge_strategies.set(field, strategy)
+    SecuritySet(category, target, detail, value) =>
+      if category == "permission" {
+        self.permissions.set(target, value)
+      } else if category == "visibility" {
+        self.field_visibility.set(target + "\u{1f}" + detail, value == "1")
+      } else if category == "sensitive" {
+        self.sensitive_fields.set(target, value == "1")
+      } else if category == "seal" {
+        self.integrity_ledger = Some(value)
+      }
+  }
+}
+
+///|
 fn Box::rebuild(self : Box) -> Unit {
+  self.invalidate_caches()
   self.facts.clear()
   self.tasks.clear()
   self.decisions.clear()
@@ -508,23 +682,21 @@ fn Box::rebuild(self : Box) -> Unit {
     Some(base) => {
       for key in base.facts.keys() {
         match base.facts.get(key) {
-          Some(value) =>
-            self.facts.set(key, {
-              object: value.object,
-              event_id: value.event_id,
-              retracted: value.retracted,
-              valid_from: value.valid_from,
-              valid_to: value.valid_to,
-              source: value.source,
-              confidence: value.confidence,
-            })
+          Some(value) => self.facts.set(key, {
+            object: value.object,
+            event_id: value.event_id,
+            retracted: value.retracted,
+            valid_from: value.valid_from,
+            valid_to: value.valid_to,
+            source: value.source,
+            confidence: value.confidence,
+          })
           None => ()
         }
       }
-      for dependency in base.dependencies.keys() {
-        match base.dependencies.get(dependency) {
-          Some(value) =>
-            self.dependencies.set(dependency, { event_id: value.event_id, })
+      for dep in base.dependencies.keys() {
+        match base.dependencies.get(dep) {
+          Some(value) => self.dependencies.set(dep, { event_id: value.event_id })
           None => ()
         }
       }
@@ -536,105 +708,95 @@ fn Box::rebuild(self : Box) -> Unit {
       }
       for id in base.decision_ids {
         match base.decisions.get(id) {
-          Some(value) =>
-            self.decisions.set(id, {
-              id: value.id,
-              question: value.question,
-              choice: value.choice,
-              rationale: value.rationale,
-              supersedes: value.supersedes,
-              superseded_by: value.superseded_by,
-              depends_on: value.depends_on.copy(),
-            })
+          Some(value) => self.decisions.set(id, {
+            id: value.id,
+            question: value.question,
+            choice: value.choice,
+            rationale: value.rationale,
+            supersedes: value.supersedes,
+            superseded_by: value.superseded_by,
+            depends_on: value.depends_on.copy(),
+          })
           None => ()
         }
         self.decision_ids.push(id)
       }
       for id in base.observation_ids {
         match base.observations.get(id) {
-          Some(value) =>
-            self.observations.set(id, {
-              id: value.id,
-              tool: value.tool,
-              status: value.status,
-              summary: value.summary,
-              task_id: value.task_id,
-              output_ref: value.output_ref,
-            })
+          Some(value) => self.observations.set(id, {
+            id: value.id,
+            tool: value.tool,
+            status: value.status,
+            summary: value.summary,
+            task_id: value.task_id,
+            output_ref: value.output_ref,
+          })
           None => ()
         }
         self.observation_ids.push(id)
       }
       for id in base.artifact_ids {
         match base.artifacts.get(id) {
-          Some(value) =>
-            self.artifacts.set(id, {
-              id: value.id,
-              name: value.name,
-              uri: value.uri,
-              content_hash: value.content_hash,
-            })
+          Some(value) => self.artifacts.set(id, {
+            id: value.id,
+            name: value.name,
+            uri: value.uri,
+            content_hash: value.content_hash,
+          })
           None => ()
         }
         self.artifact_ids.push(id)
       }
-      for storage_key in base.policies.keys() {
-        match base.policies.get(storage_key) {
-          Some(value) =>
-            self.policies.set(storage_key, {
-              scope: value.scope,
-              key: value.key,
-              value: value.value,
-              enabled: value.enabled,
-            })
+      for sk in base.policies.keys() {
+        match base.policies.get(sk) {
+          Some(v) => self.policies.set(sk, { scope: v.scope, key: v.key, value: v.value, enabled: v.enabled })
           None => ()
         }
       }
-      for field in base.merge_strategies.keys() {
-        match base.merge_strategies.get(field) {
-          Some(value) => self.merge_strategies.set(field, value)
+      for f in base.merge_strategies.keys() {
+        match base.merge_strategies.get(f) {
+          Some(v) => self.merge_strategies.set(f, v)
           None => ()
         }
       }
-      for agent in base.permissions.keys() {
-        match base.permissions.get(agent) {
-          Some(value) => self.permissions.set(agent, value)
+      for a in base.permissions.keys() {
+        match base.permissions.get(a) {
+          Some(v) => self.permissions.set(a, v)
           None => ()
         }
       }
-      for key in base.field_visibility.keys() {
-        match base.field_visibility.get(key) {
-          Some(value) => self.field_visibility.set(key, value)
+      for k in base.field_visibility.keys() {
+        match base.field_visibility.get(k) {
+          Some(v) => self.field_visibility.set(k, v)
           None => ()
         }
       }
-      for field in base.sensitive_fields.keys() {
-        match base.sensitive_fields.get(field) {
-          Some(value) => self.sensitive_fields.set(field, value)
+      for f in base.sensitive_fields.keys() {
+        match base.sensitive_fields.get(f) {
+          Some(v) => self.sensitive_fields.set(f, v)
           None => ()
         }
       }
       match base.integrity_ledger {
-        Some(value) => self.integrity_ledger = Some(value)
+        Some(v) => self.integrity_ledger = Some(v)
         None => ()
       }
       for id in base.action_ids {
         match base.actions.get(id) {
-          Some(value) =>
-            self.actions.set(id, {
-              id: value.id,
-              key: value.key,
-              description: value.description,
-              priority: value.priority,
-              depends_on: value.depends_on.copy(),
-              requires_approval: value.requires_approval,
-              retry_delay: value.retry_delay,
-              retry_max: value.retry_max,
-              attempts: value.attempts,
-              status: value.status,
-              observation_id: value.observation_id,
-              plan_id: value.plan_id,
-            })
+          Some(value) => self.actions.set(id, {
+            id: value.id,
+            key: value.key,
+            description: value.description,
+            priority: value.priority,
+            depends_on: value.depends_on.copy(),
+            requires_approval: value.requires_approval,
+            retry_delay: value.retry_delay,
+            retry_max: value.retry_max,
+            attempts: value.attempts,
+            status: value.status,
+            observation_id: value.observation_id,
+            plan_id: value.plan_id,
+          })
           None => ()
         }
         self.action_ids.push(id)
@@ -643,187 +805,17 @@ fn Box::rebuild(self : Box) -> Unit {
     None => ()
   }
   let ordered = sorted_events(self.events)
-  let dependency_links : Array[(String, String)] = []
   for event in ordered {
-    match event.kind {
-      FactSet(
-        subject,
-        predicate,
-        object,
-        valid_from,
-        valid_to,
-        source,
-        confidence,
-      ) => {
-        let key = subject + "\u{1f}" + predicate
-        self.facts.set(key, {
-          object,
-          event_id: event.id,
-          retracted: false,
-          valid_from,
-          valid_to,
-          source,
-          confidence,
-        })
-      }
-      DependencyAdded(_, dependency) =>
-        self.dependencies.set(dependency, { event_id: event.id, })
-      DependencyRemoved(_, dependency) => self.dependencies.remove(dependency)
-      FactRetracted(subject, predicate) => {
-        let key = subject + "\u{1f}" + predicate
-        let previous = self.facts.get(key)
-        self.facts.set(key, {
-          object: "",
-          event_id: event.id,
-          retracted: true,
-          valid_from: None,
-          valid_to: None,
-          source: match previous {
-            Some(state) => state.source
-            None => None
-          },
-          confidence: match previous {
-            Some(state) => state.confidence
-            None => None
-          },
-        })
-      }
-      TaskFieldSet(task_id, field, value) => {
-        let fields = self.tasks.get_or_init(task_id, fn() {
-          let inner : Map[String, FieldState] = Map([])
-          inner
-        })
-        let is_counter = match self.merge_strategies.get(field) {
-          Some(strategy) => strategy == "counter"
-          None => false
-        }
-        if is_counter {
-          let previous = match fields.get(field) {
-            Some(state) => parse_int(state.value).unwrap_or(0)
-            None => 0
-          }
-          let increment = parse_int(value).unwrap_or(0)
-          fields.set(field, {
-            value: (previous + increment).to_string(),
-            event_id: event.id,
-          })
-        } else {
-          fields.set(field, { value, event_id: event.id, })
-        }
-      }
-      DecisionAdded(id, question, choice, rationale, supersedes) => {
-        if !self.decisions.contains(id) {
-          self.decision_ids.push(id)
-        }
-        self.decisions.set(id, {
-          id,
-          question,
-          choice,
-          rationale,
-          supersedes,
-          superseded_by: None,
-          depends_on: [],
-        })
-      }
-      DecisionDepends(decision_id, dependency) =>
-        dependency_links.push((decision_id, dependency))
-      ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
-        if !self.observations.contains(id) {
-          self.observation_ids.push(id)
-        }
-        self.observations.set(id, {
-          id,
-          tool,
-          status,
-          summary,
-          task_id,
-          output_ref,
-        })
-      }
-      ArtifactAdded(id, name, uri, content_hash) =>
-        if self.artifact_by_hash(content_hash) is None {
-          if !self.artifacts.contains(id) {
-            self.artifact_ids.push(id)
-          }
-          self.artifacts.set(id, { id, name, uri, content_hash, })
-        }
-      PolicySet(scope, key, value, enabled) =>
-        self.policies.set(policy_storage_key(scope, key), {
-          scope,
-          key,
-          value,
-          enabled,
-        })
-      ActionStateSet(
-        id,
-        key,
-        description,
-        priority,
-        depends_display,
-        requires_approval,
-        retry_delay,
-        retry_max,
-        attempts,
-        status,
-        observation_id,
-        plan_id,
-      ) => {
-        if !self.actions.contains(id) {
-          self.action_ids.push(id)
-        }
-        self.actions.set(id, {
-          id,
-          key,
-          description,
-          priority,
-          depends_on: action_depends(depends_display),
-          requires_approval,
-          retry_delay,
-          retry_max,
-          attempts,
-          status,
-          observation_id,
-          plan_id,
-        })
-      }
-      MergeStrategySet(field, strategy) =>
-        self.merge_strategies.set(field, strategy)
-      SecuritySet(category, target, detail, value) =>
-        if category == "permission" {
-          self.permissions.set(target, value)
-        } else if category == "visibility" {
-          self.field_visibility.set(target + "\u{1f}" + detail, value == "1")
-        } else if category == "sensitive" {
-          self.sensitive_fields.set(target, value == "1")
-        } else if category == "seal" {
-          self.integrity_ledger = Some(value)
-        }
-    }
+    self.apply_one_event(event)
   }
-  for link in dependency_links {
-    let (decision_id, dependency) = link
-    match self.decisions.get(decision_id) {
-      Some(decision) =>
-        if !decision.depends_on.contains(dependency) {
-          decision.depends_on.push(dependency)
-        }
-      None => ()
-    }
-  }
-  for id in self.decision_ids {
-    match self.decisions.get(id) {
-      Some(decision) =>
-        match decision.supersedes {
-          Some(previous) =>
-            match self.decisions.get(previous) {
-              Some(old) => old.superseded_by = Some(id)
-              None => ()
-            }
-          None => ()
-        }
-      None => ()
-    }
-  }
+}
+
+///|
+fn Box::invalidate_caches(self : Box) -> Unit {
+  self.search_index_cache = None
+  self.search_index_id_index = Map([])
+  self.event_index_cache = None
+  self.cache_version = self.cache_version + 1
 }
 
 ///|
@@ -836,8 +828,199 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
     kind,
   }
   self.events.push(event)
-  self.rebuild()
+  self.apply_one_event(event)
+  self.incremental_update_caches(event)
   event
+}
+
+///|
+fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
+  // event_index_cache: O(1) push 到有序数组（append 事件 Lamport 必然最大）
+  match self.event_index_cache {
+    Some((ordered, positions, dropped)) => {
+      ordered.push(event)
+      positions.set(event.id, dropped + ordered.length())
+    }
+    None => ()
+  }
+  // search_index_cache: 精确 patch（upsert / 删除），而非全量 invalidate
+  match self.search_index_cache {
+    Some(_) => self.patch_search_index(event)
+    None => ()
+  }
+}
+
+///|
+fn Box::patch_search_index(self : Box, event : Event) -> Unit {
+  match event.kind {
+    FactSet(subj, pred, obj, _, _, _, _) => {
+      let key = "fact:" + subj + "\u{1f}" + pred
+      let position = self.current_position(event.id)
+      let fields : Map[String, String] = Map([])
+      fields.set("subject", subj)
+      fields.set("predicate", pred)
+      fields.set("object", obj)
+      let text = subj + "#" + pred + "=" + obj
+      let hit : SearchHit = {
+        kind: "fact",
+        id: subj + "#" + pred,
+        text,
+        task_id: self.task_id,
+        event_id: event.id,
+        position,
+        fields,
+      }
+      self.upsert_search_hit(key, hit)
+    }
+    FactRetracted(subj, pred) => {
+      let key = "fact:" + subj + "\u{1f}" + pred
+      self.remove_search_hit(key)
+    }
+    DecisionAdded(id, question, choice, rationale, _) => {
+      let key = "decision:" + id
+      let position = self.current_position(event.id)
+      let fields : Map[String, String] = Map([])
+      fields.set("question", question)
+      fields.set("choice", choice)
+      fields.set("rationale", rationale)
+      let mut text = id + ": " + question + " -> " + choice
+      if !rationale.is_blank() {
+        text = text + " (" + rationale + ")"
+      }
+      let hit : SearchHit = {
+        kind: "decision",
+        id,
+        text,
+        task_id: self.task_id,
+        event_id: event.id,
+        position,
+        fields,
+      }
+      self.upsert_search_hit(key, hit)
+    }
+    ObservationAdded(id, tool, status, summary, _, _) => {
+      let key = "observation:" + id
+      let position = self.current_position(event.id)
+      let fields : Map[String, String] = Map([])
+      fields.set("tool", tool)
+      fields.set("status", status)
+      fields.set("summary", summary)
+      let text = id + ": " + tool + " " + status + " " + summary
+      let hit : SearchHit = {
+        kind: "observation",
+        id,
+        text,
+        task_id: self.task_id,
+        event_id: event.id,
+        position,
+        fields,
+      }
+      self.upsert_search_hit(key, hit)
+    }
+    ArtifactAdded(id, _, _, _) => {
+      // 只有 content_hash 去重后 self.artifacts 里真的新增了才 upsert
+      match self.artifacts.get(id) {
+        Some(_) => {
+          let key = "artifact:" + id
+          let position = self.current_position(event.id)
+          let art = self.artifacts.get(id).unwrap()
+          let fields : Map[String, String] = Map([])
+          fields.set("name", art.name)
+          fields.set("uri", art.uri)
+          fields.set("contentHash", art.content_hash)
+          let hit : SearchHit = {
+            kind: "artifact",
+            id,
+            text: id + ": " + art.name + " -> " + art.uri,
+            task_id: self.task_id,
+            event_id: event.id,
+            position,
+            fields,
+          }
+          self.upsert_search_hit(key, hit)
+        }
+        None => ()  // 被 artifact_by_hash 去重了，不进 hits
+      }
+    }
+    DependencyAdded(_, dependency) => {
+      let key = "dependency:" + dependency
+      let position = self.current_position(event.id)
+      // 只有首次添加的 DependencyAdded 事件有意义（LWW 不覆盖依赖）
+      match self.search_index_id_index.get(key) {
+        Some(_) => ()  // 已存在，不重复 push
+        None => {
+          let fields : Map[String, String] = Map([])
+          fields.set("dependency", dependency)
+          let hit : SearchHit = {
+            kind: "dependency",
+            id: dependency,
+            text: dependency,
+            task_id: self.task_id,
+            event_id: event.id,
+            position,
+            fields,
+          }
+          self.upsert_search_hit(key, hit)
+        }
+      }
+    }
+    DependencyRemoved(_, dependency) => {
+      let key = "dependency:" + dependency
+      self.remove_search_hit(key)
+    }
+    _ => ()  // 其他 EventKind 不影响 search_index
+  }
+}
+
+///|
+fn Box::current_position(self : Box, event_id : String) -> Int32 {
+  match self.event_index_cache {
+    Some((_, positions, _)) => match positions.get(event_id) {
+      Some(pos) => pos
+      None => 0
+    }
+    None => 0
+  }
+}
+
+///|
+fn Box::upsert_search_hit(self : Box, index_key : String, hit : SearchHit) -> Unit {
+  match self.search_index_cache {
+    Some(hits) => {
+      match self.search_index_id_index.get(index_key) {
+        Some(pos) => hits[pos] = hit   // LWW 覆盖同 id
+        None => {
+          self.search_index_id_index.set(index_key, hits.length())
+          hits.push(hit)
+        }
+      }
+    }
+    None => ()  // 无缓存时跳过，下次 search_index() 会全量构建
+  }
+}
+
+///|
+fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
+  match self.search_index_cache {
+    Some(hits) => {
+      match self.search_index_id_index.get(index_key) {
+        Some(pos) => {
+          ignore(hits.remove(pos))
+          self.search_index_id_index.remove(index_key)
+          // 删除后 pos 之后的所有 index 前移
+          for k in self.search_index_id_index.keys() {
+            match self.search_index_id_index.get(k) {
+              Some(idx) if idx > pos =>
+                self.search_index_id_index.set(k, idx - 1)
+              _ => ()
+            }
+          }
+        }
+        None => ()
+      }
+    }
+    None => ()
+  }
 }
 
 ///|
@@ -894,7 +1077,7 @@ pub fn Box::clock(self : Box) -> Int32 {
 
 ///|
 pub fn Box::events(self : Box) -> Array[Event] {
-  sorted_events(self.events)
+  self.build_event_index().0.copy()
 }
 
 ///|
