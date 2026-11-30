@@ -130,6 +130,7 @@ pub(all) struct ContextPack {
   template : String?
   status : String
   owner : String?
+  priority : String?
   slots : Array[BoxSlot]
   fields : Array[FieldView]
   facts : Array[FactView]

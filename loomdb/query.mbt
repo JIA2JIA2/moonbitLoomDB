@@ -232,6 +232,10 @@ pub fn Box::context(
     Some(state) => Some(state.value)
     None => None
   }
+  let priority = match self.field_state(task_id, "priority") {
+    Some(state) => Some(state.value)
+    None => None
+  }
   let observations = self.observation_views(task_id)
   let reasons : Array[String] = []
   if status == "blocked" {
@@ -252,6 +256,7 @@ pub fn Box::context(
     template: self.template,
     status,
     owner,
+    priority,
     slots: self.slots.copy(),
     fields: self.field_views(task_id),
     facts: self.fact_views(effective, sort_order),
