@@ -144,6 +144,18 @@ pub fn Store::set_task(
 }
 
 ///|
+pub fn Store::next(
+  self : Store,
+  task_id : String,
+  agent_id : String,
+) -> Result[Array[Action], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.next(agent_id, task_id)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::set_now(
   self : Store,
   task_id : String,

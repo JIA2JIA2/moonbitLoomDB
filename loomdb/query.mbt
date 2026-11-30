@@ -338,6 +338,14 @@ pub fn Box::next(
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
+  let owner = match self.field_state(task_id, "owner") {
+    Some(state) => Some(state.value)
+    None => None
+  }
+  match owner {
+    Some(assignee) => if assignee != agent_id { return Ok([]) }
+    None => ()
+  }
   let actions : Array[Action] = []
   let status = self.status_of(task_id)
   if status == "blocked" {
@@ -360,13 +368,19 @@ pub fn Box::next(
       id: "a1",
       description: "write regression test for " + task_id,
       reason,
+      assignee: owner,
     })
   } else if status == "open" {
     let mut reason = "task " + task_id + " has no blocking observation"
     if agent_id != "" {
       reason = reason + " for " + agent_id
     }
-    actions.push({ id: "a1", description: "start work on " + task_id, reason, })
+    actions.push({
+      id: "a1",
+      description: "start work on " + task_id,
+      reason,
+      assignee: owner,
+    })
   }
   Ok(actions)
 }

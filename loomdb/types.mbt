@@ -177,6 +177,7 @@ pub(all) struct Action {
   id : String
   description : String
   reason : String
+  assignee : String?
 }
 
 ///|

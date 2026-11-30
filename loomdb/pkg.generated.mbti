@@ -29,6 +29,7 @@ pub(all) struct Action {
   id : String
   description : String
   reason : String
+  assignee : String?
 }
 
 pub struct Box {
@@ -280,6 +281,7 @@ pub fn Store::has_box(Self, String) -> Bool
 pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
+pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
