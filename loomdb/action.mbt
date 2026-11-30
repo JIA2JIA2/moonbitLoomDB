@@ -1,0 +1,532 @@
+///|
+fn action_depends_csv(depends : Array[String]) -> String {
+  let mut output = ""
+  for index in 0..<depends.length() {
+    if index > 0 {
+      output = output + ","
+    }
+    output = output + depends[index]
+  }
+  output
+}
+
+///|
+fn action_retry_plan(state : ActionState) -> Array[String] {
+  if state.status == "done" {
+    return []
+  }
+  let plan : Array[String] = []
+  let remaining = state.retry_max - state.attempts
+  let mut index = 0
+  while index < remaining {
+    let attempt = state.attempts + index + 1
+    plan.push(
+      "retry " +
+      attempt.to_string() +
+      " after " +
+      state.retry_delay.to_string() +
+      "m",
+    )
+    index = index + 1
+  }
+  plan
+}
+
+///|
+fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
+  let task_id = self.task_id
+  let status = self.status_of(task_id)
+  let owner = match self.field_state(task_id, "owner") {
+    Some(state) => Some(state.value)
+    None => None
+  }
+  let actions : Array[Action] = []
+  if status == "blocked" {
+    let mut failure = ""
+    for observation in self.observation_views(task_id) {
+      if failed_status(observation.status) {
+        failure = observation.summary
+      }
+    }
+    let mut reason = "task " + task_id + " is blocked"
+    match self.current_decision() {
+      Some(decision) =>
+        reason = "decision " + decision.id + " (" + decision.choice + ")"
+      None => ()
+    }
+    if failure != "" {
+      reason = reason + "; latest failure: " + failure
+    }
+    actions.push({
+      id: "a1",
+      description: "write regression test for " + task_id,
+      reason,
+      assignee: owner,
+      key: "write-regression-test",
+      priority: "P0",
+      status: "pending",
+      depends_on: [],
+      requires_approval: false,
+      retry_plan: [],
+    })
+    let suggest = match self.policy_for(task_id, "action") {
+      Some(policy) => policy.enabled && policy.value == "suggest_fix_on_failure"
+      None => false
+    }
+    if suggest {
+      let suggest_reason = if failure == "" {
+        "failed observation"
+      } else {
+        "failed observation: " + failure
+      }
+      actions.push({
+        id: "a2",
+        description: "suggest fix for " + task_id,
+        reason: suggest_reason,
+        assignee: owner,
+        key: "suggest-fix",
+        priority: "P0",
+        status: "pending",
+        depends_on: [],
+        requires_approval: false,
+        retry_plan: [],
+      })
+    }
+  } else if status == "open" {
+    let mut reason = "task " + task_id + " has no blocking observation"
+    if agent_id != "" {
+      reason = reason + " for " + agent_id
+    }
+    actions.push({
+      id: "a1",
+      description: "start work on " + task_id,
+      reason,
+      assignee: owner,
+      key: "start-work",
+      priority: "P1",
+      status: "pending",
+      depends_on: [],
+      requires_approval: false,
+      retry_plan: [],
+    })
+  }
+  actions
+}
+
+///|
+fn Box::persisted_action_views(self : Box, owner : String?) -> Array[Action] {
+  let actions : Array[Action] = []
+  for id in self.action_ids {
+    match self.actions.get(id) {
+      Some(state) => {
+        let mut status = state.status
+        let mut reason = if state.plan_id.is_blank() {
+          "recorded action"
+        } else {
+          "plan " + state.plan_id
+        }
+        if status != "done" {
+          let waiting : Array[String] = []
+          for dependency in state.depends_on {
+            let done = match self.actions.get(dependency) {
+              Some(value) => value.status == "done"
+              None => false
+            }
+            if !done {
+              waiting.push(dependency)
+            }
+          }
+          if !waiting.is_empty() {
+            status = "blocked"
+            let mut joined = ""
+            for index in 0..<waiting.length() {
+              if index > 0 {
+                joined = joined + ", "
+              }
+              joined = joined + waiting[index]
+            }
+            reason = "waiting for " + joined
+          } else if status == "pending" && state.requires_approval {
+            status = "pending_approval"
+            reason = "awaiting approval"
+          }
+        }
+        actions.push({
+          id: state.id,
+          description: state.description,
+          reason,
+          assignee: owner,
+          key: state.key,
+          priority: state.priority,
+          status,
+          depends_on: state.depends_on.copy(),
+          requires_approval: state.requires_approval,
+          retry_plan: action_retry_plan(state),
+        })
+      }
+      None => ()
+    }
+  }
+  actions
+}
+
+///|
+fn Box::action_views(self : Box, agent_id : String) -> Array[Action] {
+  let owner = match self.field_state(self.task_id, "owner") {
+    Some(state) => Some(state.value)
+    None => None
+  }
+  let result = self.derived_action_views(agent_id)
+  for action in self.persisted_action_views(owner) {
+    let mut replaced = false
+    for index in 0..<result.length() {
+      if result[index].key == action.key || result[index].id == action.id {
+        result[index] = action
+        replaced = true
+        break
+      }
+    }
+    if !replaced {
+      result.push(action)
+    }
+  }
+  result.sort_by(fn(a, b) {
+    let order = a.priority.compare(b.priority)
+    if order != 0 {
+      order
+    } else {
+      a.key.compare(b.key)
+    }
+  })
+  result
+}
+
+///|
+pub fn Box::actions(self : Box) -> Array[Action] {
+  self.action_views(self.agent_id)
+}
+
+///|
+fn Box::resolve_action(self : Box, action_id : String) -> ActionState? {
+  match self.actions.get(action_id) {
+    Some(state) => return Some(state)
+    None => ()
+  }
+  for action in self.action_views(self.agent_id) {
+    if action.id == action_id {
+      return Some({
+        id: action.id,
+        key: action.key,
+        description: action.description,
+        priority: action.priority,
+        depends_on: action.depends_on.copy(),
+        requires_approval: action.requires_approval,
+        retry_delay: 0,
+        retry_max: 0,
+        attempts: 0,
+        status: "pending",
+        observation_id: "",
+        plan_id: "",
+      })
+    }
+  }
+  None
+}
+
+///|
+pub fn Box::add_action(
+  self : Box,
+  key : String,
+  description : String,
+  priority : String,
+  depends_on? : Array[String],
+  requires_approval? : Bool,
+  retry_delay_minutes? : Int32,
+  retry_max_attempts? : Int32,
+  plan_id? : String,
+) -> Result[Event, LoomError] {
+  if key.is_blank() {
+    return Err(EmptyActionKey)
+  }
+  if description.is_blank() {
+    return Err(EmptyActionDescription)
+  }
+  if priority.is_blank() {
+    return Err(EmptyActionPriority)
+  }
+  let dependencies = depends_on.unwrap_or([])
+  for dependency in dependencies {
+    if dependency.is_blank() {
+      return Err(EmptyDependency)
+    }
+  }
+  let delay = retry_delay_minutes.unwrap_or(0)
+  let maximum = retry_max_attempts.unwrap_or(0)
+  if delay < 0 || maximum < 0 {
+    return Err(InvalidRetryPolicy)
+  }
+  if maximum > 0 && delay <= 0 {
+    return Err(InvalidRetryPolicy)
+  }
+  let requires = requires_approval.unwrap_or(false)
+  let plan = plan_id.unwrap_or("")
+  let next_clock = self.clock + 1
+  let id = "a" + next_clock.to_string()
+  Ok(
+    self.append(
+      ActionStateSet(
+        id,
+        key,
+        description,
+        priority,
+        action_depends_csv(dependencies),
+        requires,
+        delay,
+        maximum,
+        0,
+        "pending",
+        "",
+        plan,
+      ),
+    ),
+  )
+}
+
+///|
+pub fn Box::approve_action(
+  self : Box,
+  action_id : String,
+) -> Result[Event, LoomError] {
+  let state = match self.resolve_action(action_id) {
+    Some(value) => value
+    None => return Err(ActionNotFound)
+  }
+  if state.status == "done" {
+    return Err(InvalidActionState)
+  }
+  Ok(
+    self.append(
+      ActionStateSet(
+        state.id,
+        state.key,
+        state.description,
+        state.priority,
+        action_depends_csv(state.depends_on),
+        state.requires_approval,
+        state.retry_delay,
+        state.retry_max,
+        state.attempts,
+        "approved",
+        state.observation_id,
+        state.plan_id,
+      ),
+    ),
+  )
+}
+
+///|
+pub fn Box::complete_action(
+  self : Box,
+  action_id : String,
+  observation : ObservationInput,
+) -> Result[Array[Event], LoomError] {
+  let state = match self.resolve_action(action_id) {
+    Some(value) => value
+    None => return Err(ActionNotFound)
+  }
+  if state.status == "done" {
+    return Err(InvalidActionState)
+  }
+  if state.requires_approval && state.status != "approved" {
+    return Err(InvalidActionState)
+  }
+  let task = observation.task_ref.unwrap_or(self.task_id)
+  let observation_event = match
+    self.add_observation(
+      observation.tool,
+      observation.status,
+      observation.summary,
+      task_id=task,
+      output_ref=observation.output_ref.unwrap_or(""),
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let (observation_id, observation_status) = match observation_event.kind {
+    ObservationAdded(id, _, status, _, _, _) => (id, status)
+    _ => return Err(InvalidEvent)
+  }
+  let failed = failed_status(observation_status)
+  let status = if failed { "failed" } else { "done" }
+  let attempts = if failed { state.attempts + 1 } else { state.attempts }
+  let status_event = self.append(
+    ActionStateSet(
+      state.id,
+      state.key,
+      state.description,
+      state.priority,
+      action_depends_csv(state.depends_on),
+      state.requires_approval,
+      state.retry_delay,
+      state.retry_max,
+      attempts,
+      status,
+      observation_id,
+      state.plan_id,
+    ),
+  )
+  Ok([observation_event, status_event])
+}
+
+///|
+pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
+  if goal.is_blank() {
+    return Err(EmptyGoal)
+  }
+  let plan_id = "plan:p" + (self.clock + 1).to_string()
+  let first_event = match
+    self.add_action(
+      "plan:" + plan_id + ":write-test",
+      "write test for " + goal,
+      "P0",
+      plan_id~,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let first_id = match first_event.kind {
+    ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
+    _ => return Err(InvalidEvent)
+  }
+  let second_event = match
+    self.add_action(
+      "plan:" + plan_id + ":fix-code",
+      "fix code for " + goal,
+      "P0",
+      depends_on=[first_id],
+      plan_id~,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let second_id = match second_event.kind {
+    ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
+    _ => return Err(InvalidEvent)
+  }
+  let third_event = match
+    self.add_action(
+      "plan:" + plan_id + ":rerun-tests",
+      "rerun tests for " + goal,
+      "P0",
+      depends_on=[second_id],
+      plan_id~,
+    ) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let third_id = match third_event.kind {
+    ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
+    _ => return Err(InvalidEvent)
+  }
+  let nodes : Array[PlanNode] = [
+    {
+      action_id: first_id,
+      description: "write test for " + goal,
+      priority: "P0",
+      status: "pending",
+      depends_on: [],
+    },
+    {
+      action_id: second_id,
+      description: "fix code for " + goal,
+      priority: "P0",
+      status: "blocked",
+      depends_on: [first_id],
+    },
+    {
+      action_id: third_id,
+      description: "rerun tests for " + goal,
+      priority: "P0",
+      status: "blocked",
+      depends_on: [second_id],
+    },
+  ]
+  Ok({ id: plan_id, goal, nodes, })
+}
+
+///|
+pub fn Store::add_action(
+  self : Store,
+  task_id : String,
+  key : String,
+  description : String,
+  priority : String,
+  depends_on? : Array[String],
+  requires_approval? : Bool,
+  retry_delay_minutes? : Int32,
+  retry_max_attempts? : Int32,
+  plan_id? : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) =>
+      box.add_action(
+        key,
+        description,
+        priority,
+        depends_on?,
+        requires_approval?,
+        retry_delay_minutes?,
+        retry_max_attempts?,
+        plan_id?,
+      )
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::approve_action(
+  self : Store,
+  task_id : String,
+  action_id : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.approve_action(action_id)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::complete_action(
+  self : Store,
+  task_id : String,
+  action_id : String,
+  observation : ObservationInput,
+) -> Result[Array[Event], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.complete_action(action_id, observation)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::actions(
+  self : Store,
+  task_id : String,
+) -> Result[Array[Action], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.actions())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::plan(
+  self : Store,
+  task_id : String,
+  goal : String,
+) -> Result[PlanView, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.plan(goal)
+    None => Err(TaskNotFound)
+  }
+}

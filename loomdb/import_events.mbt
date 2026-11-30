@@ -33,6 +33,30 @@ fn clock_field(fields : Map[String, @json.Json]) -> Int32? {
 }
 
 ///|
+fn int_field(fields : Map[String, @json.Json], key : String) -> Int32? {
+  match fields.get(key) {
+    Some(Number(value, ..)) =>
+      if value >= 0.0 &&
+        value <= 2147483647.0 &&
+        value == value.to_int().to_double() {
+        Some(value.to_int())
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+fn bool_field(fields : Map[String, @json.Json], key : String) -> Bool? {
+  match fields.get(key) {
+    Some(True) => Some(true)
+    Some(False) => Some(false)
+    _ => None
+  }
+}
+
+///|
 fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
   let events : Array[Event] = []
   for line in data.split("\n") {
@@ -248,6 +272,61 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       _ => return Err(ImportFailed)
     }
     PolicySet(scope, key, value, enabled)
+  } else if kind_name == "action" {
+    let action_id = match text_field(fields, "actionId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let key = match text_field(fields, "key") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let description = match text_field(fields, "description") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let priority = match text_field(fields, "priority") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let depends = match fields.get("depends") {
+      Some(String(value)) => value
+      _ => return Err(ImportFailed)
+    }
+    let requires_approval = match bool_field(fields, "requiresApproval") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let retry_delay = match int_field(fields, "retryDelay") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let retry_max = match int_field(fields, "retryMax") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let attempts = match int_field(fields, "attempts") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let status = match text_field(fields, "status") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let observation_id = match fields.get("observationId") {
+      Some(String(value)) => value
+      Some(Null) | None => ""
+      _ => return Err(ImportFailed)
+    }
+    let plan_id = match fields.get("planId") {
+      Some(String(value)) => value
+      Some(Null) | None => ""
+      _ => return Err(ImportFailed)
+    }
+    ActionStateSet(
+      action_id, key, description, priority, depends, requires_approval, retry_delay,
+      retry_max, attempts, status, observation_id, plan_id,
+    )
   } else {
     return Err(ImportFailed)
   }

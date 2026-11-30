@@ -179,6 +179,35 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         tokens[offset + 4] == "1",
       ),
     )
+  } else if tag == "action" && tokens.length() >= offset + 13 {
+    let delay = match parse_int(tokens[offset + 7]) {
+      Some(value) => value
+      None => return None
+    }
+    let maximum = match parse_int(tokens[offset + 8]) {
+      Some(value) => value
+      None => return None
+    }
+    let attempts = match parse_int(tokens[offset + 9]) {
+      Some(value) => value
+      None => return None
+    }
+    Some(
+      ActionStateSet(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+        unescape_field(tokens[offset + 3]),
+        unescape_field(tokens[offset + 4]),
+        unescape_field(tokens[offset + 5]),
+        tokens[offset + 6] == "1",
+        delay,
+        maximum,
+        attempts,
+        unescape_field(tokens[offset + 10]),
+        unescape_field(tokens[offset + 11]),
+        unescape_field(tokens[offset + 12]),
+      ),
+    )
   } else {
     None
   }
@@ -401,6 +430,38 @@ fn Box::export_base_text(self : Box) -> String {
       None => ()
     }
   }
+  for id in sorted_keys(base.actions) {
+    match base.actions.get(id) {
+      Some(value) =>
+        output = output +
+          "baction|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.key) +
+          "|" +
+          escape_field(value.description) +
+          "|" +
+          escape_field(value.priority) +
+          "|" +
+          escape_field(action_depends_csv(value.depends_on)) +
+          "|" +
+          (if value.requires_approval { "1" } else { "0" }) +
+          "|" +
+          value.retry_delay.to_string() +
+          "|" +
+          value.retry_max.to_string() +
+          "|" +
+          value.attempts.to_string() +
+          "|" +
+          escape_field(value.status) +
+          "|" +
+          escape_field(value.observation_id) +
+          "|" +
+          escape_field(value.plan_id) +
+          "\n"
+      None => ()
+    }
+  }
   output
 }
 
@@ -512,6 +573,8 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         artifacts: Map([]),
         artifact_ids: [],
         policies: Map([]),
+        actions: Map([]),
+        action_ids: [],
         dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
@@ -712,6 +775,45 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         value: unescape_field(tokens[3]),
         enabled: tokens[4] == "1",
       })
+    } else if tokens[0] == "baction" {
+      if tokens.length() != 13 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let id = unescape_field(tokens[1])
+      if base.actions.contains(id) {
+        return Err(ImportFailed)
+      }
+      let delay = match parse_int(tokens[7]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let maximum = match parse_int(tokens[8]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let attempts = match parse_int(tokens[9]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      base.actions.set(id, {
+        id,
+        key: unescape_field(tokens[2]),
+        description: unescape_field(tokens[3]),
+        priority: unescape_field(tokens[4]),
+        depends_on: action_depends(unescape_field(tokens[5])),
+        requires_approval: tokens[6] == "1",
+        retry_delay: delay,
+        retry_max: maximum,
+        attempts,
+        status: unescape_field(tokens[10]),
+        observation_id: unescape_field(tokens[11]),
+        plan_id: unescape_field(tokens[12]),
+      })
+      base.action_ids.push(id)
     } else {
       return Err(ImportFailed)
     }

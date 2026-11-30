@@ -53,6 +53,22 @@ struct PolicyState {
 }
 
 ///|
+struct ActionState {
+  id : String
+  key : String
+  description : String
+  priority : String
+  depends_on : Array[String]
+  requires_approval : Bool
+  retry_delay : Int32
+  retry_max : Int32
+  attempts : Int32
+  status : String
+  observation_id : String
+  plan_id : String
+}
+
+///|
 struct DependencyState {
   event_id : String
 }
@@ -71,6 +87,8 @@ struct BoxBase {
   artifacts : Map[String, ArtifactState]
   artifact_ids : Array[String]
   policies : Map[String, PolicyState]
+  actions : Map[String, ActionState]
+  action_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -93,6 +111,8 @@ pub struct Box {
   artifacts : Map[String, ArtifactState]
   artifact_ids : Array[String]
   policies : Map[String, PolicyState]
+  actions : Map[String, ActionState]
+  action_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -130,6 +150,8 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     artifacts: Map([]),
     artifact_ids: [],
     policies: Map([]),
+    actions: Map([]),
+    action_ids: [],
     dependencies: Map([]),
   }
 }
@@ -285,6 +307,32 @@ fn copy_policies(source : Map[String, PolicyState]) -> Map[String, PolicyState] 
 }
 
 ///|
+fn copy_actions(source : Map[String, ActionState]) -> Map[String, ActionState] {
+  let result : Map[String, ActionState] = Map([])
+  for id in source.keys() {
+    match source.get(id) {
+      Some(value) =>
+        result.set(id, {
+          id: value.id,
+          key: value.key,
+          description: value.description,
+          priority: value.priority,
+          depends_on: value.depends_on.copy(),
+          requires_approval: value.requires_approval,
+          retry_delay: value.retry_delay,
+          retry_max: value.retry_max,
+          attempts: value.attempts,
+          status: value.status,
+          observation_id: value.observation_id,
+          plan_id: value.plan_id,
+        })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
@@ -299,6 +347,8 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     artifacts: copy_artifacts(self.artifacts),
     artifact_ids: self.artifact_ids.copy(),
     policies: copy_policies(self.policies),
+    actions: copy_actions(self.actions),
+    action_ids: self.action_ids.copy(),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -368,8 +418,22 @@ fn BoxBase::fork(
     artifacts: copy_artifacts(self.artifacts),
     artifact_ids: self.artifact_ids.copy(),
     policies,
+    actions: copy_actions(self.actions),
+    action_ids: self.action_ids.copy(),
     dependencies: copy_dependencies(self.dependencies),
   }
+}
+
+///|
+fn action_depends(csv : String) -> Array[String] {
+  let result : Array[String] = []
+  for part in csv.split(",") {
+    let value = part.to_owned()
+    if !value.is_blank() {
+      result.push(value)
+    }
+  }
+  result
 }
 
 ///|
@@ -383,6 +447,8 @@ fn Box::rebuild(self : Box) -> Unit {
   self.artifacts.clear()
   self.artifact_ids.clear()
   self.policies.clear()
+  self.actions.clear()
+  self.action_ids.clear()
   self.dependencies.clear()
   match self.base {
     Some(base) => {
@@ -469,6 +535,27 @@ fn Box::rebuild(self : Box) -> Unit {
             })
           None => ()
         }
+      }
+      for id in base.action_ids {
+        match base.actions.get(id) {
+          Some(value) =>
+            self.actions.set(id, {
+              id: value.id,
+              key: value.key,
+              description: value.description,
+              priority: value.priority,
+              depends_on: value.depends_on.copy(),
+              requires_approval: value.requires_approval,
+              retry_delay: value.retry_delay,
+              retry_max: value.retry_max,
+              attempts: value.attempts,
+              status: value.status,
+              observation_id: value.observation_id,
+              plan_id: value.plan_id,
+            })
+          None => ()
+        }
+        self.action_ids.push(id)
       }
     }
     None => ()
@@ -569,6 +656,38 @@ fn Box::rebuild(self : Box) -> Unit {
           value,
           enabled,
         })
+      ActionStateSet(
+        id,
+        key,
+        description,
+        priority,
+        depends_display,
+        requires_approval,
+        retry_delay,
+        retry_max,
+        attempts,
+        status,
+        observation_id,
+        plan_id,
+      ) => {
+        if !self.actions.contains(id) {
+          self.action_ids.push(id)
+        }
+        self.actions.set(id, {
+          id,
+          key,
+          description,
+          priority,
+          depends_on: action_depends(depends_display),
+          requires_approval,
+          retry_delay,
+          retry_max,
+          attempts,
+          status,
+          observation_id,
+          plan_id,
+        })
+      }
     }
   }
   for link in dependency_links {
@@ -1169,6 +1288,33 @@ fn valid_event(event : Event) -> Bool {
       !content_hash.is_blank()
     PolicySet(scope, key, value, _) =>
       !scope.is_blank() && !key.is_blank() && !value.is_blank()
+    ActionStateSet(
+      id,
+      key,
+      description,
+      priority,
+      _,
+      _,
+      delay,
+      maximum,
+      attempts,
+      status,
+      _,
+      _,
+    ) =>
+      !id.is_blank() &&
+      !key.is_blank() &&
+      !description.is_blank() &&
+      !priority.is_blank() &&
+      delay >= 0 &&
+      maximum >= 0 &&
+      attempts >= 0 &&
+      (
+        status == "pending" ||
+        status == "approved" ||
+        status == "done" ||
+        status == "failed"
+      )
     _ => true
   }
   !event.author.is_blank() &&

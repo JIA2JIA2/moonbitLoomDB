@@ -913,7 +913,6 @@ pub fn Box::next(
     Some(assignee) => if assignee != agent_id { return Ok([]) }
     None => ()
   }
-  let actions : Array[Action] = []
   let status = self.status_of(task_id)
   let only_blocked = match self.policy_for(task_id, "next") {
     Some(policy) => policy.enabled && policy.value == "only_blocked"
@@ -922,39 +921,16 @@ pub fn Box::next(
   if only_blocked && status != "blocked" {
     return Ok([])
   }
-  if status == "blocked" {
-    let mut failure = ""
-    for observation in self.observation_views(task_id) {
-      if failed_status(observation.status) {
-        failure = observation.summary
-      }
+  let result : Array[Action] = []
+  for action in self.action_views(agent_id) {
+    if action.status == "done" || action.status == "pending_approval" {
+      continue
     }
-    let mut reason = "task " + task_id + " is blocked"
-    match self.current_decision() {
-      Some(decision) =>
-        reason = "decision " + decision.id + " (" + decision.choice + ")"
+    match action.assignee {
+      Some(assignee) => if assignee != agent_id { continue }
       None => ()
     }
-    if failure != "" {
-      reason = reason + "; latest failure: " + failure
-    }
-    actions.push({
-      id: "a1",
-      description: "write regression test for " + task_id,
-      reason,
-      assignee: owner,
-    })
-  } else if status == "open" {
-    let mut reason = "task " + task_id + " has no blocking observation"
-    if agent_id != "" {
-      reason = reason + " for " + agent_id
-    }
-    actions.push({
-      id: "a1",
-      description: "start work on " + task_id,
-      reason,
-      assignee: owner,
-    })
+    result.push(action)
   }
-  Ok(actions)
+  Ok(result)
 }

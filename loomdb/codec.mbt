@@ -136,6 +136,44 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(value) +
       "|" +
       (if enabled { "1" } else { "0" })
+    ActionStateSet(
+      id,
+      key,
+      description,
+      priority,
+      depends,
+      requires_approval,
+      retry_delay,
+      retry_max,
+      attempts,
+      status,
+      observation_id,
+      plan_id,
+    ) =>
+      "action|" +
+      escape_field(id) +
+      "|" +
+      escape_field(key) +
+      "|" +
+      escape_field(description) +
+      "|" +
+      escape_field(priority) +
+      "|" +
+      escape_field(depends) +
+      "|" +
+      (if requires_approval { "1" } else { "0" }) +
+      "|" +
+      retry_delay.to_string() +
+      "|" +
+      retry_max.to_string() +
+      "|" +
+      attempts.to_string() +
+      "|" +
+      escape_field(status) +
+      "|" +
+      escape_field(observation_id) +
+      "|" +
+      escape_field(plan_id)
   }
 }
 
@@ -451,6 +489,37 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for id in sorted_keys(self.actions) {
+    match self.actions.get(id) {
+      Some(value) =>
+        output = output +
+          "|action|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.key) +
+          "|" +
+          escape_field(value.description) +
+          "|" +
+          escape_field(value.priority) +
+          "|" +
+          escape_field(action_depends_csv(value.depends_on)) +
+          "|" +
+          (if value.requires_approval { "1" } else { "0" }) +
+          "|" +
+          value.retry_delay.to_string() +
+          "|" +
+          value.retry_max.to_string() +
+          "|" +
+          value.attempts.to_string() +
+          "|" +
+          escape_field(value.status) +
+          "|" +
+          escape_field(value.observation_id) +
+          "|" +
+          escape_field(value.plan_id)
+      None => ()
+    }
+  }
   output
 }
 
@@ -632,6 +701,45 @@ fn event_json(event : Event) -> String {
       json_escape(value) +
       "\",\"enabled\":" +
       (if enabled { "true" } else { "false" })
+    ActionStateSet(
+      id,
+      key,
+      description,
+      priority,
+      depends,
+      requires_approval,
+      retry_delay,
+      retry_max,
+      attempts,
+      status,
+      observation_id,
+      plan_id,
+    ) =>
+      ",\"kind\":\"action\",\"actionId\":\"" +
+      json_escape(id) +
+      "\",\"key\":\"" +
+      json_escape(key) +
+      "\",\"description\":\"" +
+      json_escape(description) +
+      "\",\"priority\":\"" +
+      json_escape(priority) +
+      "\",\"depends\":\"" +
+      json_escape(depends) +
+      "\",\"requiresApproval\":" +
+      (if requires_approval { "true" } else { "false" }) +
+      ",\"retryDelay\":" +
+      retry_delay.to_string() +
+      ",\"retryMax\":" +
+      retry_max.to_string() +
+      ",\"attempts\":" +
+      attempts.to_string() +
+      ",\"status\":\"" +
+      json_escape(status) +
+      "\",\"observationId\":\"" +
+      json_escape(observation_id) +
+      "\",\"planId\":\"" +
+      json_escape(plan_id) +
+      "\""
   }
   head + body + "}"
 }

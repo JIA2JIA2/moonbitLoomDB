@@ -11,6 +11,7 @@ fn timeline_kind_name(kind : EventKind) -> String {
     ObservationAdded(_, _, _, _, _, _) => "observation"
     ArtifactAdded(_, _, _, _) => "artifact"
     PolicySet(_, _, _, _) => "policy"
+    ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
   }
 }
 
@@ -39,6 +40,8 @@ fn timeline_summary(kind : EventKind) -> String {
       "=" +
       value +
       (if enabled { " on" } else { " off" })
+    ActionStateSet(id, _, description, _, _, _, _, _, _, status, _, _) =>
+      "action " + id + ": " + description + " [" + status + "]"
   }
 }
 

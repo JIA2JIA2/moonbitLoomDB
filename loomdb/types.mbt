@@ -10,6 +10,20 @@ pub(all) enum EventKind {
   ObservationAdded(String, String, String, String, String, String?)
   ArtifactAdded(String, String, String, String)
   PolicySet(String, String, String, Bool)
+  ActionStateSet(
+    String,
+    String,
+    String,
+    String,
+    String,
+    Bool,
+    Int32,
+    Int32,
+    Int32,
+    String,
+    String,
+    String,
+  )
 }
 
 ///|
@@ -60,6 +74,13 @@ pub(all) enum LoomError {
   InvalidView
   InvalidBudget
   InvalidRange
+  EmptyActionKey
+  EmptyActionDescription
+  EmptyActionPriority
+  ActionNotFound
+  InvalidActionState
+  InvalidRetryPolicy
+  EmptyGoal
 }
 
 ///|
@@ -103,6 +124,13 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidView => "E_INVALID_VIEW"
     InvalidBudget => "E_INVALID_BUDGET"
     InvalidRange => "E_INVALID_RANGE"
+    EmptyActionKey => "E_EMPTY_ACTION_KEY"
+    EmptyActionDescription => "E_EMPTY_ACTION_DESCRIPTION"
+    EmptyActionPriority => "E_EMPTY_ACTION_PRIORITY"
+    ActionNotFound => "E_ACTION_NOT_FOUND"
+    InvalidActionState => "E_INVALID_ACTION_STATE"
+    InvalidRetryPolicy => "E_INVALID_RETRY_POLICY"
+    EmptyGoal => "E_EMPTY_GOAL"
   }
 }
 
@@ -334,6 +362,28 @@ pub(all) struct Action {
   description : String
   reason : String
   assignee : String?
+  key : String
+  priority : String
+  status : String
+  depends_on : Array[String]
+  requires_approval : Bool
+  retry_plan : Array[String]
+}
+
+///|
+pub(all) struct PlanNode {
+  action_id : String
+  description : String
+  priority : String
+  status : String
+  depends_on : Array[String]
+}
+
+///|
+pub(all) struct PlanView {
+  id : String
+  goal : String
+  nodes : Array[PlanNode]
 }
 
 ///|
