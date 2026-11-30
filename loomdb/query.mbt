@@ -349,6 +349,54 @@ pub fn Box::why(
 }
 
 ///|
+pub fn Box::history(
+  self : Box,
+  task_id : String,
+  field : String,
+) -> Result[Array[StateChange], LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if field.is_blank() {
+    return Err(EmptyField)
+  }
+  let changes : Array[StateChange] = []
+  match self.base {
+    Some(base) =>
+      match base.tasks.get(task_id) {
+        Some(fields) =>
+          match fields.get(field) {
+            Some(state) =>
+              changes.push({
+                value: state.value,
+                event_id: state.event_id,
+                clock: base.clock,
+                author: "",
+              })
+            None => ()
+          }
+        None => ()
+      }
+    None => ()
+  }
+  for event in sorted_events(self.events) {
+    match event.kind {
+      TaskFieldSet(task, name, value) =>
+        if task == task_id && name == field {
+          changes.push({
+            value,
+            event_id: event.id,
+            clock: event.clock,
+            author: event.author,
+          })
+        }
+      _ => ()
+    }
+  }
+  Ok(changes)
+}
+
+///|
 pub fn Box::blockers(
   self : Box,
   task_id : String,

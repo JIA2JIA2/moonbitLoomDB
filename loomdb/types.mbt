@@ -95,6 +95,14 @@ pub(all) struct FactView {
 }
 
 ///|
+pub(all) struct StateChange {
+  value : String
+  event_id : String
+  clock : Int32
+  author : String
+}
+
+///|
 pub(all) struct Blocker {
   observation_id : String
   tool : String

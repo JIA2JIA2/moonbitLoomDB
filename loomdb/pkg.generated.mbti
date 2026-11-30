@@ -73,6 +73,7 @@ pub fn Box::events(Self) -> Array[Event]
 pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
+pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
@@ -288,6 +289,13 @@ pub(all) struct ObservationView {
   task_id : String
 }
 
+pub(all) struct StateChange {
+  value : String
+  event_id : String
+  clock : Int32
+  author : String
+}
+
 pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
@@ -306,6 +314,7 @@ pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
+pub fn Store::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]

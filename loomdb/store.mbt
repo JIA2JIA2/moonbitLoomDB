@@ -179,6 +179,18 @@ pub fn Store::set_task(
 }
 
 ///|
+pub fn Store::history(
+  self : Store,
+  task_id : String,
+  field : String,
+) -> Result[Array[StateChange], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.history(task_id, field)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::blockers(
   self : Store,
   task_id : String,
