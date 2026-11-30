@@ -1,0 +1,303 @@
+///|
+fn parse_json_object(line : StringView) -> Map[String, @json.Json]? {
+  let text = line.trim()
+  if text.is_empty() {
+    return None
+  }
+  let parsed = @json.parse(text) catch { _ => return None }
+  guard parsed is Object(fields) else { return None }
+  Some(fields)
+}
+
+///|
+fn text_field(fields : Map[String, @json.Json], key : String) -> String? {
+  match fields.get(key) {
+    Some(String(value)) if !value.is_empty() => Some(value)
+    _ => None
+  }
+}
+
+///|
+fn clock_field(fields : Map[String, @json.Json]) -> Int32? {
+  match fields.get("clock") {
+    Some(Number(value, ..)) =>
+      if value > 0.0 &&
+        value <= 2147483647.0 &&
+        value == value.to_int().to_double() {
+        Some(value.to_int())
+      } else {
+        None
+      }
+    _ => None
+  }
+}
+
+///|
+fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
+  let events : Array[Event] = []
+  for line in data.split("\n") {
+    if line.trim().is_empty() {
+      continue
+    }
+    let event = match decode_event_jsonl(line.trim()) {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    events.push(event)
+  }
+  Ok(events)
+}
+
+///|
+fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
+  let fields = match parse_json_object(line) {
+    Some(value) => value
+    None => return Err(ImportFailed)
+  }
+  let id = match text_field(fields, "id") {
+    Some(value) => value
+    None => return Err(ImportFailed)
+  }
+  let author = match text_field(fields, "author") {
+    Some(value) => value
+    None => return Err(ImportFailed)
+  }
+  let clock = match clock_field(fields) {
+    Some(value) => value
+    None => return Err(ImportFailed)
+  }
+  let kind_name = match text_field(fields, "kind") {
+    Some(value) => value
+    None => return Err(ImportFailed)
+  }
+  let kind = if kind_name == "fact" {
+    let subject = match text_field(fields, "subject") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let predicate = match text_field(fields, "predicate") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let object = match text_field(fields, "object") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    FactSet(subject, predicate, object)
+  } else if kind_name == "task" {
+    let task_id = match text_field(fields, "taskId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let field = match text_field(fields, "field") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let value = match text_field(fields, "value") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    TaskFieldSet(task_id, field, value)
+  } else if kind_name == "decision" {
+    let decision_id = match text_field(fields, "decisionId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let question = match text_field(fields, "question") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let choice = match text_field(fields, "choice") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let rationale = match fields.get("rationale") {
+      Some(String(value)) => value
+      _ => return Err(ImportFailed)
+    }
+    let supersedes = match fields.get("supersedes") {
+      Some(String(value)) if !value.is_empty() => Some(value)
+      Some(String(_)) | Some(Null) | None => None
+      _ => return Err(ImportFailed)
+    }
+    DecisionAdded(decision_id, question, choice, rationale, supersedes)
+  } else if kind_name == "observation" {
+    let observation_id = match text_field(fields, "observationId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let tool = match text_field(fields, "tool") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let status = match text_field(fields, "status") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let summary = match text_field(fields, "summary") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let task_id = match text_field(fields, "taskId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    ObservationAdded(observation_id, tool, status, summary, task_id)
+  } else {
+    return Err(ImportFailed)
+  }
+  let event : Event = { id, author, clock, kind, }
+  if !valid_event(event) {
+    return Err(InvalidEvent)
+  }
+  Ok(event)
+}
+
+///|
+fn infer_import_task_id(events : Array[Event]) -> Result[String, LoomError] {
+  let mut found : String? = None
+  for event in events {
+    let candidate : String? = match event.kind {
+      TaskFieldSet(task_id, _, _) => Some(task_id)
+      ObservationAdded(_, _, _, _, task_id) => Some(task_id)
+      _ => None
+    }
+    match candidate {
+      Some(task_id) =>
+        match found {
+          Some(existing) => if existing != task_id { return Err(TaskMismatch) }
+          None => found = Some(task_id)
+        }
+      None => ()
+    }
+  }
+  match found {
+    Some(task_id) => Ok(task_id)
+    None => Err(ImportFailed)
+  }
+}
+
+///|
+fn build_imported_box(
+  task_id : String,
+  agent_id : String,
+  template : String?,
+  events : Array[Event],
+) -> Result[Box, LoomError] {
+  if task_id.is_blank() {
+    return Err(EmptyTaskId)
+  }
+  if agent_id.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  let seen : Map[String, Unit] = Map([])
+  let mut max_clock = 0
+  for event in events {
+    if seen.contains(event.id) {
+      return Err(InvalidEvent)
+    }
+    seen.set(event.id, ())
+    match event.kind {
+      TaskFieldSet(other, _, _) =>
+        if other != task_id {
+          return Err(TaskMismatch)
+        }
+      ObservationAdded(_, _, _, _, other) =>
+        if other != task_id {
+          return Err(TaskMismatch)
+        }
+      _ => ()
+    }
+    if event.clock > max_clock {
+      max_clock = event.clock
+    }
+  }
+  let box = new_box(task_id, agent_id)
+  match template {
+    Some(name) =>
+      match box.apply_template(name) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None => ()
+  }
+  box.events = events
+  box.clock = max_clock
+  box.rebuild()
+  Ok(box)
+}
+
+///|
+pub fn import_events_jsonl(
+  data : String,
+  task_id : String,
+  agent_id? : String,
+  template? : String,
+) -> Result[Box, LoomError] {
+  let agent = agent_id.unwrap_or("agent:local")
+  let events = match decode_events_jsonl(data) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  build_imported_box(task_id, agent, template, events)
+}
+
+///|
+pub fn import_events(
+  data : String,
+  agent_id? : String,
+  template? : String,
+) -> Result[Box, LoomError] {
+  let agent = agent_id.unwrap_or("agent:local")
+  let events = match decode_events_jsonl(data) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let task_id = match infer_import_task_id(events) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  build_imported_box(task_id, agent, template, events)
+}
+
+///|
+pub fn Store::import_events_jsonl(
+  self : Store,
+  task_id : String,
+  data : String,
+  agent_id? : String,
+  template? : String,
+) -> Result[Box, LoomError] {
+  if task_id.is_blank() {
+    return Err(EmptyTaskId)
+  }
+  if self.boxes.contains(task_id) {
+    return Err(BoxExists)
+  }
+  let box = match import_events_jsonl(data, task_id, agent_id?, template?) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  self.boxes.set(task_id, box)
+  self.statuses.set(task_id, "active")
+  Ok(box)
+}
+
+///|
+pub fn Store::import_events(
+  self : Store,
+  data : String,
+  agent_id? : String,
+  template? : String,
+) -> Result[Box, LoomError] {
+  let box = match import_events(data, agent_id?, template?) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  if self.boxes.contains(box.task_id) {
+    return Err(BoxExists)
+  }
+  self.boxes.set(box.task_id, box)
+  self.statuses.set(box.task_id, "active")
+  Ok(box)
+}

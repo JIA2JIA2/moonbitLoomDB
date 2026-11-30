@@ -8,6 +8,10 @@ pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, L
 
 pub fn import_box(String, String) -> Result[Box, LoomError]
 
+pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
+
+pub fn import_events_jsonl(String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
+
 pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
 pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
@@ -195,6 +199,8 @@ pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
+pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
+pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::status(Self, String) -> String?
 
