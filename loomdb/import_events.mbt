@@ -121,6 +121,26 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       None => return Err(ImportFailed)
     }
     FactRetracted(subject, predicate)
+  } else if kind_name == "dep" {
+    let task_id = match text_field(fields, "taskId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let dependency = match text_field(fields, "dependency") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    DependencyAdded(task_id, dependency)
+  } else if kind_name == "undep" {
+    let task_id = match text_field(fields, "taskId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let dependency = match text_field(fields, "dependency") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    DependencyRemoved(task_id, dependency)
   } else if kind_name == "task" {
     let task_id = match text_field(fields, "taskId") {
       Some(value) => value
@@ -197,6 +217,8 @@ fn infer_import_task_id(events : Array[Event]) -> Result[String, LoomError] {
     let candidate : String? = match event.kind {
       TaskFieldSet(task_id, _, _) => Some(task_id)
       ObservationAdded(_, _, _, _, task_id) => Some(task_id)
+      DependencyAdded(task_id, _) => Some(task_id)
+      DependencyRemoved(task_id, _) => Some(task_id)
       _ => None
     }
     match candidate {
@@ -236,6 +258,14 @@ fn build_imported_box(
     seen.set(event.id, ())
     match event.kind {
       TaskFieldSet(other, _, _) =>
+        if other != task_id {
+          return Err(TaskMismatch)
+        }
+      DependencyAdded(other, _) =>
+        if other != task_id {
+          return Err(TaskMismatch)
+        }
+      DependencyRemoved(other, _) =>
         if other != task_id {
           return Err(TaskMismatch)
         }

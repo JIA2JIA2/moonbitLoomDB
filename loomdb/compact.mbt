@@ -82,6 +82,7 @@ pub fn Box::compact(
     decision_ids: prefix_box.decision_ids.copy(),
     observations: copy_observations(prefix_box.observations),
     observation_ids: prefix_box.observation_ids.copy(),
+    dependencies: copy_dependencies(prefix_box.dependencies),
   }
   let check = new_box(self.task_id, self.agent_id)
   check.template = self.template

@@ -100,6 +100,20 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 2]),
       ),
     )
+  } else if tag == "dep" && tokens.length() >= offset + 3 {
+    Some(
+      DependencyAdded(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
+  } else if tag == "undep" && tokens.length() >= offset + 3 {
+    Some(
+      DependencyRemoved(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
   } else if tag == "task" && tokens.length() >= offset + 4 {
     Some(
       TaskFieldSet(
@@ -226,6 +240,18 @@ fn Box::export_base_text(self : Box) -> String {
             Some(score) => score.to_string()
             None => ""
           }) +
+          "\n"
+      None => ()
+    }
+  }
+  for dependency in sorted_keys(base.dependencies) {
+    match base.dependencies.get(dependency) {
+      Some(value) =>
+        output = output +
+          "bdep|" +
+          escape_field(dependency) +
+          "|" +
+          escape_field(value.event_id) +
           "\n"
       None => ()
     }
@@ -407,6 +433,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         decision_ids: [],
         observations: Map([]),
         observation_ids: [],
+        dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
       if tokens.length() != 4 &&
@@ -462,6 +489,17 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         valid_to,
         source,
         confidence,
+      })
+    } else if tokens[0] == "bdep" {
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      base.dependencies.set(unescape_field(tokens[1]), {
+        event_id: unescape_field(tokens[2]),
       })
     } else if tokens[0] == "bfield" {
       if tokens.length() != 5 {

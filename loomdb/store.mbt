@@ -131,6 +131,41 @@ pub fn Store::put_fact(
 }
 
 ///|
+pub fn Store::add_dep(
+  self : Store,
+  task_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.add_dep(task_id, dependency)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::remove_dep(
+  self : Store,
+  task_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.remove_dep(task_id, dependency)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::dependencies(
+  self : Store,
+  task_id : String,
+) -> Result[Array[String], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.dependencies())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::set_task(
   self : Store,
   task_id : String,

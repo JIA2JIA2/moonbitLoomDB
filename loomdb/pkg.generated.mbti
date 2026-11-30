@@ -47,8 +47,10 @@ pub struct Box {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  dependencies : Map[String, DependencyState]
 }
 pub fn Box::add_decision(Self, String, String, String, supersedes? : String) -> Result[Event, LoomError]
+pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, String) -> Result[Event, LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
@@ -56,6 +58,7 @@ pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
+pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::export_events_jsonl(Self) -> String
@@ -65,6 +68,7 @@ pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
 pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
+pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
@@ -129,6 +133,7 @@ pub(all) struct ContextPack {
   slots : Array[BoxSlot]
   fields : Array[FieldView]
   facts : Array[FactView]
+  dependencies : Array[DependencyView]
   current_decision : DecisionView?
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
@@ -146,6 +151,13 @@ pub(all) struct DecisionView {
   superseded_by : String?
 }
 
+type DependencyState
+
+pub(all) struct DependencyView {
+  dependency : String
+  event_id : String
+}
+
 pub(all) struct Event {
   id : String
   author : String
@@ -156,6 +168,8 @@ pub(all) struct Event {
 pub(all) enum EventKind {
   FactSet(String, String, String, String?, String?, String?, Double?)
   FactRetracted(String, String)
+  DependencyAdded(String, String)
+  DependencyRemoved(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
   ObservationAdded(String, String, String, String, String)
@@ -244,6 +258,7 @@ pub(all) enum LoomError {
   FactNotFound
   InvalidConfidence
   InvalidSort
+  EmptyDependency
 }
 pub fn LoomError::code(Self) -> String
 
@@ -267,6 +282,7 @@ pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
 }
+pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
@@ -274,6 +290,7 @@ pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomE
 pub fn Store::contradictions(Self, String) -> Result[Array[FactContradiction], LoomError]
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
@@ -284,6 +301,7 @@ pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
+pub fn Store::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
 pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]

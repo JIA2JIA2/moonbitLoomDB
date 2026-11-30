@@ -2,6 +2,8 @@
 pub(all) enum EventKind {
   FactSet(String, String, String, String?, String?, String?, Double?)
   FactRetracted(String, String)
+  DependencyAdded(String, String)
+  DependencyRemoved(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
   ObservationAdded(String, String, String, String, String)
@@ -43,6 +45,7 @@ pub(all) enum LoomError {
   FactNotFound
   InvalidConfidence
   InvalidSort
+  EmptyDependency
 }
 
 ///|
@@ -74,6 +77,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     FactNotFound => "E_FACT_NOT_FOUND"
     InvalidConfidence => "E_INVALID_CONFIDENCE"
     InvalidSort => "E_INVALID_SORT"
+    EmptyDependency => "E_EMPTY_DEPENDENCY"
   }
 }
 
@@ -88,6 +92,12 @@ pub(all) struct FactView {
   source : String?
   confidence : Double?
   confidence_display : String?
+}
+
+///|
+pub(all) struct DependencyView {
+  dependency : String
+  event_id : String
 }
 
 ///|
@@ -151,6 +161,7 @@ pub(all) struct ContextPack {
   slots : Array[BoxSlot]
   fields : Array[FieldView]
   facts : Array[FactView]
+  dependencies : Array[DependencyView]
   current_decision : DecisionView?
   decisions : Array[DecisionView]
   observations : Array[ObservationView]

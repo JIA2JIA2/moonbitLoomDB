@@ -72,6 +72,10 @@ fn encode_kind(kind : EventKind) -> String {
     }
     FactRetracted(subject, predicate) =>
       "retract|" + escape_field(subject) + "|" + escape_field(predicate)
+    DependencyAdded(task_id, dependency) =>
+      "dep|" + escape_field(task_id) + "|" + escape_field(dependency)
+    DependencyRemoved(task_id, dependency) =>
+      "undep|" + escape_field(task_id) + "|" + escape_field(dependency)
     TaskFieldSet(task_id, field, value) =>
       "task|" +
       escape_field(task_id) +
@@ -304,6 +308,17 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for dependency in sorted_keys(self.dependencies) {
+    match self.dependencies.get(dependency) {
+      Some(state) =>
+        output = output +
+          "|dependency|" +
+          escape_field(dependency) +
+          "|" +
+          escape_field(state.event_id)
+      None => ()
+    }
+  }
   for task_id in sorted_keys(self.tasks) {
     match self.tasks.get(task_id) {
       Some(fields) =>
@@ -470,6 +485,18 @@ fn event_json(event : Event) -> String {
       json_escape(subject) +
       "\",\"predicate\":\"" +
       json_escape(predicate) +
+      "\""
+    DependencyAdded(task_id, dependency) =>
+      ",\"kind\":\"dep\",\"taskId\":\"" +
+      json_escape(task_id) +
+      "\",\"dependency\":\"" +
+      json_escape(dependency) +
+      "\""
+    DependencyRemoved(task_id, dependency) =>
+      ",\"kind\":\"undep\",\"taskId\":\"" +
+      json_escape(task_id) +
+      "\",\"dependency\":\"" +
+      json_escape(dependency) +
       "\""
     TaskFieldSet(task_id, field, value) =>
       ",\"kind\":\"task\",\"taskId\":\"" +

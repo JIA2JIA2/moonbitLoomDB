@@ -35,6 +35,11 @@ struct ObservationState {
 }
 
 ///|
+struct DependencyState {
+  event_id : String
+}
+
+///|
 struct BoxBase {
   events_dropped : Int32
   last_event_id : String
@@ -45,6 +50,7 @@ struct BoxBase {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  dependencies : Map[String, DependencyState]
 }
 
 ///|
@@ -63,6 +69,7 @@ pub struct Box {
   decision_ids : Array[String]
   observations : Map[String, ObservationState]
   observation_ids : Array[String]
+  dependencies : Map[String, DependencyState]
 }
 
 ///|
@@ -96,6 +103,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     decision_ids: [],
     observations: Map([]),
     observation_ids: [],
+    dependencies: Map([]),
   }
 }
 
@@ -141,6 +149,20 @@ fn copy_tasks(
   for task_id in source.keys() {
     match source.get(task_id) {
       Some(fields) => result.set(task_id, copy_fields(fields))
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn copy_dependencies(
+  source : Map[String, DependencyState],
+) -> Map[String, DependencyState] {
+  let result : Map[String, DependencyState] = Map([])
+  for dependency in source.keys() {
+    match source.get(dependency) {
+      Some(value) => result.set(dependency, { event_id: value.event_id, })
       None => ()
     }
   }
@@ -202,6 +224,7 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     decision_ids: self.decision_ids.copy(),
     observations: copy_observations(self.observations),
     observation_ids: self.observation_ids.copy(),
+    dependencies: copy_dependencies(self.dependencies),
   }
 }
 
@@ -247,6 +270,7 @@ fn BoxBase::fork(
     decision_ids: self.decision_ids.copy(),
     observations,
     observation_ids: self.observation_ids.copy(),
+    dependencies: copy_dependencies(self.dependencies),
   }
 }
 
@@ -258,6 +282,7 @@ fn Box::rebuild(self : Box) -> Unit {
   self.decision_ids.clear()
   self.observations.clear()
   self.observation_ids.clear()
+  self.dependencies.clear()
   match self.base {
     Some(base) => {
       for key in base.facts.keys() {
@@ -272,6 +297,13 @@ fn Box::rebuild(self : Box) -> Unit {
               source: value.source,
               confidence: value.confidence,
             })
+          None => ()
+        }
+      }
+      for dependency in base.dependencies.keys() {
+        match base.dependencies.get(dependency) {
+          Some(value) =>
+            self.dependencies.set(dependency, { event_id: value.event_id, })
           None => ()
         }
       }
@@ -336,6 +368,9 @@ fn Box::rebuild(self : Box) -> Unit {
           confidence,
         })
       }
+      DependencyAdded(_, dependency) =>
+        self.dependencies.set(dependency, { event_id: event.id, })
+      DependencyRemoved(_, dependency) => self.dependencies.remove(dependency)
       FactRetracted(subject, predicate) => {
         let key = subject + "\u{1f}" + predicate
         let previous = self.facts.get(key)
@@ -671,6 +706,43 @@ pub fn Box::retract_fact(
 }
 
 ///|
+pub fn Box::add_dep(
+  self : Box,
+  task_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if dependency.is_blank() {
+    return Err(EmptyDependency)
+  }
+  Ok(self.append(DependencyAdded(task_id, dependency)))
+}
+
+///|
+pub fn Box::remove_dep(
+  self : Box,
+  task_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if dependency.is_blank() {
+    return Err(EmptyDependency)
+  }
+  Ok(self.append(DependencyRemoved(task_id, dependency)))
+}
+
+///|
+pub fn Box::dependencies(self : Box) -> Array[String] {
+  let result = Array::from_iter(self.dependencies.keys())
+  result.sort_by(fn(a, b) { a.compare(b) })
+  result
+}
+
+///|
 pub fn Box::set_task(
   self : Box,
   task_id : String,
@@ -756,6 +828,10 @@ fn valid_event(event : Event) -> Bool {
       valid_confidence(confidence)
     FactRetracted(subject, predicate) =>
       !subject.is_blank() && !predicate.is_blank()
+    DependencyAdded(task_id, dependency) =>
+      !task_id.is_blank() && !dependency.is_blank()
+    DependencyRemoved(task_id, dependency) =>
+      !task_id.is_blank() && !dependency.is_blank()
     _ => true
   }
   !event.author.is_blank() &&
@@ -829,6 +905,9 @@ fn rewrite_event_for_task(event : Event, new_task_id : String) -> Event {
     TaskFieldSet(_, field, value) => TaskFieldSet(new_task_id, field, value)
     ObservationAdded(id, tool, status, summary, _) =>
       ObservationAdded(id, tool, status, summary, new_task_id)
+    DependencyAdded(_, dependency) => DependencyAdded(new_task_id, dependency)
+    DependencyRemoved(_, dependency) =>
+      DependencyRemoved(new_task_id, dependency)
     _ => event.kind
   }
   { id: event.id, author: event.author, clock: event.clock, kind, }

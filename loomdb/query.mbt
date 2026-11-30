@@ -87,6 +87,19 @@ fn compare_fact_confidence(a : FactView, b : FactView) -> Int32 {
 }
 
 ///|
+fn Box::dependency_views(self : Box) -> Array[DependencyView] {
+  let dependencies = self.dependencies()
+  let views : Array[DependencyView] = []
+  for dependency in dependencies {
+    match self.dependencies.get(dependency) {
+      Some(state) => views.push({ dependency, event_id: state.event_id, })
+      None => ()
+    }
+  }
+  views
+}
+
+///|
 fn Box::fact_views(
   self : Box,
   as_of : String,
@@ -242,6 +255,7 @@ pub fn Box::context(
     slots: self.slots.copy(),
     fields: self.field_views(task_id),
     facts: self.fact_views(effective, sort_order),
+    dependencies: self.dependency_views(),
     current_decision: self.current_decision(),
     decisions: self.decision_views(),
     observations,
