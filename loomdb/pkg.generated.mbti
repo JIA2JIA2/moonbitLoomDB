@@ -6,6 +6,8 @@ pub fn create_box(String, template? : String, agent_id? : String) -> Result[Box,
 
 pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, LoomError]
 
+pub fn decrypt_box(String, String, agent_id? : String) -> Result[Box, LoomError]
+
 pub fn import_box(String, String) -> Result[Box, LoomError]
 
 pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
@@ -96,6 +98,10 @@ pub struct Box {
   actions : Map[String, ActionState]
   action_ids : Array[String]
   merge_strategies : Map[String, String]
+  permissions : Map[String, String]
+  field_visibility : Map[String, Bool]
+  sensitive_fields : Map[String, Bool]
+  mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
 }
 pub fn Box::actions(Self) -> Array[Action]
@@ -110,6 +116,8 @@ pub fn Box::aggregate(Self, String) -> Result[Array[AggregateGroup], LoomError]
 pub fn Box::approve_action(Self, String) -> Result[Event, LoomError]
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
+pub fn Box::can_read(Self, String) -> Bool
+pub fn Box::can_write(Self, String) -> Bool
 pub fn Box::causal_graph(Self) -> Array[CausalEdge]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
@@ -122,6 +130,7 @@ pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
 pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
 pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
+pub fn Box::encrypt(Self, String) -> Result[String, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
@@ -140,6 +149,7 @@ pub fn Box::merge_candidates(Self, String) -> Result[Array[CandidateView], LoomE
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
+pub fn Box::permission(Self, String) -> String
 pub fn Box::plan(Self, String) -> Result[PlanView, LoomError]
 pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Box::query(Self, QueryOptions) -> Result[Array[SearchHit], LoomError]
@@ -148,10 +158,14 @@ pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::replay(Self, Array[Event]) -> Result[Self, LoomError]
 pub fn Box::replay_step(Self, Int32) -> Result[Self, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
+pub fn Box::seal_integrity(Self) -> Result[Event, LoomError]
 pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
+pub fn Box::set_field_visibility(Self, String, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_merge_strategy(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
+pub fn Box::set_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
+pub fn Box::set_sensitive(Self, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
@@ -163,6 +177,8 @@ pub fn Box::stream_search(Self, String, cursor? : String) -> Result[SearchHit?, 
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
+pub fn Box::verify_events(Self, Array[Event]) -> IntegrityReport
+pub fn Box::verify_integrity(Self) -> IntegrityReport
 pub fn Box::version_vector(Self) -> Array[VersionEntry]
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
 pub fn Box::why_decision(Self, String) -> Result[DecisionExplanation, LoomError]
@@ -328,6 +344,7 @@ pub(all) enum EventKind {
   PolicySet(String, String, String, Bool)
   ActionStateSet(String, String, String, String, String, Bool, Int32, Int32, Int32, String, String, String)
   MergeStrategySet(String, String)
+  SecuritySet(String, String, String, String)
 }
 
 pub(all) struct EventPack {
@@ -400,6 +417,14 @@ pub(all) struct HealthReport {
   unlinked_observations : Int32
 }
 
+pub(all) struct IntegrityReport {
+  ok : Bool
+  tampered_position : Int32
+  checked : Int32
+  expected_hash : String?
+  actual_hash : String?
+}
+
 pub(all) enum LoomError {
   EmptyTaskId
   EmptyAgentId
@@ -450,6 +475,10 @@ pub(all) enum LoomError {
   InvalidIncrement
   InvalidQuery
   InvalidVector
+  PermissionDenied
+  InvalidAccess
+  InvalidKey
+  IntegrityFailed
 }
 pub fn LoomError::code(Self) -> String
 
@@ -570,6 +599,7 @@ pub fn Store::delta_sync(Self, String, Array[VersionEntry]) -> Result[Array[Even
 pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
 pub fn Store::diff(Self, String, String, String) -> Result[DiffReport, LoomError]
 pub fn Store::disable_policy(Self, String, String, String, scope? : String) -> Result[Event, LoomError]
+pub fn Store::encrypt_box(Self, String, String) -> Result[String, LoomError]
 pub fn Store::events(Self, String) -> Result[Array[Event], LoomError]
 pub fn Store::explain_rules(Self, String, String) -> Result[Array[RuleHit], LoomError]
 pub fn Store::export_audit(Self, String) -> Result[String, LoomError]
@@ -600,16 +630,21 @@ pub fn Store::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::replay(Self, String, Array[Event]) -> Result[Box, LoomError]
 pub fn Store::replay_step(Self, String, Int32) -> Result[Box, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Store::seal_integrity(Self, String) -> Result[Event, LoomError]
 pub fn Store::search(Self, String, String) -> Result[Array[SearchHit], LoomError]
+pub fn Store::set_field_visibility(Self, String, String, String, Bool) -> Result[Event, LoomError]
 pub fn Store::set_merge_strategy(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
+pub fn Store::set_permission(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_policy(Self, String, String, String, Bool, scope? : String) -> Result[Event, LoomError]
+pub fn Store::set_sensitive(Self, String, String, Bool) -> Result[Event, LoomError]
 pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]
 pub fn Store::status(Self, String) -> String?
 pub fn Store::stream_search(Self, String, String, cursor? : String) -> Result[SearchHit?, LoomError]
 pub fn Store::timeline(Self, String) -> Result[Array[TimelineEntry], LoomError]
+pub fn Store::verify_integrity(Self, String) -> Result[IntegrityReport, LoomError]
 pub fn Store::version_vector(Self, String) -> Result[Array[VersionEntry], LoomError]
 pub fn Store::why_decision(Self, String, String) -> Result[DecisionExplanation, LoomError]
 

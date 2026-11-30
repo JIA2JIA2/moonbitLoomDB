@@ -25,6 +25,7 @@ pub(all) enum EventKind {
     String,
   )
   MergeStrategySet(String, String)
+  SecuritySet(String, String, String, String)
 }
 
 ///|
@@ -86,6 +87,10 @@ pub(all) enum LoomError {
   InvalidIncrement
   InvalidQuery
   InvalidVector
+  PermissionDenied
+  InvalidAccess
+  InvalidKey
+  IntegrityFailed
 }
 
 ///|
@@ -140,6 +145,10 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidIncrement => "E_INVALID_INCREMENT"
     InvalidQuery => "E_INVALID_QUERY"
     InvalidVector => "E_INVALID_VECTOR"
+    PermissionDenied => "E_PERMISSION_DENIED"
+    InvalidAccess => "E_INVALID_ACCESS"
+    InvalidKey => "E_INVALID_KEY"
+    IntegrityFailed => "E_INTEGRITY_FAILED"
   }
 }
 
@@ -478,6 +487,15 @@ pub(all) struct VectorEntry {
 pub(all) struct VectorHit {
   id : String
   score : Double
+}
+
+///|
+pub(all) struct IntegrityReport {
+  ok : Bool
+  tampered_position : Int32
+  checked : Int32
+  expected_hash : String?
+  actual_hash : String?
 }
 
 ///|

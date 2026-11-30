@@ -176,6 +176,15 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(plan_id)
     MergeStrategySet(field, strategy) =>
       "mstrategy|" + escape_field(field) + "|" + escape_field(strategy)
+    SecuritySet(category, target, detail, value) =>
+      "security|" +
+      escape_field(category) +
+      "|" +
+      escape_field(target) +
+      "|" +
+      escape_field(detail) +
+      "|" +
+      escape_field(value)
   }
 }
 
@@ -533,6 +542,43 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for agent in sorted_keys(self.permissions) {
+    match self.permissions.get(agent) {
+      Some(value) =>
+        output = output +
+          "|permission|" +
+          escape_field(agent) +
+          "|" +
+          escape_field(value)
+      None => ()
+    }
+  }
+  for key in sorted_keys(self.field_visibility) {
+    match self.field_visibility.get(key) {
+      Some(value) =>
+        output = output +
+          "|visibility|" +
+          escape_field(key) +
+          "|" +
+          (if value { "1" } else { "0" })
+      None => ()
+    }
+  }
+  for field in sorted_keys(self.sensitive_fields) {
+    match self.sensitive_fields.get(field) {
+      Some(value) =>
+        output = output +
+          "|sensitive|" +
+          escape_field(field) +
+          "|" +
+          (if value { "1" } else { "0" })
+      None => ()
+    }
+  }
+  match self.integrity_ledger {
+    Some(ledger) => output = output + "|seal|" + sha256_hex(ledger)
+    None => ()
+  }
   output
 }
 
@@ -758,6 +804,16 @@ fn event_json(event : Event) -> String {
       json_escape(field) +
       "\",\"strategy\":\"" +
       json_escape(strategy) +
+      "\""
+    SecuritySet(category, target, detail, value) =>
+      ",\"kind\":\"security\",\"category\":\"" +
+      json_escape(category) +
+      "\",\"target\":\"" +
+      json_escape(target) +
+      "\",\"detail\":\"" +
+      json_escape(detail) +
+      "\",\"value\":\"" +
+      json_escape(value) +
       "\""
   }
   head + body + "}"

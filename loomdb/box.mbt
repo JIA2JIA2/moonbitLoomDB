@@ -90,6 +90,10 @@ struct BoxBase {
   actions : Map[String, ActionState]
   action_ids : Array[String]
   merge_strategies : Map[String, String]
+  permissions : Map[String, String]
+  field_visibility : Map[String, Bool]
+  sensitive_fields : Map[String, Bool]
+  mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
 }
 
@@ -115,6 +119,10 @@ pub struct Box {
   actions : Map[String, ActionState]
   action_ids : Array[String]
   merge_strategies : Map[String, String]
+  permissions : Map[String, String]
+  field_visibility : Map[String, Bool]
+  sensitive_fields : Map[String, Bool]
+  mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
 }
 
@@ -155,6 +163,10 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     actions: Map([]),
     action_ids: [],
     merge_strategies: Map([]),
+    permissions: Map([]),
+    field_visibility: Map([]),
+    sensitive_fields: Map([]),
+    integrity_ledger: None,
     dependencies: Map([]),
   }
 }
@@ -348,6 +360,18 @@ fn copy_strategies(source : Map[String, String]) -> Map[String, String] {
 }
 
 ///|
+fn copy_bool_map(source : Map[String, Bool]) -> Map[String, Bool] {
+  let result : Map[String, Bool] = Map([])
+  for key in source.keys() {
+    match source.get(key) {
+      Some(value) => result.set(key, value)
+      None => ()
+    }
+  }
+  result
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
@@ -365,6 +389,10 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     actions: copy_actions(self.actions),
     action_ids: self.action_ids.copy(),
     merge_strategies: copy_strategies(self.merge_strategies),
+    permissions: copy_strategies(self.permissions),
+    field_visibility: copy_bool_map(self.field_visibility),
+    sensitive_fields: copy_bool_map(self.sensitive_fields),
+    integrity_ledger: self.integrity_ledger,
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -437,6 +465,10 @@ fn BoxBase::fork(
     actions: copy_actions(self.actions),
     action_ids: self.action_ids.copy(),
     merge_strategies: copy_strategies(self.merge_strategies),
+    permissions: copy_strategies(self.permissions),
+    field_visibility: copy_bool_map(self.field_visibility),
+    sensitive_fields: copy_bool_map(self.sensitive_fields),
+    integrity_ledger: self.integrity_ledger,
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -467,6 +499,10 @@ fn Box::rebuild(self : Box) -> Unit {
   self.actions.clear()
   self.action_ids.clear()
   self.merge_strategies.clear()
+  self.permissions.clear()
+  self.field_visibility.clear()
+  self.sensitive_fields.clear()
+  self.integrity_ledger = None
   self.dependencies.clear()
   match self.base {
     Some(base) => {
@@ -559,6 +595,28 @@ fn Box::rebuild(self : Box) -> Unit {
           Some(value) => self.merge_strategies.set(field, value)
           None => ()
         }
+      }
+      for agent in base.permissions.keys() {
+        match base.permissions.get(agent) {
+          Some(value) => self.permissions.set(agent, value)
+          None => ()
+        }
+      }
+      for key in base.field_visibility.keys() {
+        match base.field_visibility.get(key) {
+          Some(value) => self.field_visibility.set(key, value)
+          None => ()
+        }
+      }
+      for field in base.sensitive_fields.keys() {
+        match base.sensitive_fields.get(field) {
+          Some(value) => self.sensitive_fields.set(field, value)
+          None => ()
+        }
+      }
+      match base.integrity_ledger {
+        Some(value) => self.integrity_ledger = Some(value)
+        None => ()
       }
       for id in base.action_ids {
         match base.actions.get(id) {
@@ -730,6 +788,16 @@ fn Box::rebuild(self : Box) -> Unit {
       }
       MergeStrategySet(field, strategy) =>
         self.merge_strategies.set(field, strategy)
+      SecuritySet(category, target, detail, value) =>
+        if category == "permission" {
+          self.permissions.set(target, value)
+        } else if category == "visibility" {
+          self.field_visibility.set(target + "\u{1f}" + detail, value == "1")
+        } else if category == "sensitive" {
+          self.sensitive_fields.set(target, value == "1")
+        } else if category == "seal" {
+          self.integrity_ledger = Some(value)
+        }
     }
   }
   for link in dependency_links {
@@ -933,6 +1001,9 @@ pub fn Box::put_fact(
   source? : String,
   confidence? : Double,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if subject.is_blank() {
     return Err(EmptySubject)
   }
@@ -1020,6 +1091,9 @@ pub fn Box::retract_fact(
   subject : String,
   predicate : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if subject.is_blank() {
     return Err(EmptySubject)
   }
@@ -1035,6 +1109,9 @@ pub fn Box::add_dep(
   task_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
@@ -1050,6 +1127,9 @@ pub fn Box::remove_dep(
   task_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
@@ -1073,6 +1153,9 @@ pub fn Box::set_task(
   field : String,
   value : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
@@ -1094,6 +1177,9 @@ pub fn Box::add_decision(
   supersedes? : String,
   depends_on? : Array[String],
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if question.is_blank() {
     return Err(EmptyQuestion)
   }
@@ -1128,6 +1214,9 @@ pub fn Box::link_decision(
   decision_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if !self.decisions.contains(decision_id) {
     return Err(DecisionNotFound)
   }
@@ -1157,6 +1246,9 @@ pub fn Box::add_observation(
   task_id? : String,
   output_ref? : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   let task = task_id.unwrap_or(self.task_id)
   if task != self.task_id {
     return Err(TaskMismatch)
@@ -1191,6 +1283,9 @@ pub fn Box::add_observations(
   self : Box,
   observations : Array[ObservationInput],
 ) -> Result[Array[Event], LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   for observation in observations {
     if observation.tool.is_blank() {
       return Err(EmptyTool)
@@ -1248,6 +1343,9 @@ pub fn Box::add_artifact(
   uri : String,
   content_hash : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if name.is_blank() {
     return Err(EmptyArtifactName)
   }
@@ -1270,6 +1368,9 @@ pub fn Box::set_policy(
   enabled : Bool,
   scope? : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   let effective_scope = scope.unwrap_or("box")
   if effective_scope.is_blank() {
     return Err(EmptyPolicyScope)
@@ -1332,6 +1433,14 @@ fn valid_event(event : Event) -> Bool {
       !scope.is_blank() && !key.is_blank() && !value.is_blank()
     MergeStrategySet(field, strategy) =>
       !field.is_blank() && !strategy.is_blank()
+    SecuritySet(category, target, _, value) =>
+      (
+        category == "permission" ||
+        category == "visibility" ||
+        category == "sensitive" ||
+        category == "seal"
+      ) &&
+      (category == "seal" || (!target.is_blank() && !value.is_blank()))
     ActionStateSet(
       id,
       key,

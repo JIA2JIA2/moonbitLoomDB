@@ -13,6 +13,7 @@ fn timeline_kind_name(kind : EventKind) -> String {
     PolicySet(_, _, _, _) => "policy"
     ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
     MergeStrategySet(_, _) => "merge-strategy"
+    SecuritySet(_, _, _, _) => "security"
   }
 }
 
@@ -45,6 +46,14 @@ fn timeline_summary(kind : EventKind) -> String {
       "action " + id + ": " + description + " [" + status + "]"
     MergeStrategySet(field, strategy) =>
       "merge strategy " + field + "=" + strategy
+    SecuritySet(category, target, detail, value) =>
+      "security " +
+      category +
+      " " +
+      target +
+      (if detail.is_blank() { "" } else { "/" + detail }) +
+      "=" +
+      value
   }
 }
 

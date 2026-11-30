@@ -88,6 +88,10 @@ pub fn Box::compact(
     actions: copy_actions(prefix_box.actions),
     action_ids: prefix_box.action_ids.copy(),
     merge_strategies: copy_strategies(prefix_box.merge_strategies),
+    permissions: copy_strategies(prefix_box.permissions),
+    field_visibility: copy_bool_map(prefix_box.field_visibility),
+    sensitive_fields: copy_bool_map(prefix_box.sensitive_fields),
+    integrity_ledger: prefix_box.integrity_ledger,
     dependencies: copy_dependencies(prefix_box.dependencies),
   }
   let check = new_box(self.task_id, self.agent_id)

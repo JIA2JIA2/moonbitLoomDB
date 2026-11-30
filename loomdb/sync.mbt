@@ -64,6 +64,9 @@ pub fn Box::set_merge_strategy(
   field : String,
   strategy : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if field.is_blank() {
     return Err(EmptyField)
   }
@@ -82,6 +85,9 @@ pub fn Box::increment(
   counter : String,
   amount? : Int32,
 ) -> Result[Array[Event], LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if counter.is_blank() {
     return Err(EmptyField)
   }

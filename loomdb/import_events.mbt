@@ -337,6 +337,27 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       None => return Err(ImportFailed)
     }
     MergeStrategySet(field, strategy)
+  } else if kind_name == "security" {
+    let category = match text_field(fields, "category") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let target = match fields.get("target") {
+      Some(String(value)) => value
+      Some(Null) | None => ""
+      _ => return Err(ImportFailed)
+    }
+    let detail = match fields.get("detail") {
+      Some(String(value)) => value
+      Some(Null) | None => ""
+      _ => return Err(ImportFailed)
+    }
+    let value = match fields.get("value") {
+      Some(String(value)) => value
+      Some(Null) | None => ""
+      _ => return Err(ImportFailed)
+    }
+    SecuritySet(category, target, detail, value)
   } else {
     return Err(ImportFailed)
   }

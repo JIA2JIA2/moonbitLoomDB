@@ -215,6 +215,15 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 2]),
       ),
     )
+  } else if tag == "security" && tokens.length() >= offset + 5 {
+    Some(
+      SecuritySet(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+        unescape_field(tokens[offset + 3]),
+        unescape_field(tokens[offset + 4]),
+      ),
+    )
   } else {
     None
   }
@@ -481,6 +490,52 @@ fn Box::export_base_text(self : Box) -> String {
       None => ()
     }
   }
+  for agent in sorted_keys(base.permissions) {
+    match base.permissions.get(agent) {
+      Some(value) =>
+        output = output +
+          "bsecurity|permission|" +
+          escape_field(agent) +
+          "||" +
+          escape_field(value) +
+          "\n"
+      None => ()
+    }
+  }
+  for key in sorted_keys(base.field_visibility) {
+    let parts = Array::from_iter(key.split("\u{1f}"))
+    if parts.length() == 2 {
+      match base.field_visibility.get(key) {
+        Some(value) =>
+          output = output +
+            "bsecurity|visibility|" +
+            escape_field(parts[0].to_owned()) +
+            "|" +
+            escape_field(parts[1].to_owned()) +
+            "|" +
+            (if value { "1" } else { "0" }) +
+            "\n"
+        None => ()
+      }
+    }
+  }
+  for field in sorted_keys(base.sensitive_fields) {
+    match base.sensitive_fields.get(field) {
+      Some(value) =>
+        output = output +
+          "bsecurity|sensitive|" +
+          escape_field(field) +
+          "||" +
+          (if value { "1" } else { "0" }) +
+          "\n"
+      None => ()
+    }
+  }
+  match base.integrity_ledger {
+    Some(ledger) =>
+      output = output + "bsecurity|seal|||" + escape_field(ledger) + "\n"
+    None => ()
+  }
   output
 }
 
@@ -595,6 +650,10 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         actions: Map([]),
         action_ids: [],
         merge_strategies: Map([]),
+        permissions: Map([]),
+        field_visibility: Map([]),
+        sensitive_fields: Map([]),
+        integrity_ledger: None,
         dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
@@ -847,6 +906,29 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         return Err(ImportFailed)
       }
       base.merge_strategies.set(field, unescape_field(tokens[2]))
+    } else if tokens[0] == "bsecurity" {
+      if tokens.length() != 5 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let category = unescape_field(tokens[1])
+      let target = unescape_field(tokens[2])
+      let detail = unescape_field(tokens[3])
+      let value = unescape_field(tokens[4])
+      if category == "permission" {
+        base.permissions.set(target, value)
+      } else if category == "visibility" {
+        base.field_visibility.set(target + "\u{1f}" + detail, value == "1")
+      } else if category == "sensitive" {
+        base.sensitive_fields.set(target, value == "1")
+      } else if category == "seal" {
+        base.integrity_ledger = Some(value)
+      } else {
+        return Err(ImportFailed)
+      }
     } else {
       return Err(ImportFailed)
     }

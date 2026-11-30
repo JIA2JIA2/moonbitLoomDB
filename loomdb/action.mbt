@@ -245,6 +245,9 @@ pub fn Box::add_action(
   retry_max_attempts? : Int32,
   plan_id? : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if key.is_blank() {
     return Err(EmptyActionKey)
   }
@@ -297,6 +300,9 @@ pub fn Box::approve_action(
   self : Box,
   action_id : String,
 ) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   let state = match self.resolve_action(action_id) {
     Some(value) => value
     None => return Err(ActionNotFound)
@@ -330,6 +336,9 @@ pub fn Box::complete_action(
   action_id : String,
   observation : ObservationInput,
 ) -> Result[Array[Event], LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   let state = match self.resolve_action(action_id) {
     Some(value) => value
     None => return Err(ActionNotFound)
@@ -380,6 +389,9 @@ pub fn Box::complete_action(
 
 ///|
 pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   if goal.is_blank() {
     return Err(EmptyGoal)
   }

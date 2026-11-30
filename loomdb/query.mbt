@@ -325,6 +325,9 @@ pub fn Box::context(
   if task_id != self.task_id {
     return Err(TaskMismatch)
   }
+  if !self.can_read(agent_id) {
+    return Err(PermissionDenied)
+  }
   let effective = as_of.unwrap_or(self.now)
   let event_point = match as_of {
     Some(value) =>
@@ -411,17 +414,26 @@ pub fn Box::context(
     None => ()
   }
   let status = self.status_of(task_id)
-  let owner = if include_owner {
+  let owner = if include_owner && self.is_field_visible("owner", agent_id) {
     match self.field_state(task_id, "owner") {
-      Some(state) => Some(state.value)
+      Some(state) =>
+        Some(if self.is_sensitive_field("owner") { "***" } else { state.value })
       None => None
     }
   } else {
     None
   }
-  let priority = if include_priority {
+  let priority = if include_priority &&
+    self.is_field_visible("priority", agent_id) {
     match self.field_state(task_id, "priority") {
-      Some(state) => Some(state.value)
+      Some(state) =>
+        Some(
+          if self.is_sensitive_field("priority") {
+            "***"
+          } else {
+            state.value
+          },
+        )
       None => None
     }
   } else {
@@ -453,7 +465,21 @@ pub fn Box::context(
     []
   }
   let fields : Array[FieldView] = if include_fields {
-    self.field_views(task_id)
+    let visible_fields : Array[FieldView] = []
+    for field in self.field_views(task_id) {
+      if self.is_field_visible(field.field, agent_id) {
+        visible_fields.push({
+          field: field.field,
+          value: if self.is_sensitive_field(field.field) {
+            "***"
+          } else {
+            field.value
+          },
+          event_id: field.event_id,
+        })
+      }
+    }
+    visible_fields
   } else {
     []
   }
