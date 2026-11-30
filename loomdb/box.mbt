@@ -776,7 +776,7 @@ pub fn Box::add_decision(
     return Err(EmptyChoice)
   }
   let next_clock = self.clock + 1
-  let id = "d" + next_clock.to_string()
+  let id = "decision:d" + next_clock.to_string()
   Ok(self.append(DecisionAdded(id, question, choice, rationale, supersedes)))
 }
 

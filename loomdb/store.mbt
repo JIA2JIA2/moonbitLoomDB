@@ -131,6 +131,21 @@ pub fn Store::put_fact(
 }
 
 ///|
+pub fn Store::add_decision(
+  self : Store,
+  task_id : String,
+  question : String,
+  choice : String,
+  rationale : String,
+  supersedes? : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.add_decision(question, choice, rationale, supersedes?)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_dep(
   self : Store,
   task_id : String,

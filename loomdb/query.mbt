@@ -336,15 +336,20 @@ pub fn Box::why(
       None => ()
     }
   }
-  let event = match self.find_event(state.event_id) {
-    Some(event) => event
-    None => return Err(UnknownEvent)
+  match self.find_event(state.event_id) {
+    Some(event) =>
+      chain.push({
+        kind: "event",
+        id: event.id,
+        text: "set " + field + "=" + state.value,
+      })
+    None =>
+      chain.push({
+        kind: "event",
+        id: state.event_id,
+        text: "set " + field + "=" + state.value,
+      })
   }
-  chain.push({
-    kind: "event",
-    id: event.id,
-    text: "set " + field + "=" + state.value,
-  })
   Ok({ task_id, field, value: Some(state.value), chain, })
 }
 

@@ -300,6 +300,7 @@ pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
 }
+pub fn Store::add_decision(Self, String, String, String, String, supersedes? : String) -> Result[Event, LoomError]
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
