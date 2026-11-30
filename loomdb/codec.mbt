@@ -30,12 +30,16 @@ fn sorted_events(events : Array[Event]) -> Array[Event] {
 ///|
 fn encode_kind(kind : EventKind) -> String {
   match kind {
-    FactSet(subject, predicate, object, valid_from, valid_to) => {
+    FactSet(subject, predicate, object, valid_from, valid_to, source) => {
       let from = match valid_from {
         Some(value) => escape_field(value)
         None => ""
       }
       let to = match valid_to {
+        Some(value) => escape_field(value)
+        None => ""
+      }
+      let origin = match source {
         Some(value) => escape_field(value)
         None => ""
       }
@@ -48,7 +52,9 @@ fn encode_kind(kind : EventKind) -> String {
       "|" +
       from +
       "|" +
-      to
+      to +
+      "|" +
+      origin
     }
     FactRetracted(subject, predicate) =>
       "retract|" + escape_field(subject) + "|" + escape_field(predicate)
@@ -270,6 +276,11 @@ fn Box::canonical(self : Box) -> String {
           (match fact.valid_to {
             Some(value) => escape_field(value)
             None => ""
+          }) +
+          "|" +
+          (match fact.source {
+            Some(value) => escape_field(value)
+            None => ""
           })
       None => ()
     }
@@ -398,13 +409,17 @@ fn event_json(event : Event) -> String {
     "\",\"clock\":" +
     event.clock.to_string()
   let body = match event.kind {
-    FactSet(subject, predicate, object, valid_from, valid_to) => {
+    FactSet(subject, predicate, object, valid_from, valid_to, source) => {
       let from = match valid_from {
         Some(value) => ",\"validFrom\":\"" + json_escape(value) + "\""
         None => ""
       }
       let to = match valid_to {
         Some(value) => ",\"validTo\":\"" + json_escape(value) + "\""
+        None => ""
+      }
+      let origin = match source {
+        Some(value) => ",\"source\":\"" + json_escape(value) + "\""
         None => ""
       }
       ",\"kind\":\"fact\",\"subject\":\"" +
@@ -415,7 +430,8 @@ fn event_json(event : Event) -> String {
       json_escape(object) +
       "\"" +
       from +
-      to
+      to +
+      origin
     }
     FactRetracted(subject, predicate) =>
       ",\"kind\":\"retract\",\"subject\":\"" +

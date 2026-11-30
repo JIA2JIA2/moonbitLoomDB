@@ -9,7 +9,7 @@ test "put fact records subject predicate object in context" {
   assert_eq(event.clock, 1)
   assert_eq(event.author, "agent:planner")
   let kind = match event.kind {
-    FactSet(subject, predicate, object, _, _) => {
+    FactSet(subject, predicate, object, _, _, _) => {
       assert_eq(subject, "repo:loombot")
       assert_eq(predicate, "buildTool")
       assert_eq(object, "pnpm")

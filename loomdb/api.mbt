@@ -53,6 +53,12 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
     } else {
       None
     }
+    let source = if tokens.length() >= offset + 7 &&
+      !tokens[offset + 6].is_empty() {
+      Some(unescape_field(tokens[offset + 6]))
+    } else {
+      None
+    }
     Some(
       FactSet(
         unescape_field(tokens[offset + 1]),
@@ -60,6 +66,7 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 3]),
         valid_from,
         valid_to,
+        source,
       ),
     )
   } else if tag == "retract" && tokens.length() >= offset + 3 {
@@ -182,6 +189,11 @@ fn Box::export_base_text(self : Box) -> String {
           }) +
           "|" +
           (match value.valid_to {
+            Some(valid) => escape_field(valid)
+            None => ""
+          }) +
+          "|" +
+          (match value.source {
             Some(valid) => escape_field(valid)
             None => ""
           }) +
@@ -368,7 +380,10 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         observation_ids: [],
       })
     } else if tokens[0] == "bfact" {
-      if tokens.length() != 4 && tokens.length() != 5 && tokens.length() != 7 {
+      if tokens.length() != 4 &&
+        tokens.length() != 5 &&
+        tokens.length() != 7 &&
+        tokens.length() != 8 {
         return Err(ImportFailed)
       }
       let base = match base_state {
@@ -386,13 +401,18 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       } else {
         false
       }
-      let valid_from = if tokens.length() == 7 && !tokens[5].is_empty() {
+      let valid_from = if tokens.length() >= 7 && !tokens[5].is_empty() {
         Some(unescape_field(tokens[5]))
       } else {
         None
       }
-      let valid_to = if tokens.length() == 7 && !tokens[6].is_empty() {
+      let valid_to = if tokens.length() >= 7 && !tokens[6].is_empty() {
         Some(unescape_field(tokens[6]))
+      } else {
+        None
+      }
+      let source = if tokens.length() == 8 && !tokens[7].is_empty() {
+        Some(unescape_field(tokens[7]))
       } else {
         None
       }
@@ -402,6 +422,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         retracted,
         valid_from,
         valid_to,
+        source,
       })
     } else if tokens[0] == "bfield" {
       if tokens.length() != 5 {

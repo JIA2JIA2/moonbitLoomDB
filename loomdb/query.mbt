@@ -70,6 +70,7 @@ fn Box::fact_views(self : Box, as_of : String) -> Array[FactView] {
         event_id: state.event_id,
         valid_from: state.valid_from,
         valid_to: state.valid_to,
+        source: state.source,
       })
     }
   }
@@ -199,6 +200,35 @@ pub fn Box::context(
     observations,
     blocked_reasons: reasons,
   })
+}
+
+///|
+pub fn Box::why_fact(
+  self : Box,
+  subject : String,
+  predicate : String,
+) -> Result[FactExplanation, LoomError] {
+  if subject.is_blank() {
+    return Err(EmptySubject)
+  }
+  if predicate.is_blank() {
+    return Err(EmptyPredicate)
+  }
+  let key = subject + "\u{1f}" + predicate
+  match self.facts.get(key) {
+    Some(state) =>
+      Ok({
+        subject,
+        predicate,
+        object: state.object,
+        source: state.source,
+        event_id: state.event_id,
+        valid_from: state.valid_from,
+        valid_to: state.valid_to,
+        retracted: state.retracted,
+      })
+    None => Err(FactNotFound)
+  }
 }
 
 ///|

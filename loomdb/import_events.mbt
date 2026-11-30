@@ -93,7 +93,12 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       Some(String(_)) | Some(Null) | None => None
       _ => return Err(ImportFailed)
     }
-    FactSet(subject, predicate, object, valid_from, valid_to)
+    let source = match fields.get("source") {
+      Some(String(value)) if !value.is_empty() => Some(value)
+      Some(String(_)) | Some(Null) | None => None
+      _ => return Err(ImportFailed)
+    }
+    FactSet(subject, predicate, object, valid_from, valid_to, source)
   } else if kind_name == "retract" {
     let subject = match text_field(fields, "subject") {
       Some(value) => value

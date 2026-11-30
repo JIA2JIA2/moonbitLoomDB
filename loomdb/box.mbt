@@ -5,6 +5,7 @@ struct FactState {
   retracted : Bool
   valid_from : String?
   valid_to : String?
+  source : String?
 }
 
 ///|
@@ -109,6 +110,7 @@ fn copy_facts(source : Map[String, FactState]) -> Map[String, FactState] {
           retracted: value.retracted,
           valid_from: value.valid_from,
           valid_to: value.valid_to,
+          source: value.source,
         })
       None => ()
     }
@@ -265,6 +267,7 @@ fn Box::rebuild(self : Box) -> Unit {
               retracted: value.retracted,
               valid_from: value.valid_from,
               valid_to: value.valid_to,
+              source: value.source,
             })
           None => ()
         }
@@ -310,7 +313,7 @@ fn Box::rebuild(self : Box) -> Unit {
   let ordered = sorted_events(self.events)
   for event in ordered {
     match event.kind {
-      FactSet(subject, predicate, object, valid_from, valid_to) => {
+      FactSet(subject, predicate, object, valid_from, valid_to, source) => {
         let key = subject + "\u{1f}" + predicate
         self.facts.set(key, {
           object,
@@ -318,16 +321,22 @@ fn Box::rebuild(self : Box) -> Unit {
           retracted: false,
           valid_from,
           valid_to,
+          source,
         })
       }
       FactRetracted(subject, predicate) => {
         let key = subject + "\u{1f}" + predicate
+        let source = match self.facts.get(key) {
+          Some(previous) => previous.source
+          None => None
+        }
         self.facts.set(key, {
           object: "",
           event_id: event.id,
           retracted: true,
           valid_from: None,
           valid_to: None,
+          source,
         })
       }
       TaskFieldSet(task_id, field, value) => {
@@ -538,6 +547,7 @@ pub fn Box::put_fact(
   object : String,
   valid_from? : String,
   valid_to? : String,
+  source? : String,
 ) -> Result[Event, LoomError] {
   if subject.is_blank() {
     return Err(EmptySubject)
@@ -578,7 +588,15 @@ pub fn Box::put_fact(
       }
     None => ()
   }
-  Ok(self.append(FactSet(subject, predicate, object, from, to)))
+  let effective_source = match source {
+    Some(value) => if value.is_blank() { self.agent_id } else { value }
+    None => self.agent_id
+  }
+  Ok(
+    self.append(
+      FactSet(subject, predicate, object, from, to, Some(effective_source)),
+    ),
+  )
 }
 
 ///|
@@ -676,11 +694,15 @@ pub fn Box::add_observation(
 ///|
 fn valid_event(event : Event) -> Bool {
   let kind_valid = match event.kind {
-    FactSet(subject, predicate, object, valid_from, valid_to) =>
+    FactSet(subject, predicate, object, valid_from, valid_to, source) =>
       !subject.is_blank() &&
       !predicate.is_blank() &&
       !object.is_blank() &&
-      valid_fact_range(valid_from, valid_to)
+      valid_fact_range(valid_from, valid_to) &&
+      (match source {
+        Some(value) => !value.is_blank()
+        None => true
+      })
     FactRetracted(subject, predicate) =>
       !subject.is_blank() && !predicate.is_blank()
     _ => true

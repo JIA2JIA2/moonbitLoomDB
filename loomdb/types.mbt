@@ -1,6 +1,6 @@
 ///|
 pub(all) enum EventKind {
-  FactSet(String, String, String, String?, String?)
+  FactSet(String, String, String, String?, String?, String?)
   FactRetracted(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
@@ -40,6 +40,7 @@ pub(all) enum LoomError {
   TemplateMismatch
   CompactedSource
   InvalidDate
+  FactNotFound
 }
 
 ///|
@@ -68,6 +69,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     TemplateMismatch => "E_TEMPLATE_MISMATCH"
     CompactedSource => "E_COMPACTED_SOURCE"
     InvalidDate => "E_INVALID_DATE"
+    FactNotFound => "E_FACT_NOT_FOUND"
   }
 }
 
@@ -79,6 +81,19 @@ pub(all) struct FactView {
   event_id : String
   valid_from : String?
   valid_to : String?
+  source : String?
+}
+
+///|
+pub(all) struct FactExplanation {
+  subject : String
+  predicate : String
+  object : String
+  source : String?
+  event_id : String
+  valid_from : String?
+  valid_to : String?
+  retracted : Bool
 }
 
 ///|
