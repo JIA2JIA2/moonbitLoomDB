@@ -1,0 +1,5 @@
+import {
+  "JIA2JIA2/loomdb/loomdb",
+}
+
+pkgtype(kind: "foreign_library")

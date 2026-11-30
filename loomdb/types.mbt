@@ -1,0 +1,138 @@
+///|
+pub(all) enum EventKind {
+  FactSet(String, String, String)
+  TaskFieldSet(String, String, String)
+  DecisionAdded(String, String, String, String, String?)
+  ObservationAdded(String, String, String, String, String)
+}
+
+///|
+pub(all) struct Event {
+  id : String
+  author : String
+  clock : Int32
+  kind : EventKind
+}
+
+///|
+pub(all) enum LoomError {
+  EmptyTaskId
+  EmptyAgentId
+  EmptySubject
+  EmptyPredicate
+  EmptyObject
+  EmptyField
+  EmptyValue
+  EmptyQuestion
+  EmptyChoice
+  EmptyTool
+  EmptyStatus
+  EmptySummary
+  TaskMismatch
+  TaskNotFound
+  FieldNotFound
+  UnknownEvent
+  InvalidEvent
+  ImportFailed
+}
+
+///|
+pub fn LoomError::code(self : LoomError) -> String {
+  match self {
+    EmptyTaskId => "E_EMPTY_TASK_ID"
+    EmptyAgentId => "E_EMPTY_AGENT_ID"
+    EmptySubject => "E_EMPTY_SUBJECT"
+    EmptyPredicate => "E_EMPTY_PREDICATE"
+    EmptyObject => "E_EMPTY_OBJECT"
+    EmptyField => "E_EMPTY_FIELD"
+    EmptyValue => "E_EMPTY_VALUE"
+    EmptyQuestion => "E_EMPTY_QUESTION"
+    EmptyChoice => "E_EMPTY_CHOICE"
+    EmptyTool => "E_EMPTY_TOOL"
+    EmptyStatus => "E_EMPTY_STATUS"
+    EmptySummary => "E_EMPTY_SUMMARY"
+    TaskMismatch => "E_TASK_MISMATCH"
+    TaskNotFound => "E_TASK_NOT_FOUND"
+    FieldNotFound => "E_FIELD_NOT_FOUND"
+    UnknownEvent => "E_UNKNOWN_EVENT"
+    InvalidEvent => "E_INVALID_EVENT"
+    ImportFailed => "E_IMPORT_FAILED"
+  }
+}
+
+///|
+pub(all) struct FactView {
+  subject : String
+  predicate : String
+  object : String
+  event_id : String
+}
+
+///|
+pub(all) struct FieldView {
+  field : String
+  value : String
+  event_id : String
+}
+
+///|
+pub(all) struct DecisionView {
+  id : String
+  question : String
+  choice : String
+  rationale : String
+  supersedes : String?
+  superseded_by : String?
+}
+
+///|
+pub(all) struct ObservationView {
+  id : String
+  tool : String
+  status : String
+  summary : String
+  task_id : String
+}
+
+///|
+pub(all) struct ContextPack {
+  agent_id : String
+  task_id : String
+  status : String
+  owner : String?
+  fields : Array[FieldView]
+  facts : Array[FactView]
+  current_decision : DecisionView?
+  decisions : Array[DecisionView]
+  observations : Array[ObservationView]
+  blocked_reasons : Array[String]
+}
+
+///|
+pub(all) struct ExplanationStep {
+  kind : String
+  id : String
+  text : String
+}
+
+///|
+pub(all) struct Explanation {
+  task_id : String
+  field : String
+  value : String?
+  chain : Array[ExplanationStep]
+}
+
+///|
+pub(all) struct Action {
+  id : String
+  description : String
+  reason : String
+}
+
+///|
+pub(all) struct MergeReport {
+  added : Int32
+  duplicates : Int32
+  state_hash : String
+}

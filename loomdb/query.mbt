@@ -1,0 +1,271 @@
+///|
+fn Box::field_state(
+  self : Box,
+  task_id : String,
+  field : String,
+) -> FieldState? {
+  match self.tasks.get(task_id) {
+    Some(fields) => fields.get(field)
+    None => None
+  }
+}
+
+///|
+fn Box::status_of(self : Box, task_id : String) -> String {
+  match self.field_state(task_id, "status") {
+    Some(state) => state.value
+    None => "open"
+  }
+}
+
+///|
+fn DecisionState::view(self : DecisionState) -> DecisionView {
+  {
+    id: self.id,
+    question: self.question,
+    choice: self.choice,
+    rationale: self.rationale,
+    supersedes: self.supersedes,
+    superseded_by: self.superseded_by,
+  }
+}
+
+///|
+fn ObservationState::view(self : ObservationState) -> ObservationView {
+  {
+    id: self.id,
+    tool: self.tool,
+    status: self.status,
+    summary: self.summary,
+    task_id: self.task_id,
+  }
+}
+
+///|
+fn Box::fact_views(self : Box) -> Array[FactView] {
+  let entries = self.facts.to_array()
+  entries.sort_by(fn(a, b) { a.0.compare(b.0) })
+  let views : Array[FactView] = []
+  for entry in entries {
+    let (key, state) = entry
+    let parts = Array::from_iter(key.split("\u{1f}"))
+    if parts.length() == 2 {
+      views.push({
+        subject: parts[0].to_owned(),
+        predicate: parts[1].to_owned(),
+        object: state.object,
+        event_id: state.event_id,
+      })
+    }
+  }
+  views
+}
+
+///|
+fn Box::decision_views(self : Box) -> Array[DecisionView] {
+  let views : Array[DecisionView] = []
+  for id in self.decision_ids {
+    match self.decisions.get(id) {
+      Some(state) => views.push(state.view())
+      None => ()
+    }
+  }
+  views
+}
+
+///|
+fn Box::current_decision(self : Box) -> DecisionView? {
+  let length = self.decision_ids.length()
+  let mut index = length - 1
+  while index >= 0 {
+    let id = self.decision_ids[index]
+    match self.decisions.get(id) {
+      Some(state) =>
+        if state.superseded_by is None {
+          return Some(state.view())
+        }
+      None => ()
+    }
+    index = index - 1
+  }
+  if length > 0 {
+    match self.decisions.get(self.decision_ids[length - 1]) {
+      Some(state) => Some(state.view())
+      None => None
+    }
+  } else {
+    None
+  }
+}
+
+///|
+fn failed_status(status : String) -> Bool {
+  status == "failed" ||
+  status == "failure" ||
+  status == "error" ||
+  status == "blocked"
+}
+
+///|
+fn Box::observation_views(
+  self : Box,
+  task_id : String,
+) -> Array[ObservationView] {
+  let views : Array[ObservationView] = []
+  for id in self.observation_ids {
+    match self.observations.get(id) {
+      Some(state) => if state.task_id == task_id { views.push(state.view()) }
+      None => ()
+    }
+  }
+  views
+}
+
+///|
+fn Box::field_views(self : Box, task_id : String) -> Array[FieldView] {
+  let views : Array[FieldView] = []
+  match self.tasks.get(task_id) {
+    Some(fields) => {
+      let entries = fields.to_array()
+      entries.sort_by(fn(a, b) { a.0.compare(b.0) })
+      for entry in entries {
+        let (field, state) = entry
+        views.push({ field, value: state.value, event_id: state.event_id, })
+      }
+    }
+    None => ()
+  }
+  views
+}
+
+///|
+pub fn Box::context(
+  self : Box,
+  agent_id : String,
+  task_id : String,
+) -> Result[ContextPack, LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  let status = self.status_of(task_id)
+  let owner = match self.field_state(task_id, "owner") {
+    Some(state) => Some(state.value)
+    None => None
+  }
+  let observations = self.observation_views(task_id)
+  let reasons : Array[String] = []
+  if status == "blocked" {
+    for observation in observations {
+      if failed_status(observation.status) {
+        reasons.push(observation.summary)
+      }
+    }
+    if reasons.is_empty() {
+      reasons.push("task status is blocked")
+    }
+  }
+  Ok({
+    agent_id,
+    task_id,
+    status,
+    owner,
+    fields: self.field_views(task_id),
+    facts: self.fact_views(),
+    current_decision: self.current_decision(),
+    decisions: self.decision_views(),
+    observations,
+    blocked_reasons: reasons,
+  })
+}
+
+///|
+pub fn Box::why(
+  self : Box,
+  task_id : String,
+  field : String,
+) -> Result[Explanation, LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  let state = match self.field_state(task_id, field) {
+    Some(state) => state
+    None => return Err(FieldNotFound)
+  }
+  let chain : Array[ExplanationStep] = []
+  for id in self.decision_ids {
+    match self.decisions.get(id) {
+      Some(decision) =>
+        chain.push({
+          kind: "decision",
+          id: decision.id,
+          text: decision.question + " -> " + decision.choice,
+        })
+      None => ()
+    }
+  }
+  for id in self.observation_ids {
+    match self.observations.get(id) {
+      Some(observation) =>
+        if observation.task_id == task_id {
+          chain.push({
+            kind: "observation",
+            id: observation.id,
+            text: observation.summary,
+          })
+        }
+      None => ()
+    }
+  }
+  let event = match self.find_event(state.event_id) {
+    Some(event) => event
+    None => return Err(UnknownEvent)
+  }
+  chain.push({
+    kind: "event",
+    id: event.id,
+    text: "set " + field + "=" + state.value,
+  })
+  Ok({ task_id, field, value: Some(state.value), chain, })
+}
+
+///|
+pub fn Box::next(
+  self : Box,
+  agent_id : String,
+  task_id : String,
+) -> Result[Array[Action], LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  let actions : Array[Action] = []
+  let status = self.status_of(task_id)
+  if status == "blocked" {
+    let mut failure = ""
+    for observation in self.observation_views(task_id) {
+      if failed_status(observation.status) {
+        failure = observation.summary
+      }
+    }
+    let mut reason = "task " + task_id + " is blocked"
+    match self.current_decision() {
+      Some(decision) =>
+        reason = "decision " + decision.id + " (" + decision.choice + ")"
+      None => ()
+    }
+    if failure != "" {
+      reason = reason + "; latest failure: " + failure
+    }
+    actions.push({
+      id: "a1",
+      description: "write regression test for " + task_id,
+      reason,
+    })
+  } else if status == "open" {
+    let mut reason = "task " + task_id + " has no blocking observation"
+    if agent_id != "" {
+      reason = reason + " for " + agent_id
+    }
+    actions.push({ id: "a1", description: "start work on " + task_id, reason, })
+  }
+  Ok(actions)
+}

@@ -1,0 +1,190 @@
+///|
+fn[T] expect(result : Result[T, @loomdb.LoomError]) -> T {
+  match result {
+    Ok(value) => value
+    Err(error) => abort(error.code())
+  }
+}
+
+///|
+test "R-01 create empty box has stable hash" {
+  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
+  let other = expect(@loomdb.create_box("issue-42", agent_id="agent:reviewer"))
+  assert_eq(box.task_id(), "issue-42")
+  assert_eq(box.agent_id(), "agent:planner")
+  assert_eq(box.event_count(), 0)
+  assert_eq(box.state_hash(), other.state_hash())
+}
+
+///|
+test "acceptance: two agents fix issue-42" {
+  let planner = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
+  let _ = expect(planner.put_fact("repo:loombot", "buildTool", "pnpm"))
+  let _ = expect(planner.put_fact("repo:loombot", "testCommand", "pnpm test"))
+  let _ = expect(
+    planner.add_decision(
+      "issue-42 先做什么", "先补回归测试", "先锁住失败行为",
+    ),
+  )
+  let reviewer = expect(
+    @loomdb.create_box("issue-42", agent_id="agent:reviewer"),
+  )
+  let _ = expect(
+    reviewer.add_observation(
+      "pnpm test", "failed", "pnpm test 失败，3 failed", "issue-42",
+    ),
+  )
+  let _ = expect(reviewer.set_task("issue-42", "status", "blocked"))
+  let forward = expect(@loomdb.merge_to_box(planner, reviewer))
+  let backward = expect(@loomdb.merge_to_box(reviewer, planner))
+  let context = expect(forward.context("agent:reviewer", "issue-42"))
+  assert_eq(context.status, "blocked")
+  assert_eq(context.fields.length(), 1)
+  assert_eq(context.fields[0].field, "status")
+  assert_eq(context.fields[0].value, "blocked")
+  assert_eq(context.facts.length(), 2)
+  assert_eq(context.decisions.length(), 1)
+  assert_eq(context.observations.length(), 1)
+  assert_eq(context.blocked_reasons.length(), 1)
+  assert_true(context.current_decision is Some(_))
+  let explanation = expect(forward.why("issue-42", "status"))
+  assert_eq(explanation.value, Some("blocked"))
+  assert_eq(explanation.chain.length(), 3)
+  assert_eq(explanation.chain[0].kind, "decision")
+  assert_eq(explanation.chain[1].kind, "observation")
+  assert_eq(explanation.chain[2].kind, "event")
+  assert_eq(explanation.chain[2].text, "set status=blocked")
+  let actions = expect(forward.next("agent:reviewer", "issue-42"))
+  assert_eq(actions.length(), 1)
+  assert_eq(actions[0].description, "write regression test for issue-42")
+  assert_eq(forward.state_hash(), backward.state_hash())
+}
+
+///|
+test "R-02 R-09 conflicting facts are deterministic and commutative" {
+  let a = expect(@loomdb.create_box("issue-7", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo:loom", "buildTool", "npm"))
+  let b = expect(@loomdb.create_box("issue-7", agent_id="agent:b"))
+  let _ = expect(b.put_fact("repo:loom", "buildTool", "pnpm"))
+  let ab = expect(@loomdb.merge_to_box(a, b))
+  let ba = expect(@loomdb.merge_to_box(b, a))
+  assert_eq(ab.state_hash(), ba.state_hash())
+  let context = expect(ab.context("agent:a", "issue-7"))
+  assert_eq(context.facts.length(), 1)
+  assert_eq(context.facts[0].object, "pnpm")
+}
+
+///|
+test "R-03 task fields are updated independently" {
+  let box = expect(@loomdb.create_box("issue-3", agent_id="agent:x"))
+  let _ = expect(box.set_task("issue-3", "owner", "agent:x"))
+  let _ = expect(box.set_task("issue-3", "status", "blocked"))
+  let context = expect(box.context("agent:x", "issue-3"))
+  assert_eq(context.status, "blocked")
+  assert_eq(context.owner, Some("agent:x"))
+}
+
+///|
+test "R-04 decisions keep history and expose current decision" {
+  let box = expect(@loomdb.create_box("issue-8", agent_id="agent:x"))
+  let first = expect(box.add_decision("下一步", "先补文档", "成本低"))
+  let first_id = match first.kind {
+    DecisionAdded(id, _, _, _, _) => id
+    _ => abort("expected decision event")
+  }
+  let _ = expect(
+    box.add_decision(
+      "下一步",
+      "先补回归测试",
+      "风险高",
+      supersedes=first_id,
+    ),
+  )
+  let context = expect(box.context("agent:x", "issue-8"))
+  assert_eq(context.decisions.length(), 2)
+  let current = match context.current_decision {
+    Some(decision) => decision
+    None => abort("missing current decision")
+  }
+  assert_eq(current.choice, "先补回归测试")
+  assert_true(context.decisions[0].superseded_by is Some(_))
+}
+
+///|
+test "R-05 observations are append only" {
+  let box = expect(@loomdb.create_box("issue-9", agent_id="agent:x"))
+  let first = expect(
+    box.add_observation("pnpm test", "failed", "3 failed", "issue-9"),
+  )
+  let second = expect(
+    box.add_observation("pnpm test", "passed", "all passed", "issue-9"),
+  )
+  assert_true(first.id != second.id)
+  let context = expect(box.context("agent:x", "issue-9"))
+  assert_eq(context.observations.length(), 2)
+  assert_eq(context.observations[0].summary, "3 failed")
+  assert_eq(context.observations[1].summary, "all passed")
+}
+
+///|
+test "R-10 export and import round trip" {
+  let box = expect(@loomdb.create_box("issue-10", agent_id="agent:x"))
+  let _ = expect(box.put_fact("repo:loom", "buildTool", "pnpm"))
+  let _ = expect(box.set_task("issue-10", "status", "blocked"))
+  let text = box.export_text()
+  let restored = expect(@loomdb.import_box(text, "agent:copy"))
+  assert_eq(restored.state_hash(), box.state_hash())
+  assert_eq(restored.export_text(), text)
+  let context = expect(restored.context("agent:copy", "issue-10"))
+  assert_eq(context.status, "blocked")
+}
+
+///|
+test "R-11 R-12 replay and snapshot agree" {
+  let box = expect(@loomdb.create_box("issue-11", agent_id="agent:x"))
+  let _ = expect(box.put_fact("repo:loom", "buildTool", "pnpm"))
+  let _ = expect(box.set_task("issue-11", "status", "blocked"))
+  let events = box.events()
+  let replayed = expect(box.at_event(events[0].id))
+  assert_eq(replayed.event_count(), 1)
+  let restored = expect(@loomdb.restore_snapshot(box.snapshot(), "agent:y"))
+  assert_eq(restored.state_hash(), box.state_hash())
+  let replayed_again = expect(restored.at_event(events[0].id))
+  assert_eq(replayed_again.state_hash(), replayed.state_hash())
+}
+
+///|
+test "N-03 merge is associative and idempotent" {
+  let a = expect(@loomdb.create_box("issue-12", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo:loom", "buildTool", "pnpm"))
+  let b = expect(@loomdb.create_box("issue-12", agent_id="agent:b"))
+  let _ = expect(
+    b.add_observation("pnpm test", "failed", "3 failed", "issue-12"),
+  )
+  let c = expect(@loomdb.create_box("issue-12", agent_id="agent:c"))
+  let _ = expect(c.set_task("issue-12", "status", "blocked"))
+  let ab = expect(@loomdb.merge_to_box(a, b))
+  let bc = expect(@loomdb.merge_to_box(b, c))
+  let left = expect(@loomdb.merge_to_box(ab, c))
+  let right = expect(@loomdb.merge_to_box(a, bc))
+  assert_eq(left.state_hash(), right.state_hash())
+  let report = expect(@loomdb.merge_boxes(left, left))
+  assert_eq(report.added, 0)
+  assert_eq(report.state_hash, left.state_hash())
+}
+
+///|
+test "N-08 errors expose stable codes" {
+  let empty = @loomdb.create_box("").unwrap_err()
+  assert_eq(empty.code(), "E_EMPTY_TASK_ID")
+  let box = expect(@loomdb.create_box("issue-13", agent_id="agent:x"))
+  let mismatch = box.set_task("other", "status", "blocked").unwrap_err()
+  assert_eq(mismatch.code(), "E_TASK_MISMATCH")
+  let missing = box.why("issue-13", "status").unwrap_err()
+  assert_eq(missing.code(), "E_FIELD_NOT_FOUND")
+  let other = expect(@loomdb.create_box("issue-14"))
+  let invalid = @loomdb.merge_boxes(box, other).unwrap_err()
+  assert_eq(invalid.code(), "E_TASK_MISMATCH")
+  let import_error = @loomdb.import_box("not-a-snapshot", "agent:x").unwrap_err()
+  assert_eq(import_error.code(), "E_IMPORT_FAILED")
+}

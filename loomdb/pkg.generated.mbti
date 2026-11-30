@@ -1,0 +1,161 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "JIA2JIA2/loomdb/loomdb"
+
+// Values
+pub fn create_box(String, agent_id? : String) -> Result[Box, LoomError]
+
+pub fn import_box(String, String) -> Result[Box, LoomError]
+
+pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
+
+pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
+
+pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
+
+// Errors
+
+// Types and methods
+pub(all) struct Action {
+  id : String
+  description : String
+  reason : String
+}
+
+pub struct Box {
+  task_id : String
+  agent_id : String
+  mut clock : Int32
+  mut events : Array[Event]
+  facts : Map[String, FactState]
+  tasks : Map[String, Map[String, FieldState]]
+  decisions : Map[String, DecisionState]
+  decision_ids : Array[String]
+  observations : Map[String, ObservationState]
+  observation_ids : Array[String]
+}
+pub fn Box::add_decision(Self, String, String, String, supersedes? : String) -> Result[Event, LoomError]
+pub fn Box::add_observation(Self, String, String, String, String) -> Result[Event, LoomError]
+pub fn Box::agent_id(Self) -> String
+pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
+pub fn Box::clock(Self) -> Int32
+pub fn Box::context(Self, String, String) -> Result[ContextPack, LoomError]
+pub fn Box::event_count(Self) -> Int32
+pub fn Box::events(Self) -> Array[Event]
+pub fn Box::export_text(Self) -> String
+pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
+pub fn Box::put_fact(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Box::snapshot(Self) -> String
+pub fn Box::state_hash(Self) -> String
+pub fn Box::task_id(Self) -> String
+pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
+
+pub(all) struct ContextPack {
+  agent_id : String
+  task_id : String
+  status : String
+  owner : String?
+  fields : Array[FieldView]
+  facts : Array[FactView]
+  current_decision : DecisionView?
+  decisions : Array[DecisionView]
+  observations : Array[ObservationView]
+  blocked_reasons : Array[String]
+}
+
+type DecisionState
+
+pub(all) struct DecisionView {
+  id : String
+  question : String
+  choice : String
+  rationale : String
+  supersedes : String?
+  superseded_by : String?
+}
+
+pub(all) struct Event {
+  id : String
+  author : String
+  clock : Int32
+  kind : EventKind
+}
+
+pub(all) enum EventKind {
+  FactSet(String, String, String)
+  TaskFieldSet(String, String, String)
+  DecisionAdded(String, String, String, String, String?)
+  ObservationAdded(String, String, String, String, String)
+}
+
+pub(all) struct Explanation {
+  task_id : String
+  field : String
+  value : String?
+  chain : Array[ExplanationStep]
+}
+
+pub(all) struct ExplanationStep {
+  kind : String
+  id : String
+  text : String
+}
+
+type FactState
+
+pub(all) struct FactView {
+  subject : String
+  predicate : String
+  object : String
+  event_id : String
+}
+
+type FieldState
+
+pub(all) struct FieldView {
+  field : String
+  value : String
+  event_id : String
+}
+
+pub(all) enum LoomError {
+  EmptyTaskId
+  EmptyAgentId
+  EmptySubject
+  EmptyPredicate
+  EmptyObject
+  EmptyField
+  EmptyValue
+  EmptyQuestion
+  EmptyChoice
+  EmptyTool
+  EmptyStatus
+  EmptySummary
+  TaskMismatch
+  TaskNotFound
+  FieldNotFound
+  UnknownEvent
+  InvalidEvent
+  ImportFailed
+}
+pub fn LoomError::code(Self) -> String
+
+pub(all) struct MergeReport {
+  added : Int32
+  duplicates : Int32
+  state_hash : String
+}
+
+type ObservationState
+
+pub(all) struct ObservationView {
+  id : String
+  tool : String
+  status : String
+  summary : String
+  task_id : String
+}
+
+// Type aliases
+
+// Traits
