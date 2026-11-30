@@ -57,6 +57,8 @@ pub(all) enum LoomError {
   EmptyPolicyKey
   EmptyPolicyValue
   EmptyPolicyScope
+  InvalidView
+  InvalidBudget
 }
 
 ///|
@@ -97,6 +99,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     EmptyPolicyKey => "E_EMPTY_POLICY_KEY"
     EmptyPolicyValue => "E_EMPTY_POLICY_VALUE"
     EmptyPolicyScope => "E_EMPTY_POLICY_SCOPE"
+    InvalidView => "E_INVALID_VIEW"
+    InvalidBudget => "E_INVALID_BUDGET"
   }
 }
 
@@ -218,6 +222,12 @@ pub(all) struct PolicyView {
   key : String
   value : String
   enabled : Bool
+}
+
+///|
+pub(all) struct ContextBudget {
+  max_items : Int32?
+  max_chars : Int32?
 }
 
 ///|

@@ -207,6 +207,24 @@ pub fn Store::stale_decisions(
 }
 
 ///|
+pub fn Store::context(
+  self : Store,
+  task_id : String,
+  agent_id : String,
+  as_of? : String,
+  sort? : String,
+  view? : String,
+  budget? : ContextBudget,
+  template? : String,
+) -> Result[ContextPack, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) =>
+      box.context(agent_id, task_id, as_of?, sort?, view?, budget?, template?)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_observation(
   self : Store,
   task_id : String,

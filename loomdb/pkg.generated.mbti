@@ -80,7 +80,7 @@ pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
-pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
+pub fn Box::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::dependencies(Self) -> Array[String]
@@ -155,6 +155,11 @@ pub(all) struct CompactReport {
   state_hash : String
 }
 
+pub(all) struct ContextBudget {
+  max_items : Int32?
+  max_chars : Int32?
+}
+
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
@@ -175,6 +180,7 @@ pub(all) struct ContextPack {
   policies : Array[PolicyView]
   blocked_reasons : Array[String]
 }
+pub fn ContextPack::render(Self) -> String
 
 pub(all) struct DecisionExplanation {
   id : String
@@ -319,6 +325,8 @@ pub(all) enum LoomError {
   EmptyPolicyKey
   EmptyPolicyValue
   EmptyPolicyScope
+  InvalidView
+  InvalidBudget
 }
 pub fn LoomError::code(Self) -> String
 
@@ -384,6 +392,7 @@ pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
 pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]
+pub fn Store::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Store::contradictions(Self, String) -> Result[Array[FactContradiction], LoomError]
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]

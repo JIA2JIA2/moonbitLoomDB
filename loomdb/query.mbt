@@ -299,6 +299,9 @@ pub fn Box::context(
   task_id : String,
   as_of? : String,
   sort? : String,
+  view? : String,
+  budget? : ContextBudget,
+  template? : String,
 ) -> Result[ContextPack, LoomError] {
   if task_id != self.task_id {
     return Err(TaskMismatch)
@@ -311,19 +314,86 @@ pub fn Box::context(
   if !valid_date(effective) {
     return Err(InvalidDate)
   }
+  let view_name = view.unwrap_or("full")
+  let mut include_fields = true
+  let mut include_facts = true
+  let mut include_dependencies = true
+  let mut include_decisions = true
+  let mut include_current = true
+  let mut include_observations = true
+  let mut include_artifacts = true
+  let mut include_policies = true
+  let mut include_slots = true
+  let mut include_owner = true
+  let mut include_priority = true
+  let include_blocked = true
+  let mut failed_only = false
+  if view_name == "reviewer" {
+    include_fields = false
+    include_facts = false
+    include_dependencies = false
+    include_decisions = false
+    include_current = false
+    include_artifacts = false
+    include_policies = false
+    include_slots = false
+    include_owner = false
+    include_priority = false
+  } else if view_name == "planner" {
+    include_observations = false
+    include_artifacts = false
+  } else if view_name != "full" {
+    return Err(InvalidView)
+  }
+  match template {
+    Some(name) =>
+      if name == "bugfix" {
+        include_fields = false
+        include_facts = false
+        include_dependencies = false
+        include_decisions = false
+        include_current = true
+        include_observations = true
+        failed_only = true
+        include_artifacts = false
+        include_policies = false
+        include_slots = false
+        include_owner = false
+        include_priority = false
+      } else {
+        return Err(UnknownTemplate)
+      }
+    None => ()
+  }
   let status = self.status_of(task_id)
-  let owner = match self.field_state(task_id, "owner") {
-    Some(state) => Some(state.value)
-    None => None
+  let owner = if include_owner {
+    match self.field_state(task_id, "owner") {
+      Some(state) => Some(state.value)
+      None => None
+    }
+  } else {
+    None
   }
-  let priority = match self.field_state(task_id, "priority") {
-    Some(state) => Some(state.value)
-    None => None
+  let priority = if include_priority {
+    match self.field_state(task_id, "priority") {
+      Some(state) => Some(state.value)
+      None => None
+    }
+  } else {
+    None
   }
-  let observations = self.observation_views(task_id)
+  let all_observations = self.observation_views(task_id)
+  let observations : Array[ObservationView] = []
+  if include_observations {
+    for observation in all_observations {
+      if !failed_only || failed_status(observation.status) {
+        observations.push(observation)
+      }
+    }
+  }
   let reasons : Array[String] = []
-  if status == "blocked" {
-    for observation in observations {
+  if include_blocked && status == "blocked" {
+    for observation in all_observations {
       if failed_status(observation.status) {
         reasons.push(observation.summary)
       }
@@ -332,7 +402,42 @@ pub fn Box::context(
       reasons.push("task status is blocked")
     }
   }
-  Ok({
+  let slots : Array[BoxSlot] = if include_slots {
+    self.slots.copy()
+  } else {
+    []
+  }
+  let fields : Array[FieldView] = if include_fields {
+    self.field_views(task_id)
+  } else {
+    []
+  }
+  let facts : Array[FactView] = if include_facts {
+    self.fact_views(effective, sort_order)
+  } else {
+    []
+  }
+  let dependencies : Array[DependencyView] = if include_dependencies {
+    self.dependency_views()
+  } else {
+    []
+  }
+  let decisions : Array[DecisionView] = if include_decisions {
+    self.decision_views()
+  } else {
+    []
+  }
+  let artifacts : Array[ArtifactView] = if include_artifacts {
+    self.artifact_views()
+  } else {
+    []
+  }
+  let policies : Array[PolicyView] = if include_policies {
+    self.list_policies()
+  } else {
+    []
+  }
+  let pack = {
     agent_id,
     task_id,
     as_of: effective,
@@ -341,17 +446,261 @@ pub fn Box::context(
     status,
     owner,
     priority,
-    slots: self.slots.copy(),
-    fields: self.field_views(task_id),
-    facts: self.fact_views(effective, sort_order),
-    dependencies: self.dependency_views(),
-    current_decision: self.current_decision(),
-    decisions: self.decision_views(),
+    slots,
+    fields,
+    facts,
+    dependencies,
+    current_decision: if include_current {
+      self.current_decision()
+    } else {
+      None
+    },
+    decisions,
     observations,
-    artifacts: self.artifact_views(),
-    policies: self.list_policies(),
+    artifacts,
+    policies,
     blocked_reasons: reasons,
-  })
+  }
+  match budget {
+    Some(limit) => {
+      let invalid_items = match limit.max_items {
+        Some(value) => value <= 0
+        None => false
+      }
+      let invalid_chars = match limit.max_chars {
+        Some(value) => value <= 0
+        None => false
+      }
+      if invalid_items || invalid_chars {
+        return Err(InvalidBudget)
+      }
+      Ok(pack.trim(limit))
+    }
+    None => Ok(pack)
+  }
+}
+
+///|
+fn render_optional(value : String?) -> String {
+  match value {
+    Some(text) => text
+    None => ""
+  }
+}
+
+///|
+pub fn ContextPack::render(self : ContextPack) -> String {
+  let mut output = "agent|" + self.agent_id + "\n"
+  output = output + "task|" + self.task_id + "\n"
+  output = output + "as_of|" + self.as_of + "\n"
+  output = output + "sort|" + self.sort + "\n"
+  output = output + "template|" + render_optional(self.template) + "\n"
+  output = output + "status|" + self.status + "\n"
+  output = output + "owner|" + render_optional(self.owner) + "\n"
+  output = output + "priority|" + render_optional(self.priority) + "\n"
+  for slot in self.slots {
+    output = output + "slot|" + slot.kind + "|" + slot.name + "\n"
+  }
+  for field in self.fields {
+    output = output +
+      "field|" +
+      field.field +
+      "|" +
+      field.value +
+      "|" +
+      field.event_id +
+      "\n"
+  }
+  for fact in self.facts {
+    output = output +
+      "fact|" +
+      fact.subject +
+      "|" +
+      fact.predicate +
+      "|" +
+      fact.object +
+      "|" +
+      fact.event_id +
+      "|" +
+      render_optional(fact.valid_from) +
+      "|" +
+      render_optional(fact.valid_to) +
+      "|" +
+      render_optional(fact.source) +
+      "|" +
+      render_optional(fact.confidence_display) +
+      "\n"
+  }
+  for dependency in self.dependencies {
+    output = output +
+      "dependency|" +
+      dependency.dependency +
+      "|" +
+      dependency.event_id +
+      "\n"
+  }
+  for decision in self.decisions {
+    let mut dependencies = ""
+    for index in 0..<decision.depends_on.length() {
+      if index > 0 {
+        dependencies = dependencies + ","
+      }
+      dependencies = dependencies + decision.depends_on[index]
+    }
+    output = output +
+      "decision|" +
+      decision.id +
+      "|" +
+      decision.question +
+      "|" +
+      decision.choice +
+      "|" +
+      decision.rationale +
+      "|" +
+      render_optional(decision.supersedes) +
+      "|" +
+      render_optional(decision.superseded_by) +
+      "|" +
+      dependencies +
+      "\n"
+  }
+  match self.current_decision {
+    Some(decision) => output = output + "current|" + decision.id + "\n"
+    None => ()
+  }
+  for observation in self.observations {
+    output = output +
+      "observation|" +
+      observation.id +
+      "|" +
+      observation.tool +
+      "|" +
+      observation.status +
+      "|" +
+      observation.summary +
+      "|" +
+      observation.task_id +
+      "|" +
+      render_optional(observation.output_ref) +
+      "\n"
+  }
+  for artifact in self.artifacts {
+    output = output +
+      "artifact|" +
+      artifact.id +
+      "|" +
+      artifact.name +
+      "|" +
+      artifact.uri +
+      "|" +
+      artifact.content_hash +
+      "\n"
+  }
+  for policy in self.policies {
+    output = output +
+      "policy|" +
+      policy.scope +
+      "|" +
+      policy.key +
+      "|" +
+      policy.value +
+      "|" +
+      (if policy.enabled { "1" } else { "0" }) +
+      "\n"
+  }
+  for reason in self.blocked_reasons {
+    output = output + "blocked|" + reason + "\n"
+  }
+  output
+}
+
+///|
+fn ContextPack::item_count(self : ContextPack) -> Int32 {
+  self.slots.length() +
+  self.fields.length() +
+  self.facts.length() +
+  self.dependencies.length() +
+  self.decisions.length() +
+  self.observations.length() +
+  self.artifacts.length() +
+  self.policies.length() +
+  self.blocked_reasons.length()
+}
+
+///|
+fn ContextPack::drop_lowest_priority(self : ContextPack) -> Bool {
+  if !self.policies.is_empty() {
+    let _ = self.policies.pop()
+    return true
+  }
+  if !self.artifacts.is_empty() {
+    let _ = self.artifacts.pop()
+    return true
+  }
+  if !self.dependencies.is_empty() {
+    let _ = self.dependencies.pop()
+    return true
+  }
+  if !self.decisions.is_empty() {
+    let _ = self.decisions.pop()
+    return true
+  }
+  if !self.facts.is_empty() {
+    let _ = self.facts.pop()
+    return true
+  }
+  if !self.observations.is_empty() {
+    let mut index = self.observations.length() - 1
+    let mut target = -1
+    while index >= 0 {
+      if !failed_status(self.observations[index].status) {
+        target = index
+        index = -1
+      } else {
+        index = index - 1
+      }
+    }
+    if target >= 0 {
+      let _ = self.observations.remove(target)
+    } else {
+      let _ = self.observations.pop()
+    }
+    return true
+  }
+  if !self.fields.is_empty() {
+    let _ = self.fields.pop()
+    return true
+  }
+  if !self.blocked_reasons.is_empty() {
+    let _ = self.blocked_reasons.pop()
+    return true
+  }
+  if !self.slots.is_empty() {
+    let _ = self.slots.pop()
+    return true
+  }
+  false
+}
+
+///|
+fn ContextPack::trim(self : ContextPack, budget : ContextBudget) -> ContextPack {
+  let mut keep_trimming = true
+  while keep_trimming {
+    let over_items = match budget.max_items {
+      Some(limit) => self.item_count() > limit
+      None => false
+    }
+    let over_chars = match budget.max_chars {
+      Some(limit) => self.render().length() > limit
+      None => false
+    }
+    if !over_items && !over_chars {
+      keep_trimming = false
+    } else if !self.drop_lowest_priority() {
+      keep_trimming = false
+    }
+  }
+  self
 }
 
 ///|
