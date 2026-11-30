@@ -826,7 +826,7 @@ pub fn Box::clock(self : Box) -> Int32 {
 
 ///|
 pub fn Box::events(self : Box) -> Array[Event] {
-  self.events.copy()
+  sorted_events(self.events)
 }
 
 ///|

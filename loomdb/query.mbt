@@ -326,6 +326,32 @@ pub fn Box::context(
     return Err(TaskMismatch)
   }
   let effective = as_of.unwrap_or(self.now)
+  let event_point = match as_of {
+    Some(value) =>
+      match parse_snapshot_at(value) {
+        Some(_) => true
+        None => self.find_event(value) is Some(_)
+      }
+    None => false
+  }
+  if event_point {
+    let snapshot = match self.snapshot_at(effective) {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    let historical = match snapshot.restore(agent_id=self.agent_id) {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    return historical.context(
+      agent_id,
+      task_id,
+      sort?,
+      view?,
+      budget?,
+      template?,
+    )
+  }
   let sort_order = sort.unwrap_or("key")
   if sort_order != "key" && sort_order != "confidence" {
     return Err(InvalidSort)
