@@ -167,8 +167,10 @@ pub fn Box::context(
   Ok({
     agent_id,
     task_id,
+    template: self.template,
     status,
     owner,
+    slots: self.slots.copy(),
     fields: self.field_views(task_id),
     facts: self.fact_views(),
     current_decision: self.current_decision(),

@@ -87,9 +87,10 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
 }
 
 ///|
-pub fn create_box(
+fn build_box(
   task_id : String,
-  agent_id? : String,
+  template : String?,
+  agent_id : String?,
 ) -> Result[Box, LoomError] {
   if task_id.is_blank() {
     return Err(EmptyTaskId)
@@ -98,13 +99,44 @@ pub fn create_box(
   if agent.is_blank() {
     return Err(EmptyAgentId)
   }
-  Ok(new_box(task_id, agent))
+  let box = new_box(task_id, agent)
+  match template {
+    Some(name) =>
+      match box.apply_template(name) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None => ()
+  }
+  Ok(box)
+}
+
+///|
+pub fn create_box(
+  task_id : String,
+  template? : String,
+  agent_id? : String,
+) -> Result[Box, LoomError] {
+  build_box(task_id, template, agent_id)
+}
+
+///|
+pub fn create_templated_box(
+  task_id : String,
+  template : String,
+  agent_id? : String,
+) -> Result[Box, LoomError] {
+  build_box(task_id, Some(template), agent_id)
 }
 
 ///|
 pub fn Box::export_text(self : Box) -> String {
   let ordered = sorted_events(self.events)
   let mut output = "LOOMDB1\ntask|" + escape_field(self.task_id) + "\n"
+  match self.template {
+    Some(name) => output = output + "template|" + escape_field(name) + "\n"
+    None => ()
+  }
   for event in ordered {
     output = output + "event|" + encode_event(event) + "\n"
   }
@@ -136,9 +168,18 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   if task_id.is_blank() {
     return Err(ImportFailed)
   }
+  let mut start = 2
+  let mut template : String? = None
+  if start < lines.length() {
+    let candidate = split_tokens(lines[start].to_owned())
+    if candidate.length() == 2 && candidate[0] == "template" {
+      template = Some(unescape_field(candidate[1]))
+      start = start + 1
+    }
+  }
   let events : Array[Event] = []
   let mut max_clock = 0
-  for index in 2..<lines.length() {
+  for index in start..<lines.length() {
     let line = lines[index].to_owned()
     if line.is_blank() {
       continue
@@ -167,6 +208,14 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
     }
   }
   let box = new_box(task_id, agent_id)
+  match template {
+    Some(name) =>
+      match box.apply_template(name) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None => ()
+  }
   box.events = events
   box.clock = max_clock
   box.rebuild()
@@ -185,6 +234,9 @@ pub fn restore_snapshot(
 pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   if a.task_id != b.task_id {
     return Err(TaskMismatch)
+  }
+  if a.template != b.template {
+    return Err(TemplateMismatch)
   }
   let merged = a.copy_box()
   match merged.merge_events(b.events) {

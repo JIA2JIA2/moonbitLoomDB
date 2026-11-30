@@ -33,6 +33,8 @@ struct ObservationState {
 pub struct Box {
   task_id : String
   agent_id : String
+  mut template : String?
+  mut slots : Array[BoxSlot]
   mut clock : Int32
   mut events : Array[Event]
   facts : Map[String, FactState]
@@ -44,10 +46,26 @@ pub struct Box {
 }
 
 ///|
+fn template_slots(name : String) -> Array[BoxSlot]? {
+  if name == "bugfix" {
+    Some([
+      { kind: "field", name: "status", },
+      { kind: "field", name: "owner", },
+      { kind: "decision", name: "current", },
+      { kind: "observation", name: "tool-result", },
+    ])
+  } else {
+    None
+  }
+}
+
+///|
 fn new_box(task_id : String, agent_id : String) -> Box {
   {
     task_id,
     agent_id,
+    template: None,
+    slots: [],
     clock: 0,
     events: [],
     facts: Map([]),
@@ -135,10 +153,33 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
 ///|
 fn Box::copy_box(self : Box) -> Box {
   let copy = new_box(self.task_id, self.agent_id)
+  copy.template = self.template
+  copy.slots = self.slots.copy()
   copy.events = self.events.copy()
   copy.clock = self.clock
   copy.rebuild()
   copy
+}
+
+///|
+fn Box::apply_template(self : Box, name : String) -> Result[Unit, LoomError] {
+  let slots = match template_slots(name) {
+    Some(value) => value
+    None => return Err(UnknownTemplate)
+  }
+  self.template = Some(name)
+  self.slots = slots
+  Ok(())
+}
+
+///|
+pub fn Box::template(self : Box) -> String? {
+  self.template
+}
+
+///|
+pub fn Box::slots(self : Box) -> Array[BoxSlot] {
+  self.slots.copy()
 }
 
 ///|
@@ -293,6 +334,9 @@ fn Box::merge_events(
 pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if a.task_id != b.task_id {
     return Err(TaskMismatch)
+  }
+  if a.template != b.template {
+    return Err(TemplateMismatch)
   }
   let merged = a.copy_box()
   merged.merge_events(b.events)

@@ -35,6 +35,8 @@ pub(all) enum LoomError {
   InvalidEvent
   ImportFailed
   BoxExists
+  UnknownTemplate
+  TemplateMismatch
 }
 
 ///|
@@ -59,6 +61,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidEvent => "E_INVALID_EVENT"
     ImportFailed => "E_IMPORT_FAILED"
     BoxExists => "E_BOX_EXISTS"
+    UnknownTemplate => "E_UNKNOWN_TEMPLATE"
+    TemplateMismatch => "E_TEMPLATE_MISMATCH"
   }
 }
 
@@ -100,8 +104,10 @@ pub(all) struct ObservationView {
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
+  template : String?
   status : String
   owner : String?
+  slots : Array[BoxSlot]
   fields : Array[FieldView]
   facts : Array[FactView]
   current_decision : DecisionView?
@@ -148,4 +154,10 @@ pub(all) struct BoxInfo {
 ///|
 pub fn BoxInfo::display(self : BoxInfo) -> String {
   self.task_id + " " + self.status
+}
+
+///|
+pub(all) struct BoxSlot {
+  kind : String
+  name : String
 }

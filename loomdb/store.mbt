@@ -13,6 +13,7 @@ pub fn new_store() -> Store {
 pub fn Store::create_box(
   self : Store,
   task_id : String,
+  template? : String,
   agent_id? : String,
 ) -> Result[Box, LoomError] {
   if task_id.is_blank() {
@@ -26,6 +27,41 @@ pub fn Store::create_box(
     return Err(EmptyAgentId)
   }
   let box = new_box(task_id, agent)
+  match template {
+    Some(name) =>
+      match box.apply_template(name) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    None => ()
+  }
+  self.boxes.set(task_id, box)
+  self.statuses.set(task_id, "active")
+  Ok(box)
+}
+
+///|
+pub fn Store::create_templated_box(
+  self : Store,
+  task_id : String,
+  template : String,
+  agent_id? : String,
+) -> Result[Box, LoomError] {
+  if task_id.is_blank() {
+    return Err(EmptyTaskId)
+  }
+  if self.boxes.contains(task_id) {
+    return Err(BoxExists)
+  }
+  let agent = agent_id.unwrap_or("agent:local")
+  if agent.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  let box = new_box(task_id, agent)
+  match box.apply_template(template) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
   self.boxes.set(task_id, box)
   self.statuses.set(task_id, "active")
   Ok(box)

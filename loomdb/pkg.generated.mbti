@@ -2,7 +2,9 @@
 package "JIA2JIA2/loomdb/loomdb"
 
 // Values
-pub fn create_box(String, agent_id? : String) -> Result[Box, LoomError]
+pub fn create_box(String, template? : String, agent_id? : String) -> Result[Box, LoomError]
+
+pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, LoomError]
 
 pub fn import_box(String, String) -> Result[Box, LoomError]
 
@@ -26,6 +28,8 @@ pub(all) struct Action {
 pub struct Box {
   task_id : String
   agent_id : String
+  mut template : String?
+  mut slots : Array[BoxSlot]
   mut clock : Int32
   mut events : Array[Event]
   facts : Map[String, FactState]
@@ -47,9 +51,11 @@ pub fn Box::export_text(Self) -> String
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::put_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
 pub fn Box::state_hash(Self) -> String
 pub fn Box::task_id(Self) -> String
+pub fn Box::template(Self) -> String?
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
 
 pub(all) struct BoxInfo {
@@ -58,11 +64,18 @@ pub(all) struct BoxInfo {
 }
 pub fn BoxInfo::display(Self) -> String
 
+pub(all) struct BoxSlot {
+  kind : String
+  name : String
+}
+
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
+  template : String?
   status : String
   owner : String?
+  slots : Array[BoxSlot]
   fields : Array[FieldView]
   facts : Array[FactView]
   current_decision : DecisionView?
@@ -146,6 +159,8 @@ pub(all) enum LoomError {
   InvalidEvent
   ImportFailed
   BoxExists
+  UnknownTemplate
+  TemplateMismatch
 }
 pub fn LoomError::code(Self) -> String
 
@@ -172,7 +187,8 @@ pub struct Store {
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
-pub fn Store::create_box(Self, String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
+pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]

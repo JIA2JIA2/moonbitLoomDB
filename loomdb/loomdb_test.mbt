@@ -241,3 +241,63 @@ test "archived boxes stay exportable" {
   let restored = expect(@loomdb.import_box(exported, "agent:copy"))
   assert_eq(restored.state_hash(), box.state_hash())
 }
+
+///|
+test "template box prepopulates slots" {
+  let box = expect(
+    @loomdb.create_box("issue-42", template="bugfix", agent_id="agent:a"),
+  )
+  assert_eq(box.template(), Some("bugfix"))
+  let slots = box.slots()
+  assert_eq(slots.length(), 4)
+  assert_eq(slots[0].kind, "field")
+  assert_eq(slots[0].name, "status")
+  assert_eq(slots[1].name, "owner")
+  assert_eq(slots[2].kind, "decision")
+  assert_eq(slots[3].kind, "observation")
+  let context = expect(box.context("agent:a", "issue-42"))
+  assert_eq(context.template, Some("bugfix"))
+  assert_eq(context.slots.length(), 4)
+  assert_eq(context.status, "open")
+  assert_true(context.owner is None)
+  let positional = expect(@loomdb.create_templated_box("issue-43", "bugfix"))
+  assert_eq(positional.template(), Some("bugfix"))
+}
+
+///|
+test "unknown template is rejected" {
+  let error = @loomdb.create_box("issue-42", template="nope").unwrap_err()
+  assert_eq(error.code(), "E_UNKNOWN_TEMPLATE")
+}
+
+///|
+test "merge rejects template mismatch" {
+  let a = expect(@loomdb.create_box("issue-42", template="bugfix"))
+  let b = expect(@loomdb.create_box("issue-42"))
+  let report = @loomdb.merge_boxes(a, b).unwrap_err()
+  assert_eq(report.code(), "E_TEMPLATE_MISMATCH")
+  let merged = @loomdb.merge_to_box(a, b).unwrap_err()
+  assert_eq(merged.code(), "E_TEMPLATE_MISMATCH")
+}
+
+///|
+test "template survives export and import" {
+  let box = expect(
+    @loomdb.create_box("issue-42", template="bugfix", agent_id="agent:a"),
+  )
+  let _ = expect(box.set_task("issue-42", "status", "blocked"))
+  let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
+  assert_eq(restored.template(), Some("bugfix"))
+  assert_eq(restored.slots().length(), 4)
+  assert_eq(restored.state_hash(), box.state_hash())
+}
+
+///|
+test "store supports template box creation" {
+  let store = @loomdb.new_store()
+  let box = expect(
+    store.create_templated_box("issue-42", "bugfix", agent_id="agent:a"),
+  )
+  assert_eq(box.template(), Some("bugfix"))
+  assert_eq(store.list_boxes().length(), 1)
+}
