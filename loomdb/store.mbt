@@ -118,6 +118,19 @@ pub fn Store::put_fact(
 }
 
 ///|
+pub fn Store::retract_fact(
+  self : Store,
+  task_id : String,
+  subject : String,
+  predicate : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.retract_fact(subject, predicate)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::box(self : Store, task_id : String) -> Box? {
   self.boxes.get(task_id)
 }

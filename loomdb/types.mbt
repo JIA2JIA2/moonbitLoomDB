@@ -1,6 +1,7 @@
 ///|
 pub(all) enum EventKind {
   FactSet(String, String, String)
+  FactRetracted(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
   ObservationAdded(String, String, String, String, String)

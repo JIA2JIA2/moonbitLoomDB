@@ -37,6 +37,8 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(predicate) +
       "|" +
       escape_field(object)
+    FactRetracted(subject, predicate) =>
+      "retract|" + escape_field(subject) + "|" + escape_field(predicate)
     TaskFieldSet(task_id, field, value) =>
       "task|" +
       escape_field(task_id) +
@@ -243,7 +245,9 @@ fn Box::canonical(self : Box) -> String {
           "|" +
           escape_field(fact.object) +
           "|" +
-          escape_field(fact.event_id)
+          escape_field(fact.event_id) +
+          "|" +
+          (if fact.retracted { "1" } else { "0" })
       None => ()
     }
   }
@@ -378,6 +382,12 @@ fn event_json(event : Event) -> String {
       json_escape(predicate) +
       "\",\"object\":\"" +
       json_escape(object) +
+      "\""
+    FactRetracted(subject, predicate) =>
+      ",\"kind\":\"retract\",\"subject\":\"" +
+      json_escape(subject) +
+      "\",\"predicate\":\"" +
+      json_escape(predicate) +
       "\""
     TaskFieldSet(task_id, field, value) =>
       ",\"kind\":\"task\",\"taskId\":\"" +

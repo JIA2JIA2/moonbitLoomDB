@@ -48,6 +48,13 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 3]),
       ),
     )
+  } else if tag == "retract" && tokens.length() >= offset + 3 {
+    Some(
+      FactRetracted(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
   } else if tag == "task" && tokens.length() >= offset + 4 {
     Some(
       TaskFieldSet(
@@ -152,6 +159,8 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.object) +
           "|" +
           escape_field(value.event_id) +
+          "|" +
+          (if value.retracted { "1" } else { "0" }) +
           "\n"
       None => ()
     }
@@ -335,16 +344,28 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         observation_ids: [],
       })
     } else if tokens[0] == "bfact" {
-      if tokens.length() != 4 {
+      if tokens.length() != 4 && tokens.length() != 5 {
         return Err(ImportFailed)
       }
       let base = match base_state {
         Some(value) => value
         None => return Err(ImportFailed)
       }
+      let retracted = if tokens.length() == 5 {
+        if tokens[4] == "1" {
+          true
+        } else if tokens[4] == "0" {
+          false
+        } else {
+          return Err(ImportFailed)
+        }
+      } else {
+        false
+      }
       base.facts.set(unescape_field(tokens[1]), {
         object: unescape_field(tokens[2]),
         event_id: unescape_field(tokens[3]),
+        retracted,
       })
     } else if tokens[0] == "bfield" {
       if tokens.length() != 5 {

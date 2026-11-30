@@ -84,6 +84,16 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       None => return Err(ImportFailed)
     }
     FactSet(subject, predicate, object)
+  } else if kind_name == "retract" {
+    let subject = match text_field(fields, "subject") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let predicate = match text_field(fields, "predicate") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    FactRetracted(subject, predicate)
   } else if kind_name == "task" {
     let task_id = match text_field(fields, "taskId") {
       Some(value) => value

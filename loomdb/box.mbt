@@ -2,6 +2,7 @@
 struct FactState {
   object : String
   event_id : String
+  retracted : Bool
 }
 
 ///|
@@ -98,7 +99,11 @@ fn copy_facts(source : Map[String, FactState]) -> Map[String, FactState] {
   for key in source.keys() {
     match source.get(key) {
       Some(value) =>
-        result.set(key, { object: value.object, event_id: value.event_id, })
+        result.set(key, {
+          object: value.object,
+          event_id: value.event_id,
+          retracted: value.retracted,
+        })
       None => ()
     }
   }
@@ -251,6 +256,7 @@ fn Box::rebuild(self : Box) -> Unit {
             self.facts.set(key, {
               object: value.object,
               event_id: value.event_id,
+              retracted: value.retracted,
             })
           None => ()
         }
@@ -298,7 +304,11 @@ fn Box::rebuild(self : Box) -> Unit {
     match event.kind {
       FactSet(subject, predicate, object) => {
         let key = subject + "\u{1f}" + predicate
-        self.facts.set(key, { object, event_id: event.id, })
+        self.facts.set(key, { object, event_id: event.id, retracted: false, })
+      }
+      FactRetracted(subject, predicate) => {
+        let key = subject + "\u{1f}" + predicate
+        self.facts.set(key, { object: "", event_id: event.id, retracted: true, })
       }
       TaskFieldSet(task_id, field, value) => {
         let fields = self.tasks.get_or_init(task_id, fn() {
@@ -445,6 +455,21 @@ pub fn Box::put_fact(
     return Err(EmptyObject)
   }
   Ok(self.append(FactSet(subject, predicate, object)))
+}
+
+///|
+pub fn Box::retract_fact(
+  self : Box,
+  subject : String,
+  predicate : String,
+) -> Result[Event, LoomError] {
+  if subject.is_blank() {
+    return Err(EmptySubject)
+  }
+  if predicate.is_blank() {
+    return Err(EmptyPredicate)
+  }
+  Ok(self.append(FactRetracted(subject, predicate)))
 }
 
 ///|

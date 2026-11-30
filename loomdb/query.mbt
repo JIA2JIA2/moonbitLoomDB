@@ -49,7 +49,7 @@ fn Box::fact_views(self : Box) -> Array[FactView] {
   for entry in entries {
     let (key, state) = entry
     let parts = Array::from_iter(key.split("\u{1f}"))
-    if parts.length() == 2 {
+    if parts.length() == 2 && !state.retracted {
       views.push({
         subject: parts[0].to_owned(),
         predicate: parts[1].to_owned(),
