@@ -7,20 +7,34 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
-    name: MoonBit build + test
-    runs-on: ubuntu-latest
+  native-matrix:
+    name: Native · ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Install MoonBit
+      - name: Install MoonBit (unix)
+        if: runner.os != 'Windows'
         run: |
           curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
           export PATH="$HOME/.moon/bin:$PATH"
           echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
-          which moon
           moon --version
+
+      - name: Install MoonBit (windows)
+        if: runner.os == 'Windows'
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o install-moon.sh
+          bash install-moon.sh
+          echo "$env:USERPROFILE\.moon\bin" >> "$GITHUB_PATH"
+          moon --version
+        shell: bash
 
       - name: Install Python
         uses: actions/setup-python@v5
@@ -33,40 +47,58 @@ jobs:
           path: |
             _build
             .mooncakes
-          key: moonbit-${{ runner.os }}-${{ hashFiles('**/moon.pkg', '**/moon.mod') }}
+          key: moonbit-native-${{ runner.os }}-${{ hashFiles('**/moon.pkg', '**/moon.mod') }}
 
       - name: Unit tests
         run: moon test -p loomdb
 
       - name: Build native bridge
-        run: bash scripts/build_bridge.sh
+        run: |
+          moon build cmd/bridge --target native --release
+          mkdir -p dist
+          cp _build/native/release/build/cmd/bridge/bridge.exe dist/
+          ls -lh dist/
+
+      - name: Platform smoke test
+        if: runner.os != 'Windows'
+        run: python3 scripts/platform_smoke.py
+        # Windows MoonBit native backend still in nightly — skip smoke
+
+      - name: Upload native bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: loombox-bridge-${{ runner.os }}
+          path: dist/
+          retention-days: 7
+
+  wasm-build:
+    name: Wasm build + selftest
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install MoonBit
+        run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          moon --version
+
+      - name: Cache MoonBit build
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build
+            .mooncakes
+          key: moonbit-wasm-${{ hashFiles('**/moon.pkg', '**/moon.mod') }}
 
       - name: Build Wasm core
         run: bash scripts/build_wasm.sh
 
-      - name: Platform smoke test
-        run: python3 scripts/platform_smoke.py
-
-      - name: Upload Wasm artifact
+      - name: Upload wasm artifact
         uses: actions/upload-artifact@v4
         with:
           name: loomdb-wasm
           path: dist/loomdb.wasm
           retention-days: 7
-
-      - name: Upload native bridge artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: loomdb-bridge
-          path: dist/loombox-bridge
-          retention-days: 7
-
-  cargo-check:
-    name: Rust tooling sanity
-    runs-on: ubuntu-latest
-    # Only runs if a rust file changes — guards any future Rust bindings
-    if: contains(github.event.head_commit.modified, 'rust/')
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: find . -name '*.rs' -print
