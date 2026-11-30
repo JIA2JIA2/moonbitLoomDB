@@ -23,6 +23,7 @@ struct DecisionState {
   rationale : String
   supersedes : String?
   mut superseded_by : String?
+  depends_on : Array[String]
 }
 
 ///|
@@ -184,6 +185,7 @@ fn copy_decisions(
           rationale: value.rationale,
           supersedes: value.supersedes,
           superseded_by: value.superseded_by,
+          depends_on: value.depends_on.copy(),
         })
       None => ()
     }
@@ -323,6 +325,7 @@ fn Box::rebuild(self : Box) -> Unit {
               rationale: value.rationale,
               supersedes: value.supersedes,
               superseded_by: value.superseded_by,
+              depends_on: value.depends_on.copy(),
             })
           None => ()
         }
@@ -346,6 +349,7 @@ fn Box::rebuild(self : Box) -> Unit {
     None => ()
   }
   let ordered = sorted_events(self.events)
+  let dependency_links : Array[(String, String)] = []
   for event in ordered {
     match event.kind {
       FactSet(
@@ -408,14 +412,27 @@ fn Box::rebuild(self : Box) -> Unit {
           rationale,
           supersedes,
           superseded_by: None,
+          depends_on: [],
         })
       }
+      DecisionDepends(decision_id, dependency) =>
+        dependency_links.push((decision_id, dependency))
       ObservationAdded(id, tool, status, summary, task_id) => {
         if !self.observations.contains(id) {
           self.observation_ids.push(id)
         }
         self.observations.set(id, { id, tool, status, summary, task_id, })
       }
+    }
+  }
+  for link in dependency_links {
+    let (decision_id, dependency) = link
+    match self.decisions.get(decision_id) {
+      Some(decision) =>
+        if !decision.depends_on.contains(dependency) {
+          decision.depends_on.push(dependency)
+        }
+      None => ()
     }
   }
   for id in self.decision_ids {
@@ -768,6 +785,7 @@ pub fn Box::add_decision(
   choice : String,
   rationale : String,
   supersedes? : String,
+  depends_on? : Array[String],
 ) -> Result[Event, LoomError] {
   if question.is_blank() {
     return Err(EmptyQuestion)
@@ -775,9 +793,36 @@ pub fn Box::add_decision(
   if choice.is_blank() {
     return Err(EmptyChoice)
   }
+  let dependencies : Array[String] = depends_on.unwrap_or([])
+  for dependency in dependencies {
+    if dependency.is_blank() {
+      return Err(EmptyDependency)
+    }
+  }
   let next_clock = self.clock + 1
   let id = "decision:d" + next_clock.to_string()
-  Ok(self.append(DecisionAdded(id, question, choice, rationale, supersedes)))
+  let decision = self.append(
+    DecisionAdded(id, question, choice, rationale, supersedes),
+  )
+  for dependency in dependencies {
+    let _ = self.append(DecisionDepends(id, dependency))
+  }
+  Ok(decision)
+}
+
+///|
+pub fn Box::link_decision(
+  self : Box,
+  decision_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  if !self.decisions.contains(decision_id) {
+    return Err(DecisionNotFound)
+  }
+  if dependency.is_blank() {
+    return Err(EmptyDependency)
+  }
+  Ok(self.append(DecisionDepends(decision_id, dependency)))
 }
 
 ///|
@@ -832,6 +877,8 @@ fn valid_event(event : Event) -> Bool {
       !task_id.is_blank() && !dependency.is_blank()
     DependencyRemoved(task_id, dependency) =>
       !task_id.is_blank() && !dependency.is_blank()
+    DecisionDepends(decision_id, dependency) =>
+      !decision_id.is_blank() && !dependency.is_blank()
     _ => true
   }
   !event.author.is_blank() &&

@@ -27,6 +27,7 @@ fn DecisionState::view(self : DecisionState) -> DecisionView {
     rationale: self.rationale,
     supersedes: self.supersedes,
     superseded_by: self.superseded_by,
+    depends_on: self.depends_on.copy(),
   }
 }
 
@@ -314,12 +315,42 @@ pub fn Box::why(
   let chain : Array[ExplanationStep] = []
   for id in self.decision_ids {
     match self.decisions.get(id) {
-      Some(decision) =>
-        chain.push({
-          kind: "decision",
-          id: decision.id,
-          text: decision.question + " -> " + decision.choice,
-        })
+      Some(decision) => {
+        let rationale = if decision.rationale.is_blank() {
+          None
+        } else {
+          Some(decision.rationale)
+        }
+        let mut text = match rationale {
+          Some(value) =>
+            decision.question +
+            " -> " +
+            decision.choice +
+            " (reason: " +
+            value +
+            ")"
+          None => decision.question + " -> " + decision.choice
+        }
+        if !decision.depends_on.is_empty() {
+          text = text + " (depends on: "
+          for index in 0..<decision.depends_on.length() {
+            if index > 0 {
+              text = text + ", "
+            }
+            text = text + decision.depends_on[index]
+          }
+          text = text + ")"
+        }
+        chain.push({ kind: "decision", id: decision.id, text, rationale, })
+        for dependency in decision.depends_on {
+          chain.push({
+            kind: "dependency",
+            id: dependency,
+            text: decision.id + " -> " + dependency,
+            rationale: None,
+          })
+        }
+      }
       None => ()
     }
   }
@@ -331,6 +362,7 @@ pub fn Box::why(
             kind: "observation",
             id: observation.id,
             text: observation.summary,
+            rationale: None,
           })
         }
       None => ()
@@ -342,12 +374,14 @@ pub fn Box::why(
         kind: "event",
         id: event.id,
         text: "set " + field + "=" + state.value,
+        rationale: None,
       })
     None =>
       chain.push({
         kind: "event",
         id: state.event_id,
         text: "set " + field + "=" + state.value,
+        rationale: None,
       })
   }
   Ok({ task_id, field, value: Some(state.value), chain, })

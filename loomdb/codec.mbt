@@ -99,6 +99,8 @@ fn encode_kind(kind : EventKind) -> String {
       "|" +
       previous
     }
+    DecisionDepends(decision_id, dependency) =>
+      "ddep|" + escape_field(decision_id) + "|" + escape_field(dependency)
     ObservationAdded(id, tool, status, summary, task_id) =>
       "obs|" +
       escape_field(id) +
@@ -364,6 +366,11 @@ fn Box::canonical(self : Box) -> String {
           supersedes +
           "|" +
           superseded_by
+        let dependencies = value.depends_on.copy()
+        dependencies.sort_by(fn(a, b) { a.compare(b) })
+        for dependency in dependencies {
+          output = output + "|ddep|" + escape_field(dependency)
+        }
       }
       None => ()
     }
@@ -522,6 +529,12 @@ fn event_json(event : Event) -> String {
       "\"" +
       previous
     }
+    DecisionDepends(decision_id, dependency) =>
+      ",\"kind\":\"ddep\",\"decisionId\":\"" +
+      json_escape(decision_id) +
+      "\",\"dependency\":\"" +
+      json_escape(dependency) +
+      "\""
     ObservationAdded(id, tool, status, summary, task_id) =>
       ",\"kind\":\"observation\",\"observationId\":\"" +
       json_escape(id) +

@@ -138,9 +138,24 @@ pub fn Store::add_decision(
   choice : String,
   rationale : String,
   supersedes? : String,
+  depends_on? : Array[String],
 ) -> Result[Event, LoomError] {
   match self.boxes.get(task_id) {
-    Some(box) => box.add_decision(question, choice, rationale, supersedes?)
+    Some(box) =>
+      box.add_decision(question, choice, rationale, supersedes?, depends_on?)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::link_decision(
+  self : Store,
+  task_id : String,
+  decision_id : String,
+  dependency : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.link_decision(decision_id, dependency)
     None => Err(TaskNotFound)
   }
 }

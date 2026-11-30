@@ -137,6 +137,13 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         supersedes,
       ),
     )
+  } else if tag == "ddep" && tokens.length() >= offset + 3 {
+    Some(
+      DecisionDepends(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
   } else if tag == "obs" && tokens.length() >= offset + 6 {
     Some(
       ObservationAdded(
@@ -303,6 +310,14 @@ fn Box::export_base_text(self : Box) -> String {
           "|" +
           superseded_by +
           "\n"
+        for dependency in value.depends_on {
+          output = output +
+            "bdepend|" +
+            escape_field(value.id) +
+            "|" +
+            escape_field(dependency) +
+            "\n"
+        }
       }
       None => ()
     }
@@ -548,8 +563,26 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         rationale: unescape_field(tokens[4]),
         supersedes,
         superseded_by,
+        depends_on: [],
       })
       base.decision_ids.push(id)
+    } else if tokens[0] == "bdepend" {
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let decision_id = unescape_field(tokens[1])
+      let dependency = unescape_field(tokens[2])
+      let decision = match base.decisions.get(decision_id) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      if !decision.depends_on.contains(dependency) {
+        decision.depends_on.push(dependency)
+      }
     } else if tokens[0] == "bobs" {
       if tokens.length() != 6 {
         return Err(ImportFailed)

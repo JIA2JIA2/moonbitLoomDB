@@ -178,6 +178,16 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       _ => return Err(ImportFailed)
     }
     DecisionAdded(decision_id, question, choice, rationale, supersedes)
+  } else if kind_name == "ddep" {
+    let decision_id = match text_field(fields, "decisionId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let dependency = match text_field(fields, "dependency") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    DecisionDepends(decision_id, dependency)
   } else if kind_name == "observation" {
     let observation_id = match text_field(fields, "observationId") {
       Some(value) => value

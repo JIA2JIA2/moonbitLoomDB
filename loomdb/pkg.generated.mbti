@@ -57,7 +57,7 @@ pub struct Box {
   observation_ids : Array[String]
   dependencies : Map[String, DependencyState]
 }
-pub fn Box::add_decision(Self, String, String, String, supersedes? : String) -> Result[Event, LoomError]
+pub fn Box::add_decision(Self, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, String) -> Result[Event, LoomError]
 pub fn Box::agent_id(Self) -> String
@@ -74,6 +74,7 @@ pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
+pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
@@ -160,6 +161,7 @@ pub(all) struct DecisionView {
   rationale : String
   supersedes : String?
   superseded_by : String?
+  depends_on : Array[String]
 }
 
 type DependencyState
@@ -183,6 +185,7 @@ pub(all) enum EventKind {
   DependencyRemoved(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
+  DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String)
 }
 
@@ -197,6 +200,7 @@ pub(all) struct ExplanationStep {
   kind : String
   id : String
   text : String
+  rationale : String?
 }
 
 pub(all) struct FactContradiction {
@@ -270,6 +274,7 @@ pub(all) enum LoomError {
   InvalidConfidence
   InvalidSort
   EmptyDependency
+  DecisionNotFound
 }
 pub fn LoomError::code(Self) -> String
 
@@ -300,7 +305,7 @@ pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
 }
-pub fn Store::add_decision(Self, String, String, String, String, supersedes? : String) -> Result[Event, LoomError]
+pub fn Store::add_decision(Self, String, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
@@ -318,6 +323,7 @@ pub fn Store::has_box(Self, String) -> Bool
 pub fn Store::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
+pub fn Store::link_decision(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]

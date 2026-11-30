@@ -6,6 +6,7 @@ pub(all) enum EventKind {
   DependencyRemoved(String, String)
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
+  DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String)
 }
 
@@ -46,6 +47,7 @@ pub(all) enum LoomError {
   InvalidConfidence
   InvalidSort
   EmptyDependency
+  DecisionNotFound
 }
 
 ///|
@@ -78,6 +80,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidConfidence => "E_INVALID_CONFIDENCE"
     InvalidSort => "E_INVALID_SORT"
     EmptyDependency => "E_EMPTY_DEPENDENCY"
+    DecisionNotFound => "E_DECISION_NOT_FOUND"
   }
 }
 
@@ -155,6 +158,7 @@ pub(all) struct DecisionView {
   rationale : String
   supersedes : String?
   superseded_by : String?
+  depends_on : Array[String]
 }
 
 ///|
@@ -191,6 +195,7 @@ pub(all) struct ExplanationStep {
   kind : String
   id : String
   text : String
+  rationale : String?
 }
 
 ///|
