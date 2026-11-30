@@ -131,6 +131,19 @@ pub fn Store::put_fact(
 }
 
 ///|
+pub fn Store::set_task(
+  self : Store,
+  task_id : String,
+  field : String,
+  value : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.set_task(task_id, field, value)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::set_now(
   self : Store,
   task_id : String,
