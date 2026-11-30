@@ -87,6 +87,7 @@ pub fn Box::compact(
     policies: copy_policies(prefix_box.policies),
     actions: copy_actions(prefix_box.actions),
     action_ids: prefix_box.action_ids.copy(),
+    merge_strategies: copy_strategies(prefix_box.merge_strategies),
     dependencies: copy_dependencies(prefix_box.dependencies),
   }
   let check = new_box(self.task_id, self.agent_id)

@@ -174,6 +174,8 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(observation_id) +
       "|" +
       escape_field(plan_id)
+    MergeStrategySet(field, strategy) =>
+      "mstrategy|" + escape_field(field) + "|" + escape_field(strategy)
   }
 }
 
@@ -520,6 +522,17 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for field in sorted_keys(self.merge_strategies) {
+    match self.merge_strategies.get(field) {
+      Some(value) =>
+        output = output +
+          "|mstrategy|" +
+          escape_field(field) +
+          "|" +
+          escape_field(value)
+      None => ()
+    }
+  }
   output
 }
 
@@ -739,6 +752,12 @@ fn event_json(event : Event) -> String {
       json_escape(observation_id) +
       "\",\"planId\":\"" +
       json_escape(plan_id) +
+      "\""
+    MergeStrategySet(field, strategy) =>
+      ",\"kind\":\"merge-strategy\",\"field\":\"" +
+      json_escape(field) +
+      "\",\"strategy\":\"" +
+      json_escape(strategy) +
       "\""
   }
   head + body + "}"

@@ -284,7 +284,26 @@ fn Box::field_views(self : Box, task_id : String) -> Array[FieldView] {
       entries.sort_by(fn(a, b) { a.0.compare(b.0) })
       for entry in entries {
         let (field, state) = entry
-        views.push({ field, value: state.value, event_id: state.event_id, })
+        let is_multi = match self.merge_strategies.get(field) {
+          Some(strategy) => strategy == "mvr" || strategy == "or-set"
+          None => false
+        }
+        if is_multi {
+          let candidates = self.candidates_for_field(field)
+          if candidates.is_empty() {
+            views.push({ field, value: state.value, event_id: state.event_id, })
+          } else {
+            for candidate in candidates {
+              views.push({
+                field,
+                value: candidate.value,
+                event_id: candidate.event_id,
+              })
+            }
+          }
+        } else {
+          views.push({ field, value: state.value, event_id: state.event_id, })
+        }
       }
     }
     None => ()

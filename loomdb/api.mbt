@@ -208,6 +208,13 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 12]),
       ),
     )
+  } else if tag == "mstrategy" && tokens.length() >= offset + 3 {
+    Some(
+      MergeStrategySet(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
   } else {
     None
   }
@@ -462,6 +469,18 @@ fn Box::export_base_text(self : Box) -> String {
       None => ()
     }
   }
+  for field in sorted_keys(base.merge_strategies) {
+    match base.merge_strategies.get(field) {
+      Some(value) =>
+        output = output +
+          "bmstrategy|" +
+          escape_field(field) +
+          "|" +
+          escape_field(value) +
+          "\n"
+      None => ()
+    }
+  }
   output
 }
 
@@ -575,6 +594,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         policies: Map([]),
         actions: Map([]),
         action_ids: [],
+        merge_strategies: Map([]),
         dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
@@ -814,6 +834,19 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         plan_id: unescape_field(tokens[12]),
       })
       base.action_ids.push(id)
+    } else if tokens[0] == "bmstrategy" {
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let field = unescape_field(tokens[1])
+      if base.merge_strategies.contains(field) {
+        return Err(ImportFailed)
+      }
+      base.merge_strategies.set(field, unescape_field(tokens[2]))
     } else {
       return Err(ImportFailed)
     }

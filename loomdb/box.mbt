@@ -89,6 +89,7 @@ struct BoxBase {
   policies : Map[String, PolicyState]
   actions : Map[String, ActionState]
   action_ids : Array[String]
+  merge_strategies : Map[String, String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -113,6 +114,7 @@ pub struct Box {
   policies : Map[String, PolicyState]
   actions : Map[String, ActionState]
   action_ids : Array[String]
+  merge_strategies : Map[String, String]
   dependencies : Map[String, DependencyState]
 }
 
@@ -152,6 +154,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     policies: Map([]),
     actions: Map([]),
     action_ids: [],
+    merge_strategies: Map([]),
     dependencies: Map([]),
   }
 }
@@ -333,6 +336,18 @@ fn copy_actions(source : Map[String, ActionState]) -> Map[String, ActionState] {
 }
 
 ///|
+fn copy_strategies(source : Map[String, String]) -> Map[String, String] {
+  let result : Map[String, String] = Map([])
+  for field in source.keys() {
+    match source.get(field) {
+      Some(value) => result.set(field, value)
+      None => ()
+    }
+  }
+  result
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
@@ -349,6 +364,7 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     policies: copy_policies(self.policies),
     actions: copy_actions(self.actions),
     action_ids: self.action_ids.copy(),
+    merge_strategies: copy_strategies(self.merge_strategies),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -420,6 +436,7 @@ fn BoxBase::fork(
     policies,
     actions: copy_actions(self.actions),
     action_ids: self.action_ids.copy(),
+    merge_strategies: copy_strategies(self.merge_strategies),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -449,6 +466,7 @@ fn Box::rebuild(self : Box) -> Unit {
   self.policies.clear()
   self.actions.clear()
   self.action_ids.clear()
+  self.merge_strategies.clear()
   self.dependencies.clear()
   match self.base {
     Some(base) => {
@@ -536,6 +554,12 @@ fn Box::rebuild(self : Box) -> Unit {
           None => ()
         }
       }
+      for field in base.merge_strategies.keys() {
+        match base.merge_strategies.get(field) {
+          Some(value) => self.merge_strategies.set(field, value)
+          None => ()
+        }
+      }
       for id in base.action_ids {
         match base.actions.get(id) {
           Some(value) =>
@@ -611,7 +635,23 @@ fn Box::rebuild(self : Box) -> Unit {
           let inner : Map[String, FieldState] = Map([])
           inner
         })
-        fields.set(field, { value, event_id: event.id, })
+        let is_counter = match self.merge_strategies.get(field) {
+          Some(strategy) => strategy == "counter"
+          None => false
+        }
+        if is_counter {
+          let previous = match fields.get(field) {
+            Some(state) => parse_int(state.value).unwrap_or(0)
+            None => 0
+          }
+          let increment = parse_int(value).unwrap_or(0)
+          fields.set(field, {
+            value: (previous + increment).to_string(),
+            event_id: event.id,
+          })
+        } else {
+          fields.set(field, { value, event_id: event.id, })
+        }
       }
       DecisionAdded(id, question, choice, rationale, supersedes) => {
         if !self.decisions.contains(id) {
@@ -688,6 +728,8 @@ fn Box::rebuild(self : Box) -> Unit {
           plan_id,
         })
       }
+      MergeStrategySet(field, strategy) =>
+        self.merge_strategies.set(field, strategy)
     }
   }
   for link in dependency_links {
@@ -1288,6 +1330,8 @@ fn valid_event(event : Event) -> Bool {
       !content_hash.is_blank()
     PolicySet(scope, key, value, _) =>
       !scope.is_blank() && !key.is_blank() && !value.is_blank()
+    MergeStrategySet(field, strategy) =>
+      !field.is_blank() && !strategy.is_blank()
     ActionStateSet(
       id,
       key,

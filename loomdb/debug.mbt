@@ -12,6 +12,7 @@ fn timeline_kind_name(kind : EventKind) -> String {
     ArtifactAdded(_, _, _, _) => "artifact"
     PolicySet(_, _, _, _) => "policy"
     ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
+    MergeStrategySet(_, _) => "merge-strategy"
   }
 }
 
@@ -42,6 +43,8 @@ fn timeline_summary(kind : EventKind) -> String {
       (if enabled { " on" } else { " off" })
     ActionStateSet(id, _, description, _, _, _, _, _, _, status, _, _) =>
       "action " + id + ": " + description + " [" + status + "]"
+    MergeStrategySet(field, strategy) =>
+      "merge strategy " + field + "=" + strategy
   }
 }
 

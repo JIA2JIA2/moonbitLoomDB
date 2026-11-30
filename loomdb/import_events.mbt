@@ -327,6 +327,16 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       action_id, key, description, priority, depends, requires_approval, retry_delay,
       retry_max, attempts, status, observation_id, plan_id,
     )
+  } else if kind_name == "merge-strategy" {
+    let field = match text_field(fields, "field") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let strategy = match text_field(fields, "strategy") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    MergeStrategySet(field, strategy)
   } else {
     return Err(ImportFailed)
   }

@@ -24,6 +24,7 @@ pub(all) enum EventKind {
     String,
     String,
   )
+  MergeStrategySet(String, String)
 }
 
 ///|
@@ -81,6 +82,8 @@ pub(all) enum LoomError {
   InvalidActionState
   InvalidRetryPolicy
   EmptyGoal
+  InvalidMergeStrategy
+  InvalidIncrement
 }
 
 ///|
@@ -131,6 +134,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidActionState => "E_INVALID_ACTION_STATE"
     InvalidRetryPolicy => "E_INVALID_RETRY_POLICY"
     EmptyGoal => "E_EMPTY_GOAL"
+    InvalidMergeStrategy => "E_INVALID_MERGE_STRATEGY"
+    InvalidIncrement => "E_INVALID_INCREMENT"
   }
 }
 
@@ -391,6 +396,39 @@ pub(all) struct MergeReport {
   added : Int32
   duplicates : Int32
   state_hash : String
+}
+
+///|
+pub(all) struct VersionEntry {
+  agent : String
+  clock : Int32
+}
+
+///|
+pub(all) struct ConflictEntry {
+  kind : String
+  key : String
+  old_value : String
+  new_value : String
+  old_event_id : String
+  new_event_id : String
+}
+
+///|
+pub(all) struct CandidateView {
+  field : String
+  value : String
+  event_id : String
+  author : String
+  clock : Int32
+}
+
+///|
+pub(all) struct EventPack {
+  content : String
+  hash : String
+  original_size : Int32
+  packed_size : Int32
 }
 
 ///|
