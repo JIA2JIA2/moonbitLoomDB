@@ -362,3 +362,67 @@ test "store fork registers active box and inherits template" {
   let context = expect(forked.context("agent:a", "issue-43"))
   assert_eq(context.facts.length(), 1)
 }
+
+///|
+test "export events produces one jsonl line per event" {
+  let store = @loomdb.new_store()
+  let box = expect(store.create_box("issue-42", agent_id="agent:a"))
+  for i in 0..<4 {
+    let _ = expect(box.put_fact("repo", "field" + i.to_string(), "value"))
+  }
+  let _ = expect(box.set_task("issue-42", "status", "blocked"))
+  let _ = expect(box.add_decision("q1", "c1", "r1"))
+  let _ = expect(box.add_decision("q2", "c2", "r2"))
+  for i in 0..<5 {
+    let _ = expect(
+      box.add_observation(
+        "tool",
+        "failed",
+        "summary" + i.to_string(),
+        "issue-42",
+      ),
+    )
+  }
+  assert_eq(box.event_count(), 12)
+  let jsonl = box.export_events_jsonl()
+  let lines : Array[String] = []
+  for line in jsonl.split("\n") {
+    let text = line.to_owned()
+    if !text.is_empty() {
+      lines.push(text)
+    }
+  }
+  assert_eq(lines.length(), 12)
+  for line in lines {
+    let _ = @json.parse(line)
+  }
+  assert_true(lines[0].has_prefix("{\"id\":\""))
+  assert_true(lines[0].has_suffix("}"))
+  assert_true(lines[0].contains("\"kind\":\"fact\""))
+  let exported = expect(store.export_events("issue-42"))
+  assert_eq(exported, jsonl)
+  let missing = store.export_events("issue-404").unwrap_err()
+  assert_eq(missing.code(), "E_TASK_NOT_FOUND")
+}
+
+///|
+test "export events escapes json strings" {
+  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(box.add_decision("q \"quoted\"", "line\nbreak", "back\\slash"))
+  let jsonl = box.export_events_jsonl()
+  assert_true(jsonl.contains("\\\"quoted\\\""))
+  assert_true(jsonl.contains("line\\nbreak"))
+  assert_true(jsonl.contains("back\\\\slash"))
+  let _ = @json.parse(jsonl)
+}
+
+///|
+test "exported events are deterministic across merges" {
+  let a = expect(@loomdb.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo", "buildTool", "pnpm"))
+  let b = expect(@loomdb.create_box("issue-42", agent_id="agent:b"))
+  let _ = expect(b.set_task("issue-42", "status", "blocked"))
+  let ab = expect(@loomdb.merge_to_box(a, b))
+  let ba = expect(@loomdb.merge_to_box(b, a))
+  assert_eq(ab.export_events_jsonl(), ba.export_events_jsonl())
+}

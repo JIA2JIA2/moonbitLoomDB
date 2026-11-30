@@ -242,3 +242,107 @@ pub fn Box::state_hash(self : Box) -> String {
     "sha256:" + sha256_hex(self.canonical())
   }
 }
+
+///|
+fn hex_digit(value : Int32) -> Char {
+  let code = if value < 10 {
+    '0'.to_int() + value
+  } else {
+    'a'.to_int() + value - 10
+  }
+  match code.to_char() {
+    Some(char) => char
+    None => '0'
+  }
+}
+
+///|
+fn json_escape(value : String) -> String {
+  let mut output = ""
+  for char in value {
+    match char {
+      '"' => output = output + "\\\""
+      '\\' => output = output + "\\\\"
+      '\n' => output = output + "\\n"
+      '\r' => output = output + "\\r"
+      '\t' => output = output + "\\t"
+      _ =>
+        if char.to_int() < 0x20 {
+          output = output +
+            "\\u00" +
+            hex_digit(char.to_int() >> 4).to_string() +
+            hex_digit(char.to_int() & 0xF).to_string()
+        } else {
+          output = output + char.to_string()
+        }
+    }
+  }
+  output
+}
+
+///|
+fn event_json(event : Event) -> String {
+  let head = "{\"id\":\"" +
+    json_escape(event.id) +
+    "\",\"author\":\"" +
+    json_escape(event.author) +
+    "\",\"clock\":" +
+    event.clock.to_string()
+  let body = match event.kind {
+    FactSet(subject, predicate, object) =>
+      ",\"kind\":\"fact\",\"subject\":\"" +
+      json_escape(subject) +
+      "\",\"predicate\":\"" +
+      json_escape(predicate) +
+      "\",\"object\":\"" +
+      json_escape(object) +
+      "\""
+    TaskFieldSet(task_id, field, value) =>
+      ",\"kind\":\"task\",\"taskId\":\"" +
+      json_escape(task_id) +
+      "\",\"field\":\"" +
+      json_escape(field) +
+      "\",\"value\":\"" +
+      json_escape(value) +
+      "\""
+    DecisionAdded(id, question, choice, rationale, supersedes) => {
+      let previous = match supersedes {
+        Some(value) => ",\"supersedes\":\"" + json_escape(value) + "\""
+        None => ""
+      }
+      ",\"kind\":\"decision\",\"decisionId\":\"" +
+      json_escape(id) +
+      "\",\"question\":\"" +
+      json_escape(question) +
+      "\",\"choice\":\"" +
+      json_escape(choice) +
+      "\",\"rationale\":\"" +
+      json_escape(rationale) +
+      "\"" +
+      previous
+    }
+    ObservationAdded(id, tool, status, summary, task_id) =>
+      ",\"kind\":\"observation\",\"observationId\":\"" +
+      json_escape(id) +
+      "\",\"tool\":\"" +
+      json_escape(tool) +
+      "\",\"status\":\"" +
+      json_escape(status) +
+      "\",\"summary\":\"" +
+      json_escape(summary) +
+      "\",\"taskId\":\"" +
+      json_escape(task_id) +
+      "\""
+  }
+  head + body + "}"
+}
+
+///|
+pub fn Box::export_events_jsonl(self : Box) -> String {
+  let ordered = sorted_events(self.events)
+  let mut output = ""
+  for event in ordered {
+    output = output + event_json(event) + "\n"
+  }
+  output
+}

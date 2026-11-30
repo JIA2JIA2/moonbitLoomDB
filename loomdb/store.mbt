@@ -151,3 +151,14 @@ pub fn Store::export_box(
     None => Err(TaskNotFound)
   }
 }
+
+///|
+pub fn Store::export_events(
+  self : Store,
+  task_id : String,
+) -> Result[String, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.export_events_jsonl())
+    None => Err(TaskNotFound)
+  }
+}

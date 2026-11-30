@@ -47,6 +47,7 @@ pub fn Box::clock(Self) -> Int32
 pub fn Box::context(Self, String, String) -> Result[ContextPack, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
+pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
@@ -191,6 +192,7 @@ pub fn Store::box_count(Self) -> Int32
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
+pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::has_box(Self, String) -> Bool
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
