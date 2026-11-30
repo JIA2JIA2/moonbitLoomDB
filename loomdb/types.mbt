@@ -9,6 +9,7 @@ pub(all) enum EventKind {
   DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String, String?)
   ArtifactAdded(String, String, String, String)
+  PolicySet(String, String, String, Bool)
 }
 
 ///|
@@ -53,6 +54,9 @@ pub(all) enum LoomError {
   EmptyArtifactName
   EmptyArtifactUri
   EmptyContentHash
+  EmptyPolicyKey
+  EmptyPolicyValue
+  EmptyPolicyScope
 }
 
 ///|
@@ -90,6 +94,9 @@ pub fn LoomError::code(self : LoomError) -> String {
     EmptyArtifactName => "E_EMPTY_ARTIFACT_NAME"
     EmptyArtifactUri => "E_EMPTY_ARTIFACT_URI"
     EmptyContentHash => "E_EMPTY_CONTENT_HASH"
+    EmptyPolicyKey => "E_EMPTY_POLICY_KEY"
+    EmptyPolicyValue => "E_EMPTY_POLICY_VALUE"
+    EmptyPolicyScope => "E_EMPTY_POLICY_SCOPE"
   }
 }
 
@@ -206,6 +213,14 @@ pub(all) struct ArtifactView {
 }
 
 ///|
+pub(all) struct PolicyView {
+  scope : String
+  key : String
+  value : String
+  enabled : Bool
+}
+
+///|
 pub(all) struct ContextPack {
   agent_id : String
   task_id : String
@@ -223,6 +238,7 @@ pub(all) struct ContextPack {
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
   artifacts : Array[ArtifactView]
+  policies : Array[PolicyView]
   blocked_reasons : Array[String]
 }
 

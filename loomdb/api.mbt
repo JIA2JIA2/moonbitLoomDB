@@ -170,6 +170,15 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 4]),
       ),
     )
+  } else if tag == "policy" && tokens.length() >= offset + 5 {
+    Some(
+      PolicySet(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+        unescape_field(tokens[offset + 3]),
+        tokens[offset + 4] == "1",
+      ),
+    )
   } else {
     None
   }
@@ -376,6 +385,22 @@ fn Box::export_base_text(self : Box) -> String {
       None => ()
     }
   }
+  for storage_key in sorted_keys(base.policies) {
+    match base.policies.get(storage_key) {
+      Some(value) =>
+        output = output +
+          "bpolicy|" +
+          escape_field(value.scope) +
+          "|" +
+          escape_field(value.key) +
+          "|" +
+          escape_field(value.value) +
+          "|" +
+          (if value.enabled { "1" } else { "0" }) +
+          "\n"
+      None => ()
+    }
+  }
   output
 }
 
@@ -486,6 +511,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         observation_ids: [],
         artifacts: Map([]),
         artifact_ids: [],
+        policies: Map([]),
         dependencies: Map([]),
       })
     } else if tokens[0] == "bfact" {
@@ -666,6 +692,26 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         content_hash: unescape_field(tokens[4]),
       })
       base.artifact_ids.push(id)
+    } else if tokens[0] == "bpolicy" {
+      if tokens.length() != 5 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let scope = unescape_field(tokens[1])
+      let key = unescape_field(tokens[2])
+      let storage_key = policy_storage_key(scope, key)
+      if base.policies.contains(storage_key) {
+        return Err(ImportFailed)
+      }
+      base.policies.set(storage_key, {
+        scope,
+        key,
+        value: unescape_field(tokens[3]),
+        enabled: tokens[4] == "1",
+      })
     } else {
       return Err(ImportFailed)
     }

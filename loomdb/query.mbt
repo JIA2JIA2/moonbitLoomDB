@@ -81,6 +81,38 @@ fn ArtifactState::view(self : ArtifactState) -> ArtifactView {
 }
 
 ///|
+fn PolicyState::view(self : PolicyState) -> PolicyView {
+  {
+    scope: self.scope,
+    key: self.key,
+    value: self.value,
+    enabled: self.enabled,
+  }
+}
+
+///|
+fn Box::policy_for(self : Box, task_id : String, key : String) -> PolicyState? {
+  let task_scope = "task:" + task_id
+  match self.policies.get(policy_storage_key(task_scope, key)) {
+    Some(policy) => return Some(policy)
+    None => ()
+  }
+  self.policies.get(policy_storage_key("box", key))
+}
+
+///|
+pub fn Box::list_policies(self : Box) -> Array[PolicyView] {
+  let views : Array[PolicyView] = []
+  for storage_key in sorted_keys(self.policies) {
+    match self.policies.get(storage_key) {
+      Some(policy) => views.push(policy.view())
+      None => ()
+    }
+  }
+  views
+}
+
+///|
 fn FactState::valid_at(self : FactState, as_of : String) -> Bool {
   let after_start = match self.valid_from {
     Some(value) => value <= as_of
@@ -317,6 +349,7 @@ pub fn Box::context(
     decisions: self.decision_views(),
     observations,
     artifacts: self.artifact_views(),
+    policies: self.list_policies(),
     blocked_reasons: reasons,
   })
 }
@@ -533,6 +566,13 @@ pub fn Box::next(
   }
   let actions : Array[Action] = []
   let status = self.status_of(task_id)
+  let only_blocked = match self.policy_for(task_id, "next") {
+    Some(policy) => policy.enabled && policy.value == "only_blocked"
+    None => false
+  }
+  if only_blocked && status != "blocked" {
+    return Ok([])
+  }
   if status == "blocked" {
     let mut failure = ""
     for observation in self.observation_views(task_id) {

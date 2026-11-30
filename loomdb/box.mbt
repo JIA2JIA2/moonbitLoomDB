@@ -45,6 +45,14 @@ struct ArtifactState {
 }
 
 ///|
+struct PolicyState {
+  scope : String
+  key : String
+  value : String
+  enabled : Bool
+}
+
+///|
 struct DependencyState {
   event_id : String
 }
@@ -62,6 +70,7 @@ struct BoxBase {
   observation_ids : Array[String]
   artifacts : Map[String, ArtifactState]
   artifact_ids : Array[String]
+  policies : Map[String, PolicyState]
   dependencies : Map[String, DependencyState]
 }
 
@@ -83,6 +92,7 @@ pub struct Box {
   observation_ids : Array[String]
   artifacts : Map[String, ArtifactState]
   artifact_ids : Array[String]
+  policies : Map[String, PolicyState]
   dependencies : Map[String, DependencyState]
 }
 
@@ -119,6 +129,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     observation_ids: [],
     artifacts: Map([]),
     artifact_ids: [],
+    policies: Map([]),
     dependencies: Map([]),
   }
 }
@@ -251,6 +262,29 @@ fn copy_artifacts(
 }
 
 ///|
+fn policy_storage_key(scope : String, key : String) -> String {
+  scope + "\u{1f}" + key
+}
+
+///|
+fn copy_policies(source : Map[String, PolicyState]) -> Map[String, PolicyState] {
+  let result : Map[String, PolicyState] = Map([])
+  for storage_key in source.keys() {
+    match source.get(storage_key) {
+      Some(value) =>
+        result.set(storage_key, {
+          scope: value.scope,
+          key: value.key,
+          value: value.value,
+          enabled: value.enabled,
+        })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
@@ -264,6 +298,7 @@ fn BoxBase::copy(self : BoxBase) -> BoxBase {
     observation_ids: self.observation_ids.copy(),
     artifacts: copy_artifacts(self.artifacts),
     artifact_ids: self.artifact_ids.copy(),
+    policies: copy_policies(self.policies),
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -279,6 +314,25 @@ fn BoxBase::fork(
     let key = if task_id == old_task_id { new_task_id } else { task_id }
     match self.tasks.get(task_id) {
       Some(fields) => tasks.set(key, copy_fields(fields))
+      None => ()
+    }
+  }
+  let policies : Map[String, PolicyState] = Map([])
+  for storage_key in self.policies.keys() {
+    match self.policies.get(storage_key) {
+      Some(value) => {
+        let scope = if value.scope == "task:" + old_task_id {
+          "task:" + new_task_id
+        } else {
+          value.scope
+        }
+        policies.set(policy_storage_key(scope, value.key), {
+          scope,
+          key: value.key,
+          value: value.value,
+          enabled: value.enabled,
+        })
+      }
       None => ()
     }
   }
@@ -313,6 +367,7 @@ fn BoxBase::fork(
     observation_ids: self.observation_ids.copy(),
     artifacts: copy_artifacts(self.artifacts),
     artifact_ids: self.artifact_ids.copy(),
+    policies,
     dependencies: copy_dependencies(self.dependencies),
   }
 }
@@ -327,6 +382,7 @@ fn Box::rebuild(self : Box) -> Unit {
   self.observation_ids.clear()
   self.artifacts.clear()
   self.artifact_ids.clear()
+  self.policies.clear()
   self.dependencies.clear()
   match self.base {
     Some(base) => {
@@ -401,6 +457,18 @@ fn Box::rebuild(self : Box) -> Unit {
           None => ()
         }
         self.artifact_ids.push(id)
+      }
+      for storage_key in base.policies.keys() {
+        match base.policies.get(storage_key) {
+          Some(value) =>
+            self.policies.set(storage_key, {
+              scope: value.scope,
+              key: value.key,
+              value: value.value,
+              enabled: value.enabled,
+            })
+          None => ()
+        }
       }
     }
     None => ()
@@ -494,6 +562,13 @@ fn Box::rebuild(self : Box) -> Unit {
           }
           self.artifacts.set(id, { id, name, uri, content_hash, })
         }
+      PolicySet(scope, key, value, enabled) =>
+        self.policies.set(policy_storage_key(scope, key), {
+          scope,
+          key,
+          value,
+          enabled,
+        })
     }
   }
   for link in dependency_links {
@@ -1027,6 +1102,38 @@ pub fn Box::add_artifact(
 }
 
 ///|
+pub fn Box::set_policy(
+  self : Box,
+  key : String,
+  value : String,
+  enabled : Bool,
+  scope? : String,
+) -> Result[Event, LoomError] {
+  let effective_scope = scope.unwrap_or("box")
+  if effective_scope.is_blank() {
+    return Err(EmptyPolicyScope)
+  }
+  if key.is_blank() {
+    return Err(EmptyPolicyKey)
+  }
+  if value.is_blank() {
+    return Err(EmptyPolicyValue)
+  }
+  Ok(self.append(PolicySet(effective_scope, key, value, enabled)))
+}
+
+///|
+pub fn Box::disable_policy(
+  self : Box,
+  key : String,
+  value : String,
+  scope? : String,
+) -> Result[Event, LoomError] {
+  let effective_scope = scope.unwrap_or("box")
+  self.set_policy(key, value, false, scope=effective_scope)
+}
+
+///|
 fn valid_event(event : Event) -> Bool {
   let kind_valid = match event.kind {
     FactSet(
@@ -1060,6 +1167,8 @@ fn valid_event(event : Event) -> Bool {
       !name.is_blank() &&
       !uri.is_blank() &&
       !content_hash.is_blank()
+    PolicySet(scope, key, value, _) =>
+      !scope.is_blank() && !key.is_blank() && !value.is_blank()
     _ => true
   }
   !event.author.is_blank() &&
@@ -1128,7 +1237,11 @@ fn Box::find_event(self : Box, event_id : String) -> Event? {
 }
 
 ///|
-fn rewrite_event_for_task(event : Event, new_task_id : String) -> Event {
+fn rewrite_event_for_task(
+  event : Event,
+  old_task_id : String,
+  new_task_id : String,
+) -> Event {
   let kind = match event.kind {
     TaskFieldSet(_, field, value) => TaskFieldSet(new_task_id, field, value)
     ObservationAdded(id, tool, status, summary, _, output_ref) =>
@@ -1136,6 +1249,17 @@ fn rewrite_event_for_task(event : Event, new_task_id : String) -> Event {
     DependencyAdded(_, dependency) => DependencyAdded(new_task_id, dependency)
     DependencyRemoved(_, dependency) =>
       DependencyRemoved(new_task_id, dependency)
+    PolicySet(scope, key, value, enabled) =>
+      PolicySet(
+        if scope == "task:" + old_task_id {
+          "task:" + new_task_id
+        } else {
+          scope
+        },
+        key,
+        value,
+        enabled,
+      )
     _ => event.kind
   }
   { id: event.id, author: event.author, clock: event.clock, kind, }
@@ -1168,7 +1292,7 @@ pub fn Box::fork(
   }
   let copied : Array[Event] = []
   for event in self.events {
-    copied.push(rewrite_event_for_task(event, new_task_id))
+    copied.push(rewrite_event_for_task(event, self.task_id, new_task_id))
   }
   forked.events = copied
   forked.rebuild()

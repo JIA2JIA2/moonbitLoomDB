@@ -127,6 +127,15 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(uri) +
       "|" +
       escape_field(content_hash)
+    PolicySet(scope, key, value, enabled) =>
+      "policy|" +
+      escape_field(scope) +
+      "|" +
+      escape_field(key) +
+      "|" +
+      escape_field(value) +
+      "|" +
+      (if enabled { "1" } else { "0" })
   }
 }
 
@@ -427,6 +436,21 @@ fn Box::canonical(self : Box) -> String {
       None => ()
     }
   }
+  for storage_key in sorted_keys(self.policies) {
+    match self.policies.get(storage_key) {
+      Some(value) =>
+        output = output +
+          "|policy|" +
+          escape_field(value.scope) +
+          "|" +
+          escape_field(value.key) +
+          "|" +
+          escape_field(value.value) +
+          "|" +
+          (if value.enabled { "1" } else { "0" })
+      None => ()
+    }
+  }
   output
 }
 
@@ -599,6 +623,15 @@ fn event_json(event : Event) -> String {
       "\",\"contentHash\":\"" +
       json_escape(content_hash) +
       "\""
+    PolicySet(scope, key, value, enabled) =>
+      ",\"kind\":\"policy\",\"scope\":\"" +
+      json_escape(scope) +
+      "\",\"key\":\"" +
+      json_escape(key) +
+      "\",\"value\":\"" +
+      json_escape(value) +
+      "\",\"enabled\":" +
+      (if enabled { "true" } else { "false" })
   }
   head + body + "}"
 }

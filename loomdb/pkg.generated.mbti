@@ -67,6 +67,7 @@ pub struct Box {
   observation_ids : Array[String]
   artifacts : Map[String, ArtifactState]
   artifact_ids : Array[String]
+  policies : Map[String, PolicyState]
   dependencies : Map[String, DependencyState]
 }
 pub fn Box::add_artifact(Self, String, String, String) -> Result[Event, LoomError]
@@ -83,6 +84,7 @@ pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Re
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::dependencies(Self) -> Array[String]
+pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::export_events_jsonl(Self) -> String
@@ -91,6 +93,7 @@ pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::list_decisions(Self) -> Array[DecisionView]
+pub fn Box::list_policies(Self) -> Array[PolicyView]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
@@ -98,6 +101,7 @@ pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_t
 pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
+pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
@@ -168,6 +172,7 @@ pub(all) struct ContextPack {
   decisions : Array[DecisionView]
   observations : Array[ObservationView]
   artifacts : Array[ArtifactView]
+  policies : Array[PolicyView]
   blocked_reasons : Array[String]
 }
 
@@ -218,6 +223,7 @@ pub(all) enum EventKind {
   DecisionDepends(String, String)
   ObservationAdded(String, String, String, String, String, String?)
   ArtifactAdded(String, String, String, String)
+  PolicySet(String, String, String, Bool)
 }
 
 pub(all) struct Explanation {
@@ -310,6 +316,9 @@ pub(all) enum LoomError {
   EmptyArtifactName
   EmptyArtifactUri
   EmptyContentHash
+  EmptyPolicyKey
+  EmptyPolicyValue
+  EmptyPolicyScope
 }
 pub fn LoomError::code(Self) -> String
 
@@ -336,6 +345,15 @@ pub(all) struct ObservationView {
   summary : String
   task_id : String
   output_ref : String?
+}
+
+type PolicyState
+
+pub(all) struct PolicyView {
+  scope : String
+  key : String
+  value : String
+  enabled : Bool
 }
 
 pub(all) struct StaleDecision {
@@ -371,6 +389,7 @@ pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::decision_history(Self, String, String) -> Result[Array[DecisionView], LoomError]
 pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
+pub fn Store::disable_policy(Self, String, String, String, scope? : String) -> Result[Event, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]
 pub fn Store::export_events(Self, String) -> Result[String, LoomError]
 pub fn Store::fork_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
@@ -383,10 +402,12 @@ pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::list_decisions(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
+pub fn Store::policies(Self, String) -> Result[Array[PolicyView], LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Store::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]
+pub fn Store::set_policy(Self, String, String, String, Bool, scope? : String) -> Result[Event, LoomError]
 pub fn Store::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]

@@ -229,6 +229,25 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       None => return Err(ImportFailed)
     }
     ArtifactAdded(artifact_id, name, uri, content_hash)
+  } else if kind_name == "policy" {
+    let scope = match text_field(fields, "scope") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let key = match text_field(fields, "key") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let value = match text_field(fields, "value") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let enabled = match fields.get("enabled") {
+      Some(True) => true
+      Some(False) => false
+      _ => return Err(ImportFailed)
+    }
+    PolicySet(scope, key, value, enabled)
   } else {
     return Err(ImportFailed)
   }

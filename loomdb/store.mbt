@@ -260,6 +260,48 @@ pub fn Store::artifacts(
 }
 
 ///|
+pub fn Store::set_policy(
+  self : Store,
+  task_id : String,
+  key : String,
+  value : String,
+  enabled : Bool,
+  scope? : String,
+) -> Result[Event, LoomError] {
+  let effective_scope = scope.unwrap_or("box")
+  match self.boxes.get(task_id) {
+    Some(box) => box.set_policy(key, value, enabled, scope=effective_scope)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::disable_policy(
+  self : Store,
+  task_id : String,
+  key : String,
+  value : String,
+  scope? : String,
+) -> Result[Event, LoomError] {
+  let effective_scope = scope.unwrap_or("box")
+  match self.boxes.get(task_id) {
+    Some(box) => box.disable_policy(key, value, scope=effective_scope)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::policies(
+  self : Store,
+  task_id : String,
+) -> Result[Array[PolicyView], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.list_policies())
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_dep(
   self : Store,
   task_id : String,
