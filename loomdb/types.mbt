@@ -7,7 +7,7 @@ pub(all) enum EventKind {
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
   DecisionDepends(String, String)
-  ObservationAdded(String, String, String, String, String)
+  ObservationAdded(String, String, String, String, String, String?)
 }
 
 ///|
@@ -113,6 +113,7 @@ pub(all) struct Blocker {
   tool : String
   status : String
   summary : String
+  output_ref : String?
   reason : String
 }
 
@@ -177,6 +178,16 @@ pub(all) struct ObservationView {
   status : String
   summary : String
   task_id : String
+  output_ref : String?
+}
+
+///|
+pub(all) struct ObservationInput {
+  tool : String
+  status : String
+  summary : String
+  task_ref : String?
+  output_ref : String?
 }
 
 ///|

@@ -41,10 +41,10 @@ test "decision dependency appears in explanation chain" {
 test "decision can depend on observations and facts" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let observation = expect(
-    box.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    box.add_observation("pnpm test", "failed", "3 failed", task_id="issue-42"),
   )
   let observation_id = match observation.kind {
-    ObservationAdded(id, _, _, _, _) => id
+    ObservationAdded(id, _, _, _, _, _) => id
     _ => abort("expected observation event")
   }
   let _ = expect(box.set_task("issue-42", "status", "blocked"))

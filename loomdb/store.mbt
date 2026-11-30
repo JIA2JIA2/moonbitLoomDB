@@ -207,6 +207,34 @@ pub fn Store::stale_decisions(
 }
 
 ///|
+pub fn Store::add_observation(
+  self : Store,
+  task_id : String,
+  tool : String,
+  status : String,
+  summary : String,
+  output_ref? : String,
+) -> Result[Event, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) =>
+      box.add_observation(tool, status, summary, task_id~, output_ref?)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::add_observations(
+  self : Store,
+  task_id : String,
+  observations : Array[ObservationInput],
+) -> Result[Array[Event], LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.add_observations(observations)
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
 pub fn Store::add_dep(
   self : Store,
   task_id : String,

@@ -209,7 +209,8 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       Some(value) => value
       None => return Err(ImportFailed)
     }
-    ObservationAdded(observation_id, tool, status, summary, task_id)
+    let output_ref = text_field(fields, "outputRef")
+    ObservationAdded(observation_id, tool, status, summary, task_id, output_ref)
   } else {
     return Err(ImportFailed)
   }
@@ -226,7 +227,7 @@ fn infer_import_task_id(events : Array[Event]) -> Result[String, LoomError] {
   for event in events {
     let candidate : String? = match event.kind {
       TaskFieldSet(task_id, _, _) => Some(task_id)
-      ObservationAdded(_, _, _, _, task_id) => Some(task_id)
+      ObservationAdded(_, _, _, _, task_id, _) => Some(task_id)
       DependencyAdded(task_id, _) => Some(task_id)
       DependencyRemoved(task_id, _) => Some(task_id)
       _ => None
@@ -279,7 +280,7 @@ fn build_imported_box(
         if other != task_id {
           return Err(TaskMismatch)
         }
-      ObservationAdded(_, _, _, _, other) =>
+      ObservationAdded(_, _, _, _, other, _) =>
         if other != task_id {
           return Err(TaskMismatch)
         }

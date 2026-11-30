@@ -32,7 +32,10 @@ test "acceptance: two agents fix issue-42" {
   )
   let _ = expect(
     reviewer.add_observation(
-      "pnpm test", "failed", "pnpm test 失败，3 failed", "issue-42",
+      "pnpm test",
+      "failed",
+      "pnpm test 失败，3 failed",
+      task_id="issue-42",
     ),
   )
   let _ = expect(reviewer.set_task("issue-42", "status", "blocked"))
@@ -117,10 +120,10 @@ test "R-04 decisions keep history and expose current decision" {
 test "R-05 observations are append only" {
   let box = expect(@loomdb.create_box("issue-9", agent_id="agent:x"))
   let first = expect(
-    box.add_observation("pnpm test", "failed", "3 failed", "issue-9"),
+    box.add_observation("pnpm test", "failed", "3 failed", task_id="issue-9"),
   )
   let second = expect(
-    box.add_observation("pnpm test", "passed", "all passed", "issue-9"),
+    box.add_observation("pnpm test", "passed", "all passed", task_id="issue-9"),
   )
   assert_true(first.id != second.id)
   let context = expect(box.context("agent:x", "issue-9"))
@@ -162,7 +165,7 @@ test "N-03 merge is associative and idempotent" {
   let _ = expect(a.put_fact("repo:loom", "buildTool", "pnpm"))
   let b = expect(@loomdb.create_box("issue-12", agent_id="agent:b"))
   let _ = expect(
-    b.add_observation("pnpm test", "failed", "3 failed", "issue-12"),
+    b.add_observation("pnpm test", "failed", "3 failed", task_id="issue-12"),
   )
   let c = expect(@loomdb.create_box("issue-12", agent_id="agent:c"))
   let _ = expect(c.set_task("issue-12", "status", "blocked"))
@@ -311,7 +314,12 @@ test "fork inherits state and stays independent" {
     original.add_decision("下一步", "先补回归测试", "风险高"),
   )
   let _ = expect(
-    original.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    original.add_observation(
+      "pnpm test",
+      "failed",
+      "3 failed",
+      task_id="issue-42",
+    ),
   )
   let forked = expect(original.fork("issue-43"))
   assert_eq(forked.task_id(), "issue-43")
@@ -379,7 +387,7 @@ test "export events produces one jsonl line per event" {
         "tool",
         "failed",
         "summary" + i.to_string(),
-        "issue-42",
+        task_id="issue-42",
       ),
     )
   }

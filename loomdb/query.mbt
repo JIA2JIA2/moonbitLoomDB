@@ -14,8 +14,27 @@ fn Box::field_state(
 fn Box::status_of(self : Box, task_id : String) -> String {
   match self.field_state(task_id, "status") {
     Some(state) => state.value
-    None => "open"
+    None =>
+      if self.has_failed_observation(task_id) {
+        "blocked"
+      } else {
+        "open"
+      }
   }
+}
+
+///|
+fn Box::has_failed_observation(self : Box, task_id : String) -> Bool {
+  for id in self.observation_ids {
+    match self.observations.get(id) {
+      Some(observation) =>
+        if observation.task_id == task_id && failed_status(observation.status) {
+          return true
+        }
+      None => ()
+    }
+  }
+  false
 }
 
 ///|
@@ -32,6 +51,14 @@ fn DecisionState::view(self : DecisionState) -> DecisionView {
 }
 
 ///|
+fn observation_text(summary : String, output_ref : String?) -> String {
+  match output_ref {
+    Some(value) => summary + " (output: " + value + ")"
+    None => summary
+  }
+}
+
+///|
 fn ObservationState::view(self : ObservationState) -> ObservationView {
   {
     id: self.id,
@@ -39,6 +66,7 @@ fn ObservationState::view(self : ObservationState) -> ObservationView {
     status: self.status,
     summary: self.summary,
     task_id: self.task_id,
+    output_ref: self.output_ref,
   }
 }
 
@@ -172,6 +200,7 @@ fn Box::current_decision(self : Box) -> DecisionView? {
 ///|
 fn failed_status(status : String) -> Bool {
   status == "failed" ||
+  status == "fail" ||
   status == "failure" ||
   status == "error" ||
   status == "blocked"
@@ -361,7 +390,7 @@ pub fn Box::why(
           chain.push({
             kind: "observation",
             id: observation.id,
-            text: observation.summary,
+            text: observation_text(observation.summary, observation.output_ref),
             rationale: None,
           })
         }
@@ -454,6 +483,7 @@ pub fn Box::blockers(
         tool: observation.tool,
         status: observation.status,
         summary: observation.summary,
+        output_ref: observation.output_ref,
         reason: "observation:" + observation.id + " " + observation.status,
       })
     }

@@ -7,12 +7,15 @@ test "blockers returns the blocking observation" {
   }
   let observation = expect(
     box.add_observation(
-      "pnpm test", "failed", "pnpm test 失败，3 failed", "issue-42",
+      "pnpm test",
+      "failed",
+      "pnpm test 失败，3 failed",
+      task_id="issue-42",
     ),
   )
   let _ = expect(box.set_task("issue-42", "status", "blocked"))
   let observation_id = match observation.kind {
-    ObservationAdded(id, _, _, _, _) => id
+    ObservationAdded(id, _, _, _, _, _) => id
     _ => abort("expected observation event")
   }
   assert_eq(observation_id, "o23")
@@ -26,13 +29,15 @@ test "blockers returns the blocking observation" {
 }
 
 ///|
-test "blockers ignores failed observations unless the task is blocked" {
+test "failed observations block an unset task status until reopened" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(
-    box.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    box.add_observation("pnpm test", "failed", "3 failed", task_id="issue-42"),
   )
-  assert_eq(expect(box.blockers("issue-42")).length(), 0)
+  assert_eq(expect(box.context("agent:planner", "issue-42")).status, "blocked")
+  assert_eq(expect(box.blockers("issue-42")).length(), 1)
   let _ = expect(box.set_task("issue-42", "status", "open"))
+  assert_eq(expect(box.context("agent:planner", "issue-42")).status, "open")
   assert_eq(expect(box.blockers("issue-42")).length(), 0)
 }
 
@@ -41,12 +46,21 @@ test "blockers reports every failing observation" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(box.set_task("issue-42", "status", "blocked"))
   let _ = expect(
-    box.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    box.add_observation("pnpm test", "failed", "3 failed", task_id="issue-42"),
   )
-  let _ = expect(box.add_observation("tsc", "error", "type error", "issue-42"))
-  let _ = expect(box.add_observation("lint", "passed", "clean", "issue-42"))
   let _ = expect(
-    box.add_observation("deploy", "blocked", "permission denied", "issue-42"),
+    box.add_observation("tsc", "error", "type error", task_id="issue-42"),
+  )
+  let _ = expect(
+    box.add_observation("lint", "passed", "clean", task_id="issue-42"),
+  )
+  let _ = expect(
+    box.add_observation(
+      "deploy",
+      "blocked",
+      "permission denied",
+      task_id="issue-42",
+    ),
   )
   let blockers = expect(box.blockers("issue-42"))
   assert_eq(blockers.length(), 3)
@@ -60,7 +74,9 @@ test "blockers reports every failing observation" {
 test "blockers is empty for a blocked task without failing observations" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(box.set_task("issue-42", "status", "blocked"))
-  let _ = expect(box.add_observation("lint", "passed", "clean", "issue-42"))
+  let _ = expect(
+    box.add_observation("lint", "passed", "clean", task_id="issue-42"),
+  )
   assert_eq(expect(box.blockers("issue-42")).length(), 0)
 }
 
@@ -75,7 +91,10 @@ test "blockers merge across agents" {
   )
   let _ = expect(
     observation_box.add_observation(
-      "pnpm test", "failed", "3 failed", "issue-42",
+      "pnpm test",
+      "failed",
+      "3 failed",
+      task_id="issue-42",
     ),
   )
   let forward = expect(@loomdb.merge_to_box(state_box, observation_box))
@@ -94,7 +113,7 @@ test "blockers survive compaction snapshot and export" {
   let box = expect(store.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(box.set_task("issue-42", "status", "blocked"))
   let _ = expect(
-    box.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    box.add_observation("pnpm test", "failed", "3 failed", task_id="issue-42"),
   )
   let before_hash = box.state_hash()
   let snapshot = expect(store.snapshot("issue-42"))

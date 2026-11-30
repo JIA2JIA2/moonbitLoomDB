@@ -118,14 +118,19 @@ test "compact fork keeps rewritten task identity" {
   let _ = expect(full.put_fact("repo", "buildTool", "pnpm"))
   let _ = expect(full.set_task("issue-42", "status", "blocked"))
   let _ = expect(
-    full.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    full.add_observation("pnpm test", "failed", "3 failed", task_id="issue-42"),
   )
   let _ = expect(full.add_decision("next", "fix", "tests first"))
   let compacted = expect(@loomdb.create_box("issue-42", agent_id="agent:a"))
   let _ = expect(compacted.put_fact("repo", "buildTool", "pnpm"))
   let _ = expect(compacted.set_task("issue-42", "status", "blocked"))
   let _ = expect(
-    compacted.add_observation("pnpm test", "failed", "3 failed", "issue-42"),
+    compacted.add_observation(
+      "pnpm test",
+      "failed",
+      "3 failed",
+      task_id="issue-42",
+    ),
   )
   let _ = expect(compacted.add_decision("next", "fix", "tests first"))
   let _ = expect(compacted.compact())

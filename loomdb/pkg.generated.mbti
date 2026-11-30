@@ -37,6 +37,7 @@ pub(all) struct Blocker {
   tool : String
   status : String
   summary : String
+  output_ref : String?
   reason : String
 }
 
@@ -59,7 +60,8 @@ pub struct Box {
 }
 pub fn Box::add_decision(Self, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
-pub fn Box::add_observation(Self, String, String, String, String) -> Result[Event, LoomError]
+pub fn Box::add_observation(Self, String, String, String, task_id? : String, output_ref? : String) -> Result[Event, LoomError]
+pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
@@ -201,7 +203,7 @@ pub(all) enum EventKind {
   TaskFieldSet(String, String, String)
   DecisionAdded(String, String, String, String, String?)
   DecisionDepends(String, String)
-  ObservationAdded(String, String, String, String, String)
+  ObservationAdded(String, String, String, String, String, String?)
 }
 
 pub(all) struct Explanation {
@@ -300,6 +302,14 @@ pub(all) struct MergeReport {
   state_hash : String
 }
 
+pub(all) struct ObservationInput {
+  tool : String
+  status : String
+  summary : String
+  task_ref : String?
+  output_ref : String?
+}
+
 type ObservationState
 
 pub(all) struct ObservationView {
@@ -308,6 +318,7 @@ pub(all) struct ObservationView {
   status : String
   summary : String
   task_id : String
+  output_ref : String?
 }
 
 pub(all) struct StaleDecision {
@@ -329,6 +340,8 @@ pub struct Store {
 }
 pub fn Store::add_decision(Self, String, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Store::add_dep(Self, String, String) -> Result[Event, LoomError]
+pub fn Store::add_observation(Self, String, String, String, String, output_ref? : String) -> Result[Event, LoomError]
+pub fn Store::add_observations(Self, String, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Store::box(Self, String) -> Box?

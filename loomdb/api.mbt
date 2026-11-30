@@ -145,6 +145,12 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
       ),
     )
   } else if tag == "obs" && tokens.length() >= offset + 6 {
+    let output_ref = if tokens.length() >= offset + 7 &&
+      !tokens[offset + 6].is_blank() {
+      Some(unescape_field(tokens[offset + 6]))
+    } else {
+      None
+    }
     Some(
       ObservationAdded(
         unescape_field(tokens[offset + 1]),
@@ -152,6 +158,7 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 3]),
         unescape_field(tokens[offset + 4]),
         unescape_field(tokens[offset + 5]),
+        output_ref,
       ),
     )
   } else {
@@ -324,9 +331,8 @@ fn Box::export_base_text(self : Box) -> String {
   }
   for id in base.observation_ids {
     match base.observations.get(id) {
-      Some(value) =>
-        output = output +
-          "bobs|" +
+      Some(value) => {
+        let mut line = "bobs|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.tool) +
@@ -335,8 +341,13 @@ fn Box::export_base_text(self : Box) -> String {
           "|" +
           escape_field(value.summary) +
           "|" +
-          escape_field(value.task_id) +
-          "\n"
+          escape_field(value.task_id)
+        match value.output_ref {
+          Some(output_ref) => line = line + "|" + escape_field(output_ref)
+          None => ()
+        }
+        output = output + line + "\n"
+      }
       None => ()
     }
   }
@@ -584,7 +595,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         decision.depends_on.push(dependency)
       }
     } else if tokens[0] == "bobs" {
-      if tokens.length() != 6 {
+      if tokens.length() < 6 || tokens.length() > 7 {
         return Err(ImportFailed)
       }
       let base = match base_state {
@@ -595,12 +606,18 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       if base.observations.contains(id) {
         return Err(ImportFailed)
       }
+      let output_ref = if tokens.length() == 7 && !tokens[6].is_blank() {
+        Some(unescape_field(tokens[6]))
+      } else {
+        None
+      }
       base.observations.set(id, {
         id,
         tool: unescape_field(tokens[2]),
         status: unescape_field(tokens[3]),
         summary: unescape_field(tokens[4]),
         task_id: unescape_field(tokens[5]),
+        output_ref,
       })
       base.observation_ids.push(id)
     } else {

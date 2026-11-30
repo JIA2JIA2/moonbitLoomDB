@@ -13,7 +13,10 @@ test "pack box generates issue-42 loombox share file" {
   )
   let _ = expect(
     box.add_observation(
-      "pnpm test", "failed", "pnpm test 失败，3 failed", "issue-42",
+      "pnpm test",
+      "failed",
+      "pnpm test 失败，3 failed",
+      task_id="issue-42",
     ),
   )
   let pack = expect(store.pack_box("issue-42"))

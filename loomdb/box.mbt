@@ -33,6 +33,7 @@ struct ObservationState {
   status : String
   summary : String
   task_id : String
+  output_ref : String?
 }
 
 ///|
@@ -207,6 +208,7 @@ fn copy_observations(
           status: value.status,
           summary: value.summary,
           task_id: value.task_id,
+          output_ref: value.output_ref,
         })
       None => ()
     }
@@ -258,6 +260,7 @@ fn BoxBase::fork(
           } else {
             value.task_id
           },
+          output_ref: value.output_ref,
         })
       None => ()
     }
@@ -340,6 +343,7 @@ fn Box::rebuild(self : Box) -> Unit {
               status: value.status,
               summary: value.summary,
               task_id: value.task_id,
+              output_ref: value.output_ref,
             })
           None => ()
         }
@@ -417,11 +421,18 @@ fn Box::rebuild(self : Box) -> Unit {
       }
       DecisionDepends(decision_id, dependency) =>
         dependency_links.push((decision_id, dependency))
-      ObservationAdded(id, tool, status, summary, task_id) => {
+      ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
         if !self.observations.contains(id) {
           self.observation_ids.push(id)
         }
-        self.observations.set(id, { id, tool, status, summary, task_id, })
+        self.observations.set(id, {
+          id,
+          tool,
+          status,
+          summary,
+          task_id,
+          output_ref,
+        })
       }
     }
   }
@@ -834,14 +845,24 @@ pub fn Box::link_decision(
 }
 
 ///|
+fn normalized_output_ref(output_ref : String?) -> String? {
+  match output_ref {
+    Some(value) => if value.is_blank() { None } else { Some(value) }
+    None => None
+  }
+}
+
+///|
 pub fn Box::add_observation(
   self : Box,
   tool : String,
   status : String,
   summary : String,
-  task_id : String,
+  task_id? : String,
+  output_ref? : String,
 ) -> Result[Event, LoomError] {
-  if task_id != self.task_id {
+  let task = task_id.unwrap_or(self.task_id)
+  if task != self.task_id {
     return Err(TaskMismatch)
   }
   if tool.is_blank() {
@@ -855,7 +876,59 @@ pub fn Box::add_observation(
   }
   let next_clock = self.clock + 1
   let id = "o" + next_clock.to_string()
-  Ok(self.append(ObservationAdded(id, tool, status, summary, task_id)))
+  Ok(
+    self.append(
+      ObservationAdded(
+        id,
+        tool,
+        status,
+        summary,
+        task,
+        normalized_output_ref(output_ref),
+      ),
+    ),
+  )
+}
+
+///|
+pub fn Box::add_observations(
+  self : Box,
+  observations : Array[ObservationInput],
+) -> Result[Array[Event], LoomError] {
+  for observation in observations {
+    if observation.tool.is_blank() {
+      return Err(EmptyTool)
+    }
+    if observation.status.is_blank() {
+      return Err(EmptyStatus)
+    }
+    if observation.summary.is_blank() {
+      return Err(EmptySummary)
+    }
+    let task = observation.task_ref.unwrap_or(self.task_id)
+    if task != self.task_id {
+      return Err(TaskMismatch)
+    }
+  }
+  let events : Array[Event] = []
+  for observation in observations {
+    let task = observation.task_ref.unwrap_or(self.task_id)
+    let next_clock = self.clock + 1
+    let id = "o" + next_clock.to_string()
+    events.push(
+      self.append(
+        ObservationAdded(
+          id,
+          observation.tool,
+          observation.status,
+          observation.summary,
+          task,
+          normalized_output_ref(observation.output_ref),
+        ),
+      ),
+    )
+  }
+  Ok(events)
 }
 
 ///|
@@ -958,8 +1031,8 @@ fn Box::find_event(self : Box, event_id : String) -> Event? {
 fn rewrite_event_for_task(event : Event, new_task_id : String) -> Event {
   let kind = match event.kind {
     TaskFieldSet(_, field, value) => TaskFieldSet(new_task_id, field, value)
-    ObservationAdded(id, tool, status, summary, _) =>
-      ObservationAdded(id, tool, status, summary, new_task_id)
+    ObservationAdded(id, tool, status, summary, _, output_ref) =>
+      ObservationAdded(id, tool, status, summary, new_task_id, output_ref)
     DependencyAdded(_, dependency) => DependencyAdded(new_task_id, dependency)
     DependencyRemoved(_, dependency) =>
       DependencyRemoved(new_task_id, dependency)

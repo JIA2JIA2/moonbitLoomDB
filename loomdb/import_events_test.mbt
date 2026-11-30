@@ -22,7 +22,10 @@ test "import events jsonl rebuilds issue-42 with identical state hash" {
   )
   let _ = expect(
     box.add_observation(
-      "pnpm test", "failed", "pnpm test 失败，3 failed", "issue-42",
+      "pnpm test",
+      "failed",
+      "pnpm test 失败，3 failed",
+      task_id="issue-42",
     ),
   )
   let jsonl = box.export_events_jsonl()

@@ -72,7 +72,7 @@ fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
       return {
         kind: "observation",
         id: observation_id,
-        text: observation.summary,
+        text: observation_text(observation.summary, observation.output_ref),
         rationale: None,
       }
     None => ()

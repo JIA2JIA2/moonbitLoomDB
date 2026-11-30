@@ -101,17 +101,23 @@ fn encode_kind(kind : EventKind) -> String {
     }
     DecisionDepends(decision_id, dependency) =>
       "ddep|" + escape_field(decision_id) + "|" + escape_field(dependency)
-    ObservationAdded(id, tool, status, summary, task_id) =>
-      "obs|" +
-      escape_field(id) +
-      "|" +
-      escape_field(tool) +
-      "|" +
-      escape_field(status) +
-      "|" +
-      escape_field(summary) +
-      "|" +
-      escape_field(task_id)
+    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
+      let mut line = "obs|" +
+        escape_field(id) +
+        "|" +
+        escape_field(tool) +
+        "|" +
+        escape_field(status) +
+        "|" +
+        escape_field(summary) +
+        "|" +
+        escape_field(task_id)
+      match output_ref {
+        Some(value) => line = line + "|" + escape_field(value)
+        None => ()
+      }
+      line
+    }
   }
 }
 
@@ -377,9 +383,8 @@ fn Box::canonical(self : Box) -> String {
   }
   for id in self.observation_ids {
     match self.observations.get(id) {
-      Some(value) =>
-        output = output +
-          "|observation|" +
+      Some(value) => {
+        let mut line = "|observation|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.tool) +
@@ -389,6 +394,12 @@ fn Box::canonical(self : Box) -> String {
           escape_field(value.summary) +
           "|" +
           escape_field(value.task_id)
+        match value.output_ref {
+          Some(output_ref) => line = line + "|" + escape_field(output_ref)
+          None => ()
+        }
+        output = output + line
+      }
       None => ()
     }
   }
@@ -535,18 +546,25 @@ fn event_json(event : Event) -> String {
       "\",\"dependency\":\"" +
       json_escape(dependency) +
       "\""
-    ObservationAdded(id, tool, status, summary, task_id) =>
-      ",\"kind\":\"observation\",\"observationId\":\"" +
-      json_escape(id) +
-      "\",\"tool\":\"" +
-      json_escape(tool) +
-      "\",\"status\":\"" +
-      json_escape(status) +
-      "\",\"summary\":\"" +
-      json_escape(summary) +
-      "\",\"taskId\":\"" +
-      json_escape(task_id) +
-      "\""
+    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
+      let mut body = ",\"kind\":\"observation\",\"observationId\":\"" +
+        json_escape(id) +
+        "\",\"tool\":\"" +
+        json_escape(tool) +
+        "\",\"status\":\"" +
+        json_escape(status) +
+        "\",\"summary\":\"" +
+        json_escape(summary) +
+        "\",\"taskId\":\"" +
+        json_escape(task_id) +
+        "\""
+      match output_ref {
+        Some(value) =>
+          body = body + ",\"outputRef\":\"" + json_escape(value) + "\""
+        None => ()
+      }
+      body
+    }
   }
   head + body + "}"
 }
