@@ -54,6 +54,7 @@ pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String) -> Result[ContextPack, LoomError]
+pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::export_events_jsonl(Self) -> String
@@ -172,6 +173,15 @@ pub(all) struct ExplanationStep {
   text : String
 }
 
+pub(all) struct FactContradiction {
+  subject : String
+  predicate : String
+  event_ids : Array[String]
+  values : Array[String]
+  sources : Array[String?]
+  authors : Array[String]
+}
+
 pub(all) struct FactExplanation {
   subject : String
   predicate : String
@@ -260,6 +270,7 @@ pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
 pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]
+pub fn Store::contradictions(Self, String) -> Result[Array[FactContradiction], LoomError]
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]

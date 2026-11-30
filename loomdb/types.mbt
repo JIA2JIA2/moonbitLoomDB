@@ -91,6 +91,16 @@ pub(all) struct FactView {
 }
 
 ///|
+pub(all) struct FactContradiction {
+  subject : String
+  predicate : String
+  event_ids : Array[String]
+  values : Array[String]
+  sources : Array[String?]
+  authors : Array[String]
+}
+
+///|
 pub(all) struct FactExplanation {
   subject : String
   predicate : String
