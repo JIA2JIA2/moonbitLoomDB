@@ -130,6 +130,105 @@ pub fn create_templated_box(
 }
 
 ///|
+fn Box::export_base_text(self : Box) -> String {
+  let base = match self.base {
+    Some(value) => value
+    None => return ""
+  }
+  let mut output = "base|" +
+    base.events_dropped.to_string() +
+    "|" +
+    base.clock.to_string() +
+    "|" +
+    escape_field(base.last_event_id) +
+    "\n"
+  for key in sorted_keys(base.facts) {
+    match base.facts.get(key) {
+      Some(value) =>
+        output = output +
+          "bfact|" +
+          escape_field(key) +
+          "|" +
+          escape_field(value.object) +
+          "|" +
+          escape_field(value.event_id) +
+          "\n"
+      None => ()
+    }
+  }
+  for task_id in sorted_keys(base.tasks) {
+    match base.tasks.get(task_id) {
+      Some(fields) =>
+        for field in sorted_keys(fields) {
+          match fields.get(field) {
+            Some(value) =>
+              output = output +
+                "bfield|" +
+                escape_field(task_id) +
+                "|" +
+                escape_field(field) +
+                "|" +
+                escape_field(value.value) +
+                "|" +
+                escape_field(value.event_id) +
+                "\n"
+            None => ()
+          }
+        }
+      None => ()
+    }
+  }
+  for id in base.decision_ids {
+    match base.decisions.get(id) {
+      Some(value) => {
+        let supersedes = match value.supersedes {
+          Some(text) => escape_field(text)
+          None => ""
+        }
+        let superseded_by = match value.superseded_by {
+          Some(text) => escape_field(text)
+          None => ""
+        }
+        output = output +
+          "bdecision|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.question) +
+          "|" +
+          escape_field(value.choice) +
+          "|" +
+          escape_field(value.rationale) +
+          "|" +
+          supersedes +
+          "|" +
+          superseded_by +
+          "\n"
+      }
+      None => ()
+    }
+  }
+  for id in base.observation_ids {
+    match base.observations.get(id) {
+      Some(value) =>
+        output = output +
+          "bobs|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.tool) +
+          "|" +
+          escape_field(value.status) +
+          "|" +
+          escape_field(value.summary) +
+          "|" +
+          escape_field(value.task_id) +
+          "\n"
+      None => ()
+    }
+  }
+  output
+}
+
+///|
 pub fn Box::export_text(self : Box) -> String {
   let ordered = sorted_events(self.events)
   let mut output = "LOOMDB1\ntask|" + escape_field(self.task_id) + "\n"
@@ -137,6 +236,7 @@ pub fn Box::export_text(self : Box) -> String {
     Some(name) => output = output + "template|" + escape_field(name) + "\n"
     None => ()
   }
+  output = output + self.export_base_text()
   for event in ordered {
     output = output + "event|" + encode_event(event) + "\n"
   }
@@ -179,32 +279,144 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   }
   let events : Array[Event] = []
   let mut max_clock = 0
+  let mut base_state : BoxBase? = None
   for index in start..<lines.length() {
     let line = lines[index].to_owned()
     if line.is_blank() {
       continue
     }
     let tokens = split_tokens(line)
-    if tokens.length() < 5 || tokens[0] != "event" {
+    if tokens.length() < 1 {
       return Err(ImportFailed)
     }
-    let clock = match parse_int(tokens[1]) {
-      Some(value) => value
-      None => return Err(ImportFailed)
-    }
-    let author = unescape_field(tokens[2])
-    let id = unescape_field(tokens[3])
-    let kind = match decode_kind(tokens, 4) {
-      Some(value) => value
-      None => return Err(ImportFailed)
-    }
-    let event : Event = { id, author, clock, kind, }
-    if !valid_event(event) {
-      return Err(InvalidEvent)
-    }
-    events.push(event)
-    if clock > max_clock {
-      max_clock = clock
+    if tokens[0] == "event" {
+      if tokens.length() < 5 {
+        return Err(ImportFailed)
+      }
+      let clock = match parse_int(tokens[1]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let author = unescape_field(tokens[2])
+      let id = unescape_field(tokens[3])
+      let kind = match decode_kind(tokens, 4) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let event : Event = { id, author, clock, kind, }
+      if !valid_event(event) {
+        return Err(InvalidEvent)
+      }
+      events.push(event)
+      if clock > max_clock {
+        max_clock = clock
+      }
+    } else if tokens[0] == "base" {
+      if base_state is Some(_) || tokens.length() != 4 {
+        return Err(ImportFailed)
+      }
+      let dropped = match parse_int(tokens[1]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let clock = match parse_int(tokens[2]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      base_state = Some({
+        events_dropped: dropped,
+        last_event_id: unescape_field(tokens[3]),
+        clock,
+        facts: Map([]),
+        tasks: Map([]),
+        decisions: Map([]),
+        decision_ids: [],
+        observations: Map([]),
+        observation_ids: [],
+      })
+    } else if tokens[0] == "bfact" {
+      if tokens.length() != 4 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      base.facts.set(unescape_field(tokens[1]), {
+        object: unescape_field(tokens[2]),
+        event_id: unescape_field(tokens[3]),
+      })
+    } else if tokens[0] == "bfield" {
+      if tokens.length() != 5 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let task_id = unescape_field(tokens[1])
+      let field = unescape_field(tokens[2])
+      let fields = base.tasks.get_or_init(task_id, fn() {
+        let inner : Map[String, FieldState] = Map([])
+        inner
+      })
+      fields.set(field, {
+        value: unescape_field(tokens[3]),
+        event_id: unescape_field(tokens[4]),
+      })
+    } else if tokens[0] == "bdecision" {
+      if tokens.length() != 7 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let id = unescape_field(tokens[1])
+      if base.decisions.contains(id) {
+        return Err(ImportFailed)
+      }
+      let supersedes = if tokens[5].is_empty() {
+        None
+      } else {
+        Some(unescape_field(tokens[5]))
+      }
+      let superseded_by = if tokens[6].is_empty() {
+        None
+      } else {
+        Some(unescape_field(tokens[6]))
+      }
+      base.decisions.set(id, {
+        id,
+        question: unescape_field(tokens[2]),
+        choice: unescape_field(tokens[3]),
+        rationale: unescape_field(tokens[4]),
+        supersedes,
+        superseded_by,
+      })
+      base.decision_ids.push(id)
+    } else if tokens[0] == "bobs" {
+      if tokens.length() != 6 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let id = unescape_field(tokens[1])
+      if base.observations.contains(id) {
+        return Err(ImportFailed)
+      }
+      base.observations.set(id, {
+        id,
+        tool: unescape_field(tokens[2]),
+        status: unescape_field(tokens[3]),
+        summary: unescape_field(tokens[4]),
+        task_id: unescape_field(tokens[5]),
+      })
+      base.observation_ids.push(id)
+    } else {
+      return Err(ImportFailed)
     }
   }
   let box = new_box(task_id, agent_id)
@@ -214,6 +426,15 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
+    None => ()
+  }
+  match base_state {
+    Some(base) => {
+      box.base = Some(base)
+      if base.clock > max_clock {
+        max_clock = base.clock
+      }
+    }
     None => ()
   }
   box.events = events
@@ -238,6 +459,9 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if b.base is Some(_) {
+    return Err(CompactedSource)
+  }
   let merged = a.copy_box()
   match merged.merge_events(b.events) {
     Ok(_) => Ok(merged)
@@ -261,6 +485,12 @@ pub fn Box::at_event(self : Box, event_id : String) -> Result[Box, LoomError] {
     return Err(UnknownEvent)
   }
   let box = new_box(self.task_id, self.agent_id)
+  box.template = self.template
+  box.slots = self.slots.copy()
+  box.base = match self.base {
+    Some(base) => Some(base.copy())
+    None => None
+  }
   box.events = subset
   box.clock = subset[subset.length() - 1].clock
   box.rebuild()

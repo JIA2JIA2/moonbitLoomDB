@@ -225,18 +225,100 @@ fn sha256_hex(text : String) -> String {
 }
 
 ///|
+fn[V] sorted_keys(map : Map[String, V]) -> Array[String] {
+  let keys = Array::from_iter(map.keys())
+  keys.sort_by(fn(a, b) { a.compare(b) })
+  keys
+}
+
+///|
 fn Box::canonical(self : Box) -> String {
-  let ordered = sorted_events(self.events)
-  let mut output = "loomdb:v1|" + escape_field(self.task_id)
-  for event in ordered {
-    output = output + "|" + encode_event(event)
+  let mut output = "loomdb:state:v1|" + escape_field(self.task_id)
+  for key in sorted_keys(self.facts) {
+    match self.facts.get(key) {
+      Some(fact) =>
+        output = output +
+          "|fact|" +
+          escape_field(key) +
+          "|" +
+          escape_field(fact.object) +
+          "|" +
+          escape_field(fact.event_id)
+      None => ()
+    }
+  }
+  for task_id in sorted_keys(self.tasks) {
+    match self.tasks.get(task_id) {
+      Some(fields) =>
+        for field in sorted_keys(fields) {
+          match fields.get(field) {
+            Some(value) =>
+              output = output +
+                "|field|" +
+                escape_field(task_id) +
+                "|" +
+                escape_field(field) +
+                "|" +
+                escape_field(value.value) +
+                "|" +
+                escape_field(value.event_id)
+            None => ()
+          }
+        }
+      None => ()
+    }
+  }
+  for id in self.decision_ids {
+    match self.decisions.get(id) {
+      Some(value) => {
+        let supersedes = match value.supersedes {
+          Some(text) => escape_field(text)
+          None => ""
+        }
+        let superseded_by = match value.superseded_by {
+          Some(text) => escape_field(text)
+          None => ""
+        }
+        output = output +
+          "|decision|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.question) +
+          "|" +
+          escape_field(value.choice) +
+          "|" +
+          escape_field(value.rationale) +
+          "|" +
+          supersedes +
+          "|" +
+          superseded_by
+      }
+      None => ()
+    }
+  }
+  for id in self.observation_ids {
+    match self.observations.get(id) {
+      Some(value) =>
+        output = output +
+          "|observation|" +
+          escape_field(value.id) +
+          "|" +
+          escape_field(value.tool) +
+          "|" +
+          escape_field(value.status) +
+          "|" +
+          escape_field(value.summary) +
+          "|" +
+          escape_field(value.task_id)
+      None => ()
+    }
   }
   output
 }
 
 ///|
 pub fn Box::state_hash(self : Box) -> String {
-  if self.events.length() == 0 {
+  if self.event_count() == 0 {
     "sha256:" + "0".repeat(64)
   } else {
     "sha256:" + sha256_hex(self.canonical())

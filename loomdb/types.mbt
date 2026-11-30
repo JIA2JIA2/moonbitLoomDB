@@ -37,6 +37,7 @@ pub(all) enum LoomError {
   BoxExists
   UnknownTemplate
   TemplateMismatch
+  CompactedSource
 }
 
 ///|
@@ -63,6 +64,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     BoxExists => "E_BOX_EXISTS"
     UnknownTemplate => "E_UNKNOWN_TEMPLATE"
     TemplateMismatch => "E_TEMPLATE_MISMATCH"
+    CompactedSource => "E_COMPACTED_SOURCE"
   }
 }
 
@@ -178,4 +180,15 @@ pub(all) struct BoxSnapshot {
   event_count : Int32
   state_hash : String
   content : String
+}
+
+///|
+pub(all) struct CompactReport {
+  task_id : String
+  at : String
+  removed : Int32
+  kept : Int32
+  stored_event_count : Int32
+  event_count : Int32
+  state_hash : String
 }

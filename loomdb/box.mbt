@@ -30,6 +30,19 @@ struct ObservationState {
 }
 
 ///|
+struct BoxBase {
+  events_dropped : Int32
+  last_event_id : String
+  clock : Int32
+  facts : Map[String, FactState]
+  tasks : Map[String, Map[String, FieldState]]
+  decisions : Map[String, DecisionState]
+  decision_ids : Array[String]
+  observations : Map[String, ObservationState]
+  observation_ids : Array[String]
+}
+
+///|
 pub struct Box {
   task_id : String
   agent_id : String
@@ -37,6 +50,7 @@ pub struct Box {
   mut slots : Array[BoxSlot]
   mut clock : Int32
   mut events : Array[Event]
+  mut base : BoxBase?
   facts : Map[String, FactState]
   tasks : Map[String, Map[String, FieldState]]
   decisions : Map[String, DecisionState]
@@ -68,12 +82,156 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     slots: [],
     clock: 0,
     events: [],
+    base: None,
     facts: Map([]),
     tasks: Map([]),
     decisions: Map([]),
     decision_ids: [],
     observations: Map([]),
     observation_ids: [],
+  }
+}
+
+///|
+fn copy_facts(source : Map[String, FactState]) -> Map[String, FactState] {
+  let result : Map[String, FactState] = Map([])
+  for key in source.keys() {
+    match source.get(key) {
+      Some(value) =>
+        result.set(key, { object: value.object, event_id: value.event_id, })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn copy_fields(source : Map[String, FieldState]) -> Map[String, FieldState] {
+  let result : Map[String, FieldState] = Map([])
+  for key in source.keys() {
+    match source.get(key) {
+      Some(value) =>
+        result.set(key, { value: value.value, event_id: value.event_id, })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn copy_tasks(
+  source : Map[String, Map[String, FieldState]],
+) -> Map[String, Map[String, FieldState]] {
+  let result : Map[String, Map[String, FieldState]] = Map([])
+  for task_id in source.keys() {
+    match source.get(task_id) {
+      Some(fields) => result.set(task_id, copy_fields(fields))
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn copy_decisions(
+  source : Map[String, DecisionState],
+) -> Map[String, DecisionState] {
+  let result : Map[String, DecisionState] = Map([])
+  for id in source.keys() {
+    match source.get(id) {
+      Some(value) =>
+        result.set(id, {
+          id: value.id,
+          question: value.question,
+          choice: value.choice,
+          rationale: value.rationale,
+          supersedes: value.supersedes,
+          superseded_by: value.superseded_by,
+        })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn copy_observations(
+  source : Map[String, ObservationState],
+) -> Map[String, ObservationState] {
+  let result : Map[String, ObservationState] = Map([])
+  for id in source.keys() {
+    match source.get(id) {
+      Some(value) =>
+        result.set(id, {
+          id: value.id,
+          tool: value.tool,
+          status: value.status,
+          summary: value.summary,
+          task_id: value.task_id,
+        })
+      None => ()
+    }
+  }
+  result
+}
+
+///|
+fn BoxBase::copy(self : BoxBase) -> BoxBase {
+  {
+    events_dropped: self.events_dropped,
+    last_event_id: self.last_event_id,
+    clock: self.clock,
+    facts: copy_facts(self.facts),
+    tasks: copy_tasks(self.tasks),
+    decisions: copy_decisions(self.decisions),
+    decision_ids: self.decision_ids.copy(),
+    observations: copy_observations(self.observations),
+    observation_ids: self.observation_ids.copy(),
+  }
+}
+
+///|
+fn BoxBase::fork(
+  self : BoxBase,
+  old_task_id : String,
+  new_task_id : String,
+) -> BoxBase {
+  let tasks : Map[String, Map[String, FieldState]] = Map([])
+  for task_id in self.tasks.keys() {
+    let key = if task_id == old_task_id { new_task_id } else { task_id }
+    match self.tasks.get(task_id) {
+      Some(fields) => tasks.set(key, copy_fields(fields))
+      None => ()
+    }
+  }
+  let observations : Map[String, ObservationState] = Map([])
+  for id in self.observations.keys() {
+    match self.observations.get(id) {
+      Some(value) =>
+        observations.set(id, {
+          id: value.id,
+          tool: value.tool,
+          status: value.status,
+          summary: value.summary,
+          task_id: if value.task_id == old_task_id {
+            new_task_id
+          } else {
+            value.task_id
+          },
+        })
+      None => ()
+    }
+  }
+  {
+    events_dropped: self.events_dropped,
+    last_event_id: self.last_event_id,
+    clock: self.clock,
+    facts: copy_facts(self.facts),
+    tasks,
+    decisions: copy_decisions(self.decisions),
+    decision_ids: self.decision_ids.copy(),
+    observations,
+    observation_ids: self.observation_ids.copy(),
   }
 }
 
@@ -85,6 +243,56 @@ fn Box::rebuild(self : Box) -> Unit {
   self.decision_ids.clear()
   self.observations.clear()
   self.observation_ids.clear()
+  match self.base {
+    Some(base) => {
+      for key in base.facts.keys() {
+        match base.facts.get(key) {
+          Some(value) =>
+            self.facts.set(key, {
+              object: value.object,
+              event_id: value.event_id,
+            })
+          None => ()
+        }
+      }
+      for task_id in base.tasks.keys() {
+        match base.tasks.get(task_id) {
+          Some(fields) => self.tasks.set(task_id, copy_fields(fields))
+          None => ()
+        }
+      }
+      for id in base.decision_ids {
+        match base.decisions.get(id) {
+          Some(value) =>
+            self.decisions.set(id, {
+              id: value.id,
+              question: value.question,
+              choice: value.choice,
+              rationale: value.rationale,
+              supersedes: value.supersedes,
+              superseded_by: value.superseded_by,
+            })
+          None => ()
+        }
+        self.decision_ids.push(id)
+      }
+      for id in base.observation_ids {
+        match base.observations.get(id) {
+          Some(value) =>
+            self.observations.set(id, {
+              id: value.id,
+              tool: value.tool,
+              status: value.status,
+              summary: value.summary,
+              task_id: value.task_id,
+            })
+          None => ()
+        }
+        self.observation_ids.push(id)
+      }
+    }
+    None => ()
+  }
   let ordered = sorted_events(self.events)
   for event in ordered {
     match event.kind {
@@ -156,6 +364,10 @@ fn Box::copy_box(self : Box) -> Box {
   copy.template = self.template
   copy.slots = self.slots.copy()
   copy.events = self.events.copy()
+  copy.base = match self.base {
+    Some(base) => Some(base.copy())
+    None => None
+  }
   copy.clock = self.clock
   copy.rebuild()
   copy
@@ -204,6 +416,15 @@ pub fn Box::events(self : Box) -> Array[Event] {
 
 ///|
 pub fn Box::event_count(self : Box) -> Int32 {
+  let dropped = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
+  dropped + self.events.length()
+}
+
+///|
+pub fn Box::stored_event_count(self : Box) -> Int32 {
   self.events.length()
 }
 
@@ -338,6 +559,9 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if b.base is Some(_) {
+    return Err(CompactedSource)
+  }
   let merged = a.copy_box()
   merged.merge_events(b.events)
 }
@@ -383,6 +607,10 @@ pub fn Box::fork(
   forked.template = self.template
   forked.slots = self.slots.copy()
   forked.clock = self.clock
+  forked.base = match self.base {
+    Some(base) => Some(base.fork(self.task_id, new_task_id))
+    None => None
+  }
   let copied : Array[Event] = []
   for event in self.events {
     copied.push(rewrite_event_for_task(event, new_task_id))

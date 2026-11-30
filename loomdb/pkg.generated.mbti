@@ -38,6 +38,7 @@ pub struct Box {
   mut slots : Array[BoxSlot]
   mut clock : Int32
   mut events : Array[Event]
+  mut base : BoxBase?
   facts : Map[String, FactState]
   tasks : Map[String, Map[String, FieldState]]
   decisions : Map[String, DecisionState]
@@ -50,6 +51,7 @@ pub fn Box::add_observation(Self, String, String, String, String) -> Result[Even
 pub fn Box::agent_id(Self) -> String
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::clock(Self) -> Int32
+pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::context(Self, String, String) -> Result[ContextPack, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
@@ -64,9 +66,12 @@ pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
 pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
 pub fn Box::state_hash(Self) -> String
+pub fn Box::stored_event_count(Self) -> Int32
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
+
+type BoxBase
 
 pub(all) struct BoxInfo {
   task_id : String
@@ -95,6 +100,16 @@ pub(all) struct BoxSnapshot {
   content : String
 }
 pub fn BoxSnapshot::restore(Self, agent_id? : String) -> Result[Box, LoomError]
+
+pub(all) struct CompactReport {
+  task_id : String
+  at : String
+  removed : Int32
+  kept : Int32
+  stored_event_count : Int32
+  event_count : Int32
+  state_hash : String
+}
 
 pub(all) struct ContextPack {
   agent_id : String
@@ -188,6 +203,7 @@ pub(all) enum LoomError {
   BoxExists
   UnknownTemplate
   TemplateMismatch
+  CompactedSource
 }
 pub fn LoomError::code(Self) -> String
 
@@ -214,6 +230,7 @@ pub struct Store {
 pub fn Store::archive_box(Self, String) -> Result[Unit, LoomError]
 pub fn Store::box(Self, String) -> Box?
 pub fn Store::box_count(Self) -> Int32
+pub fn Store::compact(Self, String, at? : String) -> Result[CompactReport, LoomError]
 pub fn Store::create_box(Self, String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::create_templated_box(Self, String, String, agent_id? : String) -> Result[Box, LoomError]
 pub fn Store::export_box(Self, String) -> Result[String, LoomError]

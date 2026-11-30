@@ -150,21 +150,24 @@ pub fn unpack_box(data : String, agent_id? : String) -> Result[Box, LoomError] {
     Some(value) => value
     None => return Err(ImportFailed)
   }
-  let rebuilt = match build_imported_box(task, agent, template, events) {
-    Ok(value) => value
-    Err(error) => return Err(error)
-  }
-  if rebuilt.state_hash() != expected_hash {
-    return Err(ImportFailed)
-  }
   let snapshot_box = match import_box(snapshot_text, agent) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
   if snapshot_box.task_id != task ||
-    snapshot_box.template != rebuilt.template ||
+    snapshot_box.template != template ||
     snapshot_box.state_hash() != expected_hash {
     return Err(ImportFailed)
   }
-  Ok(rebuilt)
+  let snapshot_events = sorted_events(snapshot_box.events)
+  let given_events = sorted_events(events)
+  if snapshot_events.length() != given_events.length() {
+    return Err(ImportFailed)
+  }
+  for index in 0..<given_events.length() {
+    if encode_event(snapshot_events[index]) != encode_event(given_events[index]) {
+      return Err(ImportFailed)
+    }
+  }
+  Ok(snapshot_box)
 }

@@ -34,19 +34,24 @@ pub fn Box::snapshot_at(
   at : String,
 ) -> Result[BoxSnapshot, LoomError] {
   let ordered = sorted_events(self.events)
+  let dropped = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
   let prefix : Array[Event] = []
   let mut event_id = ""
   let mut position = 0
   match parse_snapshot_at(at) {
     Some(index) => {
-      if index > ordered.length() {
+      if index <= dropped || index > dropped + ordered.length() {
         return Err(UnknownEvent)
       }
-      for offset in 0..<index {
+      let count = index - dropped
+      for offset in 0..<count {
         prefix.push(ordered[offset])
       }
       position = index
-      event_id = ordered[index - 1].id
+      event_id = ordered[count - 1].id
     }
     None => {
       let mut found = false
@@ -62,11 +67,16 @@ pub fn Box::snapshot_at(
       if !found {
         return Err(UnknownEvent)
       }
+      position = dropped + position
     }
   }
   let prefix_box = new_box(self.task_id, self.agent_id)
   prefix_box.template = self.template
   prefix_box.slots = self.slots.copy()
+  prefix_box.base = match self.base {
+    Some(base) => Some(base.copy())
+    None => None
+  }
   prefix_box.events = prefix
   prefix_box.clock = prefix[prefix.length() - 1].clock
   prefix_box.rebuild()
@@ -87,8 +97,15 @@ pub fn Store::snapshot(
     Some(value) => box.snapshot_at(value)
     None => {
       let ordered = sorted_events(box.events)
-      let position = ordered.length()
-      let event_id = if position == 0 { "" } else { ordered[position - 1].id }
+      let position = box.event_count()
+      let event_id = if ordered.length() > 0 {
+        ordered[ordered.length() - 1].id
+      } else {
+        match box.base {
+          Some(base) => base.last_event_id
+          None => ""
+        }
+      }
       Ok(snapshot_from_box(box, event_id, position))
     }
   }

@@ -1,0 +1,121 @@
+///|
+pub fn Box::compact(
+  self : Box,
+  at? : String,
+) -> Result[CompactReport, LoomError] {
+  let before_hash = self.state_hash()
+  let dropped_before = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
+  let ordered = sorted_events(self.events)
+  let mut prefix_count = 0
+  match at {
+    Some(value) =>
+      match parse_snapshot_at(value) {
+        Some(position) =>
+          if position <= dropped_before ||
+            position > dropped_before + ordered.length() {
+            return Err(UnknownEvent)
+          } else {
+            prefix_count = position - dropped_before
+          }
+        None => {
+          let mut index = 0
+          let mut found = false
+          for event in ordered {
+            if event.id == value {
+              found = true
+              break
+            }
+            index = index + 1
+          }
+          if !found {
+            return Err(UnknownEvent)
+          }
+          prefix_count = index + 1
+        }
+      }
+    None => prefix_count = ordered.length()
+  }
+  let old_base = self.base
+  let old_last_id = match old_base {
+    Some(base) => base.last_event_id
+    None => ""
+  }
+  if prefix_count == 0 {
+    return Ok({
+      task_id: self.task_id,
+      at: old_last_id,
+      removed: 0,
+      kept: ordered.length(),
+      stored_event_count: ordered.length(),
+      event_count: dropped_before + ordered.length(),
+      state_hash: before_hash,
+    })
+  }
+  let prefix_box = new_box(self.task_id, self.agent_id)
+  prefix_box.template = self.template
+  prefix_box.slots = self.slots.copy()
+  prefix_box.base = match old_base {
+    Some(base) => Some(base.copy())
+    None => None
+  }
+  let prefix : Array[Event] = []
+  for index in 0..<prefix_count {
+    prefix.push(ordered[index])
+  }
+  prefix_box.events = prefix
+  prefix_box.clock = ordered[prefix_count - 1].clock
+  prefix_box.rebuild()
+  let suffix : Array[Event] = []
+  for index in prefix_count..<ordered.length() {
+    suffix.push(ordered[index])
+  }
+  let new_base : BoxBase = {
+    events_dropped: dropped_before + prefix_count,
+    last_event_id: ordered[prefix_count - 1].id,
+    clock: ordered[prefix_count - 1].clock,
+    facts: copy_facts(prefix_box.facts),
+    tasks: copy_tasks(prefix_box.tasks),
+    decisions: copy_decisions(prefix_box.decisions),
+    decision_ids: prefix_box.decision_ids.copy(),
+    observations: copy_observations(prefix_box.observations),
+    observation_ids: prefix_box.observation_ids.copy(),
+  }
+  let check = new_box(self.task_id, self.agent_id)
+  check.template = self.template
+  check.slots = self.slots.copy()
+  check.base = Some(new_base.copy())
+  check.events = suffix.copy()
+  check.clock = self.clock
+  check.rebuild()
+  if check.state_hash() != before_hash {
+    return Err(InvalidEvent)
+  }
+  self.base = Some(new_base)
+  self.events = suffix
+  self.rebuild()
+  Ok({
+    task_id: self.task_id,
+    at: ordered[prefix_count - 1].id,
+    removed: prefix_count,
+    kept: suffix.length(),
+    stored_event_count: suffix.length(),
+    event_count: dropped_before + prefix_count + suffix.length(),
+    state_hash: before_hash,
+  })
+}
+
+///|
+pub fn Store::compact(
+  self : Store,
+  task_id : String,
+  at? : String,
+) -> Result[CompactReport, LoomError] {
+  let box = match self.boxes.get(task_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  box.compact(at?)
+}
