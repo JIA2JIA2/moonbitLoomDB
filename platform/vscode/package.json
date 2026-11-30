@@ -1,0 +1,35 @@
+{
+  "name": "loombox-vscode",
+  "displayName": "LoomDB",
+  "description": "Inspect LoomDB boxes, events, and explanations",
+  "version": "0.1.0",
+  "publisher": "loomdb",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "main": "./extension.js",
+  "activationEvents": [
+    "onView:loombox.boxes",
+    "onCommand:loombox.why"
+  ],
+  "contributes": {
+    "views": {
+      "explorer": [
+        {
+          "id": "loombox.boxes",
+          "name": "LoomDB"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "loombox.refresh",
+        "title": "LoomDB: Refresh"
+      },
+      {
+        "command": "loombox.why",
+        "title": "LoomDB: Explain Field"
+      }
+    ]
+  }
+}

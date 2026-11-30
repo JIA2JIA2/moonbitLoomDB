@@ -1,0 +1,317 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { spawnSync } from "node:child_process";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repo = resolve(here, "..");
+
+export class LoomError extends Error {
+  constructor(code, message = "") {
+    super(message ? `${code}: ${message}` : code);
+    this.code = code;
+  }
+}
+
+function quoteTask(task) {
+  return encodeURIComponent(task).replace(
+    /[!'()*]/g,
+    (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+}
+
+function findBridge(explicit) {
+  const candidates = [
+    explicit,
+    process.env.LOOMBOX_BRIDGE,
+    join(repo, "_build/native/release/build/cmd/bridge/bridge.exe"),
+    join(repo, "dist/loombox-bridge"),
+  ];
+  for (const candidate of candidates) {
+    if (candidate && existsSync(candidate)) return candidate;
+  }
+  throw new LoomError(
+    "E_BRIDGE_MISSING",
+    "run scripts/build_bridge.sh to build the native bridge",
+  );
+}
+
+class Bridge {
+  constructor(explicit) {
+    this.path = findBridge(explicit);
+  }
+
+  call(payload) {
+    const proc = spawnSync(this.path, [JSON.stringify(payload)], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (proc.error) throw new LoomError("E_BRIDGE_FAILED", proc.error.message);
+    const lines = String(proc.stdout || "")
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    if (!lines.length) {
+      throw new LoomError("E_BRIDGE_FAILED", String(proc.stderr || "no output"));
+    }
+    let result;
+    try {
+      result = JSON.parse(lines[lines.length - 1]);
+    } catch (error) {
+      throw new LoomError("E_BRIDGE_FAILED", error.message);
+    }
+    if (!result.ok) throw new LoomError(result.code || "E_BRIDGE_FAILED");
+    return result;
+  }
+}
+
+class FileStore {
+  constructor(root = ".loombox") {
+    this.root = resolve(String(root));
+  }
+
+  taskDir(task) {
+    return join(this.root, quoteTask(task));
+  }
+
+  eventsPath(task) {
+    return join(this.taskDir(task), "events.jsonl");
+  }
+
+  metadataPath(task) {
+    return join(this.taskDir(task), "box.json");
+  }
+
+  create(task, agent) {
+    if (existsSync(this.metadataPath(task))) {
+      throw new LoomError("E_BOX_EXISTS", task);
+    }
+    mkdirSync(this.taskDir(task), { recursive: true });
+    writeFileSync(
+      this.metadataPath(task),
+      `${JSON.stringify({ task, agent }, null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(this.eventsPath(task), "", "utf8");
+  }
+
+  metadata(task) {
+    if (!existsSync(this.metadataPath(task))) {
+      throw new LoomError("E_TASK_NOT_FOUND", task);
+    }
+    return JSON.parse(readFileSync(this.metadataPath(task), "utf8"));
+  }
+
+  events(task) {
+    if (!existsSync(this.eventsPath(task))) {
+      throw new LoomError("E_TASK_NOT_FOUND", task);
+    }
+    return readFileSync(this.eventsPath(task), "utf8");
+  }
+
+  saveEvents(task, events) {
+    writeFileSync(this.eventsPath(task), events, "utf8");
+  }
+
+  list() {
+    if (!existsSync(this.root)) return [];
+    const boxes = [];
+    for (const entry of readdirSync(this.root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const metaPath = join(this.root, entry.name, "box.json");
+      if (existsSync(metaPath)) {
+        boxes.push(JSON.parse(readFileSync(metaPath, "utf8")));
+      }
+    }
+    return boxes.sort((a, b) => a.task.localeCompare(b.task));
+  }
+}
+
+export class LoomBox {
+  constructor(store, task, agent, bridge) {
+    this.store = store;
+    this.task = task;
+    this.agent = agent;
+    this.bridge = bridge;
+  }
+
+  static create(task, options = {}) {
+    const agent = options.agent || "agent:planner";
+    const store = new FileStore(options.root || ".loombox");
+    store.create(task, agent);
+    return new LoomBox(store, task, agent, new Bridge(options.bridge));
+  }
+
+  static open(task, options = {}) {
+    const store = new FileStore(options.root || ".loombox");
+    const meta = store.metadata(task);
+    return new LoomBox(
+      store,
+      task,
+      options.agent || meta.agent || "agent:planner",
+      new Bridge(options.bridge),
+    );
+  }
+
+  static list(options = {}) {
+    return new FileStore(options.root || ".loombox").list();
+  }
+
+  get eventsPath() {
+    return this.store.eventsPath(this.task);
+  }
+
+  events() {
+    return this.store.events(this.task);
+  }
+
+  _apply(ops) {
+    const result = this.bridge.call({
+      op: "apply",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      ops,
+    });
+    this.store.saveEvents(this.task, result.events);
+    return result;
+  }
+
+  stateHash() {
+    return this.bridge.call({
+      op: "events",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+    }).stateHash;
+  }
+
+  set(field, value) {
+    return this._apply([{ op: "set_task", field, value }]);
+  }
+
+  fact(subject, predicate, object, source) {
+    const op = { op: "put_fact", subject, predicate, object };
+    if (source) op.source = source;
+    return this._apply([op]);
+  }
+
+  observe(tool, status, summary, outputRef) {
+    const op = { op: "add_observation", tool, status, summary };
+    if (outputRef) op.outputRef = outputRef;
+    return this._apply([op]);
+  }
+
+  decide(question, choice, rationale, options = {}) {
+    const op = { op: "add_decision", question, choice, rationale };
+    if (options.supersedes) op.supersedes = options.supersedes;
+    if (options.dependsOn) op.dependsOn = options.dependsOn;
+    return this._apply([op]);
+  }
+
+  artifact(name, uri, contentHash) {
+    return this._apply([{ op: "add_artifact", name, uri, contentHash }]);
+  }
+
+  policy(key, value, options = {}) {
+    return this._apply([
+      {
+        op: "set_policy",
+        key,
+        value,
+        enabled: options.enabled !== false,
+        scope: options.scope || "box",
+      },
+    ]);
+  }
+
+  permission(agent, access) {
+    return this._apply([{ op: "set_permission", agent, access }]);
+  }
+
+  context(options = {}) {
+    const payload = {
+      op: "context",
+      taskId: this.task,
+      agentId: options.agent || this.agent,
+      data: this.events(),
+    };
+    if (options.view) payload.view = options.view;
+    if (options.asOf) payload.asOf = options.asOf;
+    if (options.sort) payload.sort = options.sort;
+    return this.bridge.call(payload).context;
+  }
+
+  why(field) {
+    return this.bridge.call({
+      op: "why",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      field,
+    }).why;
+  }
+
+  next(options = {}) {
+    return this.bridge.call({
+      op: "next",
+      taskId: this.task,
+      agentId: options.agent || this.agent,
+      data: this.events(),
+    }).actions;
+  }
+
+  health() {
+    return this.bridge.call({
+      op: "health",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+    }).health;
+  }
+
+  check() {
+    return this.health();
+  }
+
+  timeline() {
+    return this.bridge.call({
+      op: "timeline",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+    }).timeline;
+  }
+
+  causal() {
+    return this.bridge.call({
+      op: "causal",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+    }).edges;
+  }
+
+  audit() {
+    return this.bridge.call({
+      op: "audit",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+    }).audit;
+  }
+
+  merge(other) {
+    if (other.task !== this.task) throw new LoomError("E_TASK_MISMATCH");
+    const result = this.bridge.call({
+      op: "merge",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      otherData: other.events(),
+    });
+    this.store.saveEvents(this.task, result.events);
+    return result;
+  }
+}
+
+export default LoomBox;

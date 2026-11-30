@@ -1,0 +1,4 @@
+#!/usr/bin/env sh
+set -eu
+repo=$(git rev-parse --show-toplevel)
+exec "$repo/platform/ci/check.sh"

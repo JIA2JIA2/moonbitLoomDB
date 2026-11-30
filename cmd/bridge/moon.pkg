@@ -1,0 +1,7 @@
+import {
+  "JIA2JIA2/loomdb/loomdb",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+
+pkgtype(kind: "executable")
