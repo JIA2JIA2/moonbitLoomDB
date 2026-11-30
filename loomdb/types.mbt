@@ -169,3 +169,13 @@ pub(all) struct BoxPack {
   state_hash : String
   content : String
 }
+
+///|
+pub(all) struct BoxSnapshot {
+  task_id : String
+  at : String
+  position : Int32
+  event_count : Int32
+  state_hash : String
+  content : String
+}

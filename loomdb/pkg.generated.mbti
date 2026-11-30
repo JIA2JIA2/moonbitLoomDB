@@ -62,6 +62,7 @@ pub fn Box::put_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
+pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
 pub fn Box::state_hash(Self) -> String
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
@@ -84,6 +85,16 @@ pub(all) struct BoxSlot {
   kind : String
   name : String
 }
+
+pub(all) struct BoxSnapshot {
+  task_id : String
+  at : String
+  position : Int32
+  event_count : Int32
+  state_hash : String
+  content : String
+}
+pub fn BoxSnapshot::restore(Self, agent_id? : String) -> Result[Box, LoomError]
 
 pub(all) struct ContextPack {
   agent_id : String
@@ -213,6 +224,7 @@ pub fn Store::import_events(Self, String, agent_id? : String, template? : String
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
+pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomError]
 pub fn Store::status(Self, String) -> String?
 
 // Type aliases
