@@ -20,6 +20,8 @@ pub fn new_store() -> Store
 
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
 
+pub fn unpack_box(String, agent_id? : String) -> Result[Box, LoomError]
+
 // Errors
 
 // Types and methods
@@ -55,6 +57,7 @@ pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
+pub fn Box::pack(Self) -> BoxPack
 pub fn Box::put_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::slots(Self) -> Array[BoxSlot]
@@ -69,6 +72,13 @@ pub(all) struct BoxInfo {
   status : String
 }
 pub fn BoxInfo::display(Self) -> String
+
+pub(all) struct BoxPack {
+  file_name : String
+  task_id : String
+  state_hash : String
+  content : String
+}
 
 pub(all) struct BoxSlot {
   kind : String
@@ -202,6 +212,7 @@ pub fn Store::has_box(Self, String) -> Bool
 pub fn Store::import_events(Self, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::import_events_jsonl(Self, String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 pub fn Store::list_boxes(Self, include_archived? : Bool) -> Array[BoxInfo]
+pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::status(Self, String) -> String?
 
 // Type aliases

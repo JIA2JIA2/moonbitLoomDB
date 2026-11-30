@@ -161,3 +161,11 @@ pub(all) struct BoxSlot {
   kind : String
   name : String
 }
+
+///|
+pub(all) struct BoxPack {
+  file_name : String
+  task_id : String
+  state_hash : String
+  content : String
+}
