@@ -1,4 +1,51 @@
 ///|
+const DATA_VIA_STDIN : String = "@@stdin"
+
+///|
+/// 从 stdin 读取 events JSONL，直到遇到独立一行 "__END__"。
+/// 返回拼接好的 events 字符串（不含 "__END__" 分隔行）。
+/// 若 EOF 提前结束则返回已读部分（兼容纯 EOF 无分隔符场景）。
+async fn read_events_from_stdin() -> String {
+  let lines : Array[String] = []
+  while true {
+    let maybe_line = @stdio.stdin.text.read_until("\n")
+    match maybe_line {
+      Some(line) => {
+        let trimmed = line.trim_end(chars="\r").trim().to_owned()
+        if trimmed == "__END__" { break }
+        lines.push(trimmed)
+      }
+      None => break
+    }
+  }
+  lines.join("\n")
+}
+
+///|
+/// 解析 payload JSON，若 data == "@@stdin" 则从 stdin 拉 events 并替换 data 字段。
+/// 返回可用的 input（data 字段已替换为真实 events JSONL）。
+async fn resolve_payload(input : @json.Json) -> @json.Json {
+  let data = field_string(input, "data")
+  if data == DATA_VIA_STDIN {
+    let events = read_events_from_stdin()
+    // 重建 JSON：把 data 字段换成真实 events
+    let map : Map[String, @json.Json] = Map([])
+    match input {
+      Object(fields) => {
+        for (k, v) in fields {
+          let v2 = if k == "data" { jstr(events) } else { v }
+          map.set(k, v2)
+        }
+      }
+      _ => ()
+    }
+    @json.Json::object(map)
+  } else {
+    input
+  }
+}
+
+///|
 fn jstr(value : String) -> @json.Json {
   @json.Json::string(value)
 }
@@ -601,12 +648,14 @@ async fn main {
   let cache = BoxCache::new()
   if args.length() > 1 {
     // argv one-shot 模式：和之前完全兼容
+    // 若 payload 里 data == "@@stdin"，events 从 stdin 读（subprocess.run(input=...) 场景）
     let input = @json.parse(args[1]) catch {
       _ => {
         println(error_json("E_INVALID_JSON"))
         return
       }
     }
+    let input = resolve_payload(input)
     match run(cache, input) {
       Ok(value) => println(value.stringify())
       Err(error) => println(error_json(error.code()))
@@ -644,6 +693,7 @@ async fn main {
               continue
             }
           }
+          let input = resolve_payload(input)
           match run(cache, input) {
             Ok(value) => {
               served_any = true

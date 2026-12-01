@@ -98,8 +98,10 @@ class Bridge:
 
     # ── 两种调用模式 ─────────────────────────────────────────────
 
+    DATA_VIA_STDIN = "@@stdin"  # bridge 协议：events JSONL 从 stdin 单独传
+
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """发 JSON 请求，收 JSON 响应。优先长驻 stdin 模式，失败回退一次性 spawn。"""
+        """发 JSON 请求，收 JSON 响应。data 字段自动走 stdin（不嵌 argv）。"""
         if self._use_persistent:
             try:
                 return self._call_persistent(payload)
@@ -109,13 +111,27 @@ class Bridge:
                 self._use_persistent = False
         return self._call_one_shot(payload)
 
+    def _prepare_request(self, payload: dict[str, Any]) -> tuple[str, str | None]:
+        """拆分 payload：返回 (payload_json_line, events_text_or_None)。
+        若 payload 带 data 字段 → 替换成 DATA_VIA_STDIN，events 单独返回。
+        否则原样返回（events=None）。"""
+        events = payload.pop("data", None)
+        if events is not None:
+            payload["data"] = self.DATA_VIA_STDIN
+        request = json.dumps(payload, separators=(",", ":"))
+        return request, events
+
     def _call_persistent(self, payload: dict[str, Any]) -> dict[str, Any]:
         with self._lock:
             self._ensure_running()
             assert self._proc is not None
             assert self._proc.stdin is not None and self._proc.stdout is not None
-            request = json.dumps(payload, separators=(",", ":"))
-            self._proc.stdin.write(request + "\n")
+            request, events = self._prepare_request(payload)
+            # 协议：payload 一行 + events 多行 + "__END__" 分隔（若有 events）
+            if events is not None:
+                self._proc.stdin.write(request + "\n" + events + "\n__END__\n")
+            else:
+                self._proc.stdin.write(request + "\n")
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
             if not line:
@@ -130,8 +146,12 @@ class Bridge:
         return result
 
     def _call_one_shot(self, payload: dict[str, Any]) -> dict[str, Any]:
+        request, events = self._prepare_request(payload)
+        # argv 传 JSON，events 从 stdin 传（若有）
+        input_text = (events + "\n__END__\n") if events is not None else None
         proc = subprocess.run(
-            [str(self.path), json.dumps(payload, separators=(",", ":"))],
+            [str(self.path), request],
+            input=input_text,
             capture_output=True,
             text=True,
             check=False,

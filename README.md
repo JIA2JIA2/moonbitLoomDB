@@ -178,14 +178,38 @@ python3 scripts/benchmark.py   # 跑自己的 benchmark
 
 ### Bridge 协议
 
+**两阶段传输**：payload JSON + events JSONL 分离，events 永远走 stdin（不嵌 argv）。
+
+```
+request stream（persistent 模式 stdin）:
+  {"op":"apply","taskId":"t","data":"@@stdin",...}\n   ← payload JSON，data 换成 magic token
+  {"id":"...","type":"FactSet",...}\n                  ← events JSONL（多行）
+  {"id":"...","type":"ObservationAdded",...}\n
+  __END__\n                                           ← 独立一行分隔符
+
+response: {"ok":true,"events":"...","stateHash":"..."}\n
+
+one-shot 模式：
+  argv:  bridge.exe '{"op":"apply","taskId":"t","data":"@@stdin",...}'
+  stdin: {"id":"...",...}\n__END__\n                   ← events 直接 pipe 给子进程
+```
+
+**为什么 data 走 stdin**：
+- 旧方案把 events JSONL 嵌 payload → 嵌 argv，单 box 700 facts 就会撞到 Linux ARG_MAX（默认 ~2MB）
+- `json.dumps(events)` 里 `\n` 转义变成 `\\n` 导致体积膨胀 ~1.5-2×
+- 现在 payload 固定只有几十字节（`{"op":"context","taskId":"t","data":"@@stdin"}`），events 任意长度都走 stdin
+- Python `subprocess.run(input=...)` 和 bridge `@stdio.stdin.text.read_until("\n")` 天然支持
+
 ```
 Python Bridge (LoomBox)
   │  subprocess.Popen([bridge.exe])   ← 只 spawn 一次
-  │  stdin.write(json + "\n")         ← 每 op 发一行
+  │  stdin.write(payload_json + "\n" + events_jsonl + "\n__END__\n")
   │  stdout.readline()                ← 收一行响应
   │  "exit\n" → 优雅退出
   ▼
 bridge.exe (async fn main + BoxCache)
+  │  读一行 → payload JSON
+  │    data == "@@stdin" → 继续读 events JSONL，直到 "__END__"
   │  cached_open_box(task_id)
   │    ├─ 命中 → 直接返回内存 Box（零 rebuild）
   │    └─ 未命中 → import_events_jsonl → rebuild → 缓存
@@ -199,6 +223,7 @@ LoomDB kernel (Box with state_hash_cache)
 - `LOOMBOX_BRIDGE_PERSISTENT=0` → 强制 one-shot 模式（兼容旧 bridge）
 - Python `_call_persistent()` 抛异常 → 自动 close + 标记为 false + 下一次走 one-shot
 - argv 传 JSON → 仍走原 one-shot 逻辑（CLI 命令行用户不受影响）
+- 新协议完全向后兼容：旧 bridge 不认识 `"@@stdin"` 会把它当普通字符串 → events 为空 → fallback 到其他路径
 
 ### Daemon 管理
 
