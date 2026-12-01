@@ -1102,6 +1102,20 @@ pub fn Box::stored_event_count(self : Box) -> Int32 {
 }
 
 ///|
+/// 增量 apply 一组事件到已 rebuild 好的 Box。用于 checkpoint + delta restore：
+/// checkpoint.restore() 得到 prefix box.clock = N，然后 new_events 全 clock > N。
+/// O(delta) 增量更新，不重新 rebuild 所有事件。
+pub fn Box::apply_events_incremental(self : Box, new_events : Array[Event]) -> Box {
+  for event in new_events {
+    if event.clock > self.clock { self.clock = event.clock }
+    self.events.push(event)
+    self.apply_one_event(event)
+    self.incremental_update_caches(event)
+  }
+  self
+}
+
+///|
 fn digit_at(value : String, index : Int32) -> Int32? {
   match value.get_char(index) {
     Some(char) =>

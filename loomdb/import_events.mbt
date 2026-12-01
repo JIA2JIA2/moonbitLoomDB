@@ -57,7 +57,7 @@ fn bool_field(fields : Map[String, @json.Json], key : String) -> Bool? {
 }
 
 ///|
-fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
+pub fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
   let events : Array[Event] = []
   for line in data.split("\n") {
     if line.trim().is_empty() {
@@ -445,13 +445,45 @@ pub fn import_events_jsonl(
   task_id : String,
   agent_id? : String,
   template? : String,
+  since_clock? : Int32,
 ) -> Result[Box, LoomError] {
   let agent = agent_id.unwrap_or("agent:local")
   let events = match decode_events_jsonl(data) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  build_imported_box(task_id, agent, template, events)
+  // since_clock = N → 只 import clock > N 的事件（增量 restore 场景）
+  let filtered_events = match since_clock {
+    Some(n) => {
+      let result : Array[Event] = []
+      for e in events {
+        if e.clock > n { result.push(e) }
+      }
+      result
+    }
+    None => events
+  }
+  build_imported_box(task_id, agent, template, filtered_events)
+}
+
+///|
+/// 从 events JSONL 中过滤出 clock > prev_clock 的事件，返回 JSONL 格式。
+/// prev_clock = None 时返回空字符串（无增量）。
+pub fn snapshot_since_clock_jsonl(data : String, prev_clock : Int32?) -> String {
+  match prev_clock {
+    Some(n) => {
+      let events = match decode_events_jsonl(data) {
+        Ok(value) => value
+        Err(_) => return ""
+      }
+      let lines : Array[String] = []
+      for e in events {
+        if e.clock > n { lines.push(event_json(e)) }
+      }
+      lines.join("\n")
+    }
+    None => ""
+  }
 }
 
 ///|

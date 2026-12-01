@@ -189,7 +189,7 @@ fn encode_kind(kind : EventKind) -> String {
 }
 
 ///|
-fn encode_event(event : Event) -> String {
+pub fn encode_event(event : Event) -> String {
   event.clock.to_string() +
   "|" +
   escape_field(event.author) +
@@ -637,7 +637,7 @@ fn json_escape(value : String) -> String {
 }
 
 ///|
-fn event_json(event : Event) -> String {
+pub fn event_json(event : Event) -> String {
   let head = "{\"id\":\"" +
     json_escape(event.id) +
     "\",\"author\":\"" +
