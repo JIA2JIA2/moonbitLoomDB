@@ -188,9 +188,10 @@ test "N-08 errors expose stable codes" {
   assert_eq(mismatch.code(), "E_TASK_MISMATCH")
   let missing = box.why("issue-13", "status").unwrap_err()
   assert_eq(missing.code(), "E_FIELD_NOT_FOUND")
+  // 跨 taskId merge 现在自动 rewrite task kind 字段（不再报 TaskMismatch）
   let other = expect(@loomdb.create_box("issue-14"))
-  let invalid = @loomdb.merge_boxes(box, other).unwrap_err()
-  assert_eq(invalid.code(), "E_TASK_MISMATCH")
+  let report = expect(@loomdb.merge_boxes(box, other))
+  assert_eq(report.state_hash, box.state_hash())  // merge 结果确定
   let import_error = @loomdb.import_box("not-a-snapshot", "agent:x").unwrap_err()
   assert_eq(import_error.code(), "E_IMPORT_FAILED")
 }

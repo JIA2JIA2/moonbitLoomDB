@@ -263,9 +263,6 @@ fn event_set(events : Array[Event]) -> Map[String, Unit] {
 
 ///|
 pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
-  if a.task_id != b.task_id || a.task_id != base.task_id {
-    return Err(TaskMismatch)
-  }
   if a.template != b.template || a.template != base.template {
     return Err(TemplateMismatch)
   }
@@ -279,8 +276,12 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
       return Err(ImportFailed)
     }
   }
+  // 跨 taskId：rewrite b 的 task kind 事件归 a.task_id
+  let events_to_merge = if a.task_id != b.task_id {
+    b.events.map(fn(e) { rewrite_event_for_task(e, "", a.task_id) })
+  } else { b.events }
   let merged = a.copy_box()
-  match merged.merge_events(b.events) {
+  match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)
   }

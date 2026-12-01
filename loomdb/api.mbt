@@ -967,9 +967,6 @@ pub fn restore_snapshot(
 
 ///|
 pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
-  if a.task_id != b.task_id {
-    return Err(TaskMismatch)
-  }
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
@@ -977,7 +974,14 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
     return Err(CompactedSource)
   }
   let merged = a.copy_box()
-  match merged.merge_events(b.events) {
+  let events_to_merge = if a.task_id != b.task_id {
+    b.events.map(fn(e) {
+      rewrite_event_for_task(e, b.task_id, a.task_id)
+    })
+  } else {
+    b.events
+  }
+  match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)
   }

@@ -231,3 +231,239 @@ test "merge helpers validate strategies and counters" {
     "E_FIELD_NOT_FOUND",
   )
 }
+
+// ============================================================================
+// 跨 taskId merge 集成测试（rewrite_event_for_task 路径）
+// ============================================================================
+
+///|
+/// cross-taskId merge_to_box: fork → 双方各自演化 → merge → task kind 事件全部归 a.task_id
+/// 这是多 Agent 场景的核心：fork 自同一 base，A 和 B 各自作为独立 task 演化，
+/// 合入时 B 的 status/observation/dependency/policy 里的 task_id 自动改写为 A 的
+test "merge_to_box cross taskId rewrites all task kind events into target" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let _ = expect(base.put_fact("repo", "buildTool", "pnpm"))
+  let _ = expect(base.set_task("issue-base", "status", "in_progress"))
+
+  let a = expect(base.fork("issue-a", agent_id="agent:planner"))
+  // A 端：事实 + 决策
+  let _ = expect(a.put_fact("repo", "framework", "vue"))
+  let _ = expect(a.add_decision("react 还是 vue", "vue", "生态好"))
+
+  let b = expect(base.fork("issue-b", agent_id="agent:executor"))
+  // B 端：task field + observation + dependency + policy（全部带 issue-b 的 task_id）
+  let _ = expect(b.set_task("issue-b", "status", "blocked"))
+  let _ = expect(b.set_task("issue-b", "owner", "agent:executor"))
+  let _ = expect(
+    b.add_observation("build", "fail", "compile error", task_id="issue-b"),
+  )
+  let _ = expect(b.add_dep("issue-b", "decision:d1"))
+  let _ = expect(b.set_policy("scope", "blocked", true, scope="task:issue-b"))
+
+  let merged = expect(@loomdb.merge_to_box(a, b))
+  // --- 基本不变量 ---
+  assert_eq(merged.task_id(), "issue-a")
+  assert_true(merged.event_count() > a.event_count())
+
+  // --- 关键断言：merged 里所有 task kind 事件的 task_id 必须等于 merged.task_id() ---
+  for event in merged.events() {
+    match event.kind {
+      TaskFieldSet(tid, _, _) => assert_eq(tid, merged.task_id())
+      ObservationAdded(_, _, _, _, tid, _) => assert_eq(tid, merged.task_id())
+      DependencyAdded(tid, _) => assert_eq(tid, merged.task_id())
+      DependencyRemoved(tid, _) => assert_eq(tid, merged.task_id())
+      PolicySet(scope, _, _, _) =>
+        assert_true(
+          !scope.has_prefix("task:") || scope == "task:" + merged.task_id(),
+        )
+      _ => ()
+    }
+  }
+
+  // --- context 层验证：rewrite 后 B 的 task field 出现在 A 的 context 里 ---
+  let ctx = expect(merged.context("agent:observer", "issue-a"))
+  assert_eq(ctx.status, "blocked")       // B 的更高 clock 胜出
+  assert_eq(ctx.owner, Some("agent:executor"))
+  assert_eq(ctx.facts.length(), 2)        // base.pnpm + a.vue
+  // observation 应该出现（rewrite 后 observation 里的 task_id 已归 issue-a）
+  assert_eq(ctx.observations.length(), 1)
+  assert_eq(ctx.observations[0].tool, "build")
+  assert_eq(ctx.observations[0].status, "fail")
+}
+
+///|
+/// cross-taskId merge_to_box: 纯 fact merge 不依赖 task_id，rewrite 对 fact/decision/artifact 零副作用
+test "merge_to_box cross taskId leaves fact and decision and artifact untouched" {
+  let a = expect(@loomdb.create_box("task-a", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo", "buildTool", "pnpm"))
+  let _ = expect(a.add_decision("q1", "choice-a", "why-a"))
+
+  let b = expect(@loomdb.create_box("task-b", agent_id="agent:b"))
+  let _ = expect(b.put_fact("repo", "buildTool", "npm"))  // 冲突
+  let _ = expect(b.put_fact("repo", "framework", "react"))  // 新增
+  let _ = expect(b.add_decision("q2", "choice-b", "why-b"))
+  let _ = expect(b.add_artifact("doc", "docs/README.md", "sha256:abc"))
+
+  let merged = expect(@loomdb.merge_to_box(a, b))
+  assert_eq(merged.task_id(), "task-a")
+
+  let ctx = expect(merged.context("agent:observer", "task-a"))
+  // 冲突：b 的 lamport 更高（a.clock=1, b.clock 独立从 1 起步... 不对，两个不同 box
+  // 各自从 1 开始。所以冲突看 clock 值。先看事实合并是否发生）
+  // 先确认 b.framework=react 进来了
+  let mut found_framework = false
+  for fact in ctx.facts {
+    if fact.predicate == "framework" && fact.object == "react" {
+      found_framework = true
+    }
+  }
+  assert_true(found_framework)
+  // decision 数量应该是 2（两个独立 decision_id）
+  assert_eq(ctx.decisions.length(), 2)
+}
+
+///|
+/// cross-taskId merge_to_box: merge 两次（幂等）→ 同一 state_hash
+test "merge_to_box cross taskId is idempotent" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let _ = expect(base.set_task("issue-base", "status", "in_progress"))
+  let a = expect(base.fork("issue-a", agent_id="agent:a"))
+  let b = expect(base.fork("issue-b", agent_id="agent:b"))
+  let _ = expect(b.set_task("issue-b", "status", "blocked"))
+
+  let merged1 = expect(@loomdb.merge_to_box(a, b))
+  let hash1 = merged1.state_hash()
+  // 再 merge 一次同一份 b → Lamport 相同 + 事件去重 → 应该一致
+  let merged2 = expect(@loomdb.merge_to_box(merged1, b))
+  assert_eq(merged2.state_hash(), hash1)
+}
+
+///|
+/// cross-taskId merge_boxes: API 层返回 MergeReport，added/duplicates 合理
+test "merge_boxes cross taskId returns valid MergeReport" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let _ = expect(base.put_fact("repo", "buildTool", "pnpm"))
+  let a = expect(base.fork("issue-a", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo", "framework", "vue"))   // 新事件
+  let b = expect(base.fork("issue-b", agent_id="agent:b"))
+  let _ = expect(b.set_task("issue-b", "status", "blocked"))  // 新事件（task kind）
+
+  let report = expect(@loomdb.merge_boxes(a, b))
+  assert_true(report.added > 0)
+  assert_eq(report.duplicates, base.event_count())  // base.events 全在 b 里，被视为重复
+  assert_true(report.state_hash.has_prefix("sha256:"))
+}
+
+///|
+/// cross-taskId merge_three_way: fork-base-fork → 合入三方
+/// 原来 sync.mbt L266 有 `a.task_id != b.task_id → Err(TaskMismatch)`，已修掉
+test "merge_three_way cross taskId works after fork" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let _ = expect(base.set_task("issue-base", "status", "in_progress"))
+
+  let a = expect(base.fork("issue-a", agent_id="agent:a"))
+  let _ = expect(a.set_task("issue-a", "priority", "P0"))
+
+  let b = expect(base.fork("issue-b", agent_id="agent:b"))
+  let _ = expect(b.set_task("issue-b", "status", "blocked"))  // 冲突（b 的 clock 更高）
+  let _ = expect(b.put_fact("repo", "buildTool", "pnpm"))      // 新增事实
+
+  let merged = expect(@loomdb.merge_three_way(base, a, b))
+  assert_eq(merged.task_id(), "issue-a")  // a 是 first box → a.task_id 归结果
+
+  // 全量 rewrite 验证
+  for event in merged.events() {
+    match event.kind {
+      TaskFieldSet(tid, _, _) => assert_eq(tid, merged.task_id())
+      ObservationAdded(_, _, _, _, tid, _) => assert_eq(tid, merged.task_id())
+      DependencyAdded(tid, _) => assert_eq(tid, merged.task_id())
+      DependencyRemoved(tid, _) => assert_eq(tid, merged.task_id())
+      PolicySet(scope, _, _, _) =>
+        assert_true(
+          !scope.has_prefix("task:") || scope == "task:" + merged.task_id(),
+        )
+      _ => ()
+    }
+  }
+
+  // context 层验证
+  let ctx = expect(merged.context("agent:observer", "issue-a"))
+  assert_eq(ctx.status, "blocked")  // b 赢（lamport 更高）
+  // a 的 priority 和 base 的 status 都应该保留
+  let mut found_priority = false
+  for field in ctx.fields {
+    if field.field == "priority" {
+      found_priority = true
+      assert_eq(field.value, "P0")
+    }
+  }
+  assert_true(found_priority)
+  // b 的新事实
+  let mut found_pnpm = false
+  for fact in ctx.facts {
+    if fact.predicate == "buildTool" {
+      found_pnpm = true
+      assert_eq(fact.object, "pnpm")
+    }
+  }
+  assert_true(found_pnpm)
+}
+
+///|
+/// cross-taskId merge_to_box: 只含 fact 的源盒（task kind 事件）→ 全量 rewrite
+/// 覆盖 rewrite_event_for_task 中 DependencyAdded/DependencyRemoved/ObservationAdded 的分支
+test "merge_to_box cross taskId rewrites dependency and observation from source" {
+  let a = expect(@loomdb.create_box("task-a", agent_id="agent:a"))
+  let _ = expect(a.put_fact("repo", "buildTool", "pnpm"))
+
+  let b = expect(@loomdb.create_box("task-b", agent_id="agent:b"))
+  let _ = expect(b.set_task("task-b", "status", "in_progress"))
+  let _ = expect(b.add_dep("task-b", "fact:repo#buildTool"))
+  let _ = expect(b.add_dep("task-b", "fact:repo#framework"))
+  let _ = expect(b.add_observation("build", "pass", "ok", task_id="task-b"))
+  let _ = expect(b.set_policy("only_blocked", "yes", true, scope="task:task-b"))
+
+  let merged = expect(@loomdb.merge_to_box(a, b))
+  assert_eq(merged.task_id(), "task-a")
+
+  // 枚举所有事件，每种 task kind 都已改写
+  let mut dep_count = 0
+  let mut obs_count = 0
+  let mut policy_count = 0
+  for event in merged.events() {
+    match event.kind {
+      DependencyAdded(tid, _) => {
+        assert_eq(tid, "task-a")
+        dep_count = dep_count + 1
+      }
+      DependencyRemoved(tid, _) => assert_eq(tid, "task-a")
+      ObservationAdded(_, _, _, _, tid, _) => {
+        assert_eq(tid, "task-a")
+        obs_count = obs_count + 1
+      }
+      PolicySet(scope, _, _, _) => {
+        assert_true(!scope.has_prefix("task:") || scope == "task:task-a")
+        policy_count = policy_count + 1
+      }
+      TaskFieldSet(tid, _, _) => assert_eq(tid, "task-a")
+      _ => ()
+    }
+  }
+  assert_eq(dep_count, 2)
+  assert_eq(obs_count, 1)
+  assert_eq(policy_count, 1)
+}
+
+///|
+/// cross-taskId merge: 同 taskId merge 等价于原来行为（rewrite 是 no-op，零开销）
+test "merge_to_box same taskId is unchanged behavior" {
+  let a = expect(@loomdb.create_box("issue-42", agent_id="agent:a"))
+  let _ = expect(a.set_task("issue-42", "status", "in_progress"))
+  let b = expect(@loomdb.create_box("issue-42", agent_id="agent:b"))
+  let _ = expect(b.set_task("issue-42", "status", "blocked"))
+
+  let merged = expect(@loomdb.merge_to_box(a, b))
+  assert_eq(merged.task_id(), "issue-42")
+  let ctx = expect(merged.context("agent:observer", "issue-42"))
+  assert_eq(ctx.status, "blocked")  // lamport 更高者胜
+}

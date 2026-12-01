@@ -1695,9 +1695,6 @@ fn Box::merge_events(
 
 ///|
 pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
-  if a.task_id != b.task_id {
-    return Err(TaskMismatch)
-  }
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
@@ -1705,7 +1702,15 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
     return Err(CompactedSource)
   }
   let merged = a.copy_box()
-  merged.merge_events(b.events)
+  let events_to_merge = if a.task_id != b.task_id {
+    // 跨 taskId 合并：改写 b 事件里的 task kind 字段归 a
+    b.events.map(fn(e) {
+      rewrite_event_for_task(e, b.task_id, a.task_id)
+    })
+  } else {
+    b.events
+  }
+  merged.merge_events(events_to_merge)
 }
 
 ///|
@@ -1719,7 +1724,7 @@ fn Box::find_event(self : Box, event_id : String) -> Event? {
 }
 
 ///|
-fn rewrite_event_for_task(
+pub fn rewrite_event_for_task(
   event : Event,
   old_task_id : String,
   new_task_id : String,

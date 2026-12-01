@@ -25,4 +25,4 @@ dist/
 # Local tooling state
 .codeartsdoer/
 .security/
-.loombox/
+.loombox*/

@@ -6,8 +6,6 @@ pub fn create_box(String, template? : String, agent_id? : String) -> Result[Box,
 
 pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, LoomError]
 
-pub fn decrypt_box(String, String, agent_id? : String) -> Result[Box, LoomError]
-
 pub fn import_box(String, String) -> Result[Box, LoomError]
 
 pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
@@ -25,6 +23,8 @@ pub fn new_store() -> Store
 pub fn pack_events(Array[Event]) -> EventPack
 
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
+
+pub fn rewrite_event_for_task(Event, String, String) -> Event
 
 pub fn search_by_vector(Array[Double], Array[VectorEntry], limit? : Int32) -> Result[Array[VectorHit], LoomError]
 
@@ -103,6 +103,10 @@ pub struct Box {
   sensitive_fields : Map[String, Bool]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
+  mut search_index_cache : Array[SearchHit]?
+  mut search_index_id_index : Map[String, Int32]
+  mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
+  mut cache_version : Int32
 }
 pub fn Box::actions(Self) -> Array[Action]
 pub fn Box::add_action(Self, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
@@ -130,7 +134,6 @@ pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
 pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
 pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
-pub fn Box::encrypt(Self, String) -> Result[String, LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
@@ -599,7 +602,6 @@ pub fn Store::delta_sync(Self, String, Array[VersionEntry]) -> Result[Array[Even
 pub fn Store::dependencies(Self, String) -> Result[Array[String], LoomError]
 pub fn Store::diff(Self, String, String, String) -> Result[DiffReport, LoomError]
 pub fn Store::disable_policy(Self, String, String, String, scope? : String) -> Result[Event, LoomError]
-pub fn Store::encrypt_box(Self, String, String) -> Result[String, LoomError]
 pub fn Store::events(Self, String) -> Result[Array[Event], LoomError]
 pub fn Store::explain_rules(Self, String, String) -> Result[Array[RuleHit], LoomError]
 pub fn Store::export_audit(Self, String) -> Result[String, LoomError]

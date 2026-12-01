@@ -122,14 +122,19 @@ test "import events rejects malformed and mismatched data" {
     "issue-42",
   ).unwrap_err()
   assert_eq(bad_id.code(), "E_INVALID_EVENT")
+  // L128-132: rewrite task kind 归目标 task_id（跨 taskId import 场景）
   let line = "{\"id\":\"a#1\",\"author\":\"a\",\"clock\":1,\"kind\":\"fact\",\"subject\":\"s\",\"predicate\":\"p\",\"object\":\"o\"}"
   let duplicate = @loomdb.import_events_jsonl(line + "\n" + line, "issue-42").unwrap_err()
   assert_eq(duplicate.code(), "E_INVALID_EVENT")
-  let mismatched = @loomdb.import_events_jsonl(
-    "{\"id\":\"a#1\",\"author\":\"a\",\"clock\":1,\"kind\":\"task\",\"taskId\":\"issue-42\",\"field\":\"status\",\"value\":\"blocked\"}",
+  // import 现在会自动 rewrite task kind 事件归目标 task_id
+  // 注意 id 必须是 author#clock 格式（valid_event 强约束）
+  match @loomdb.import_events_jsonl(
+    "{\"id\":\"a#2\",\"author\":\"a\",\"clock\":2,\"kind\":\"task\",\"taskId\":\"issue-42\",\"field\":\"status\",\"value\":\"blocked\"}",
     "issue-9",
-  ).unwrap_err()
-  assert_eq(mismatched.code(), "E_TASK_MISMATCH")
+  ) {
+    Ok(merged) => assert_eq(merged.task_id(), "issue-9")
+    Err(err) => assert_eq(err.code(), "should-not-fail")
+  }
 }
 
 ///|

@@ -2,7 +2,7 @@
 
 <!-- badges: start -->
 [![CI · Unit tests](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
-[![CI · Native](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
+![](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
 [![CI · Wasm](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=wasm)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
 <!-- badges: end -->
 
@@ -20,10 +20,11 @@ curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 
 # 编译 & 跑测试
 git clone <repo-url> moonbitLoomDB && cd moonbitLoomDB
-moon test -p loomdb           # 274 单元测试全过
+moon test -p loomdb           # 281 单元测试全过
 bash scripts/build_wasm.sh    # → dist/loomdb.wasm
 bash scripts/build_bridge.sh  # → dist/loombox-bridge
 python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
+python3 scripts/multi_agent_demo.py  # 3 场景 24 断言（跨 taskId merge）
 
 # CLI 速览
 python3 platform/cli/loombox.py create issue-42
@@ -61,7 +62,7 @@ python3 platform/cli/loombox.py check   issue-42      # CI 检查（有矛盾则
 |---|---|
 | **事件模型** | 每类写入生成确定性事件：`FactSet`、`TaskFieldSet`、`DecisionAdded`、`ObservationAdded`、`ArtifactAdded` 等。事件含 `id/type/actor/lamport/payload/refs`。 |
 | **状态归约** | `stateHash = sha256(replay(events))`——相同事件序列必然得到相同哈希。LWW 冲突裁决按 Lamport 时钟。 |
-| **合并 / CRDT** | 版本向量 + 三路合并 + 可插拔策略（LWW / OR-Set / Counter）。`merge(A, B)` 后双方哈希一致。 |
+| **合并 / CRDT** | 版本向量 + 三路合并 + 可插拔策略（LWW / OR-Set / Counter）。`merge(A, B)` 后双方哈希一致。**跨 taskId 合并**：fork-base-fork 场景下，`merge(a_task, b_task)` 自动把 B 事件里的 task kind（`TaskFieldSet` / `ObservationAdded` / `DependencyAdded` / `DependencyRemoved` / `PolicySet(scope)`）rewrite 归 A 的 task_id，fact/decision/artifact 零副作用。核心函数 `rewrite_event_for_task`，在 import / merge_to_box / merge_three_way 三层统一生效。 |
 | **检索 / 安全** | 全文 / 字段 / 聚合 / 分页 / 流式 / 跨任务 / 递归规则 / 确定性向量检索；盒子级 + 字段级权限；敏感字段脱敏；完整性校验。 |
 
 ---
@@ -84,10 +85,11 @@ box.why("repo#tool");// 问来由 → 依赖链
 box.next();          // 下一步动作
 box.health();        // 健康度（矛盾事实 / 过期决策 / 未关联观测）
 box.check();         // CI 检查（有矛盾则退出码非零）
-box.merge(other);    // 与另一盒合并（三路合并 + CRDT 收敛）
+box.merge(other);    // 与另一盒合并（同 taskId → CRDT 收敛；跨 taskId → 自动 rewrite task kind）
 box.timeline();      // 事件时间线
 box.causal();        // 因果图（DAG，无环、无悬挂边）
 box.audit();         // 审计导出 JSON
+box.fork("new-task");// fork 自当前盒，所有事件 task kind 自动 rewrite
 ```
 
 完整签名见 [`bindings/loomdb-sdk.d.ts`](bindings/loomdb-sdk.d.ts)。
@@ -107,7 +109,7 @@ box.audit();         // 审计导出 JSON
 | `context/why/next` | 取上下文 / 问来由 / 看下一步 |
 | `timeline/causal/audit` | 时间线 / 因果图 / 审计导出 |
 | `check <task>` | 矛盾检测（退出码非零 = 有问题） |
-| `merge <taskA> <taskB>` | 合并两盒 |
+| `merge <taskA> <taskB>` | 合并两盒（同 taskId CRDT 收敛 / 跨 taskId 自动 rewrite task kind 归 taskA） |
 
 ### MCP Server
 
@@ -165,8 +167,9 @@ stateHash = sha256( canonical( replay( events ) ) )
 ## 测试与验收
 
 ```
-moon test -p loomdb              # 274 tests · 全过
+moon test -p loomdb              # 281 tests · 全过（含 7 个跨 taskId merge 集成测试）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
+python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
 bash scripts/build_wasm.sh       # wasm 编译 + selftest + gzip ≤ 500KB
 ```
 
@@ -200,10 +203,55 @@ moonbitLoomDB/
 │   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
 │   ├── git/                # Git 集成钩子
 │   └── ci/check.sh         # CI 检查脚本
-├── scripts/                # 构建 & 冒烟脚本
+├── scripts/                # 构建 & 冒烟 & 演示脚本
+│   ├── build_wasm.sh
+│   ├── build_bridge.sh
+│   ├── platform_smoke.py
+│   └── multi_agent_demo.py # Planner + Executor 跨 taskId merge 演示
 ├── .github/workflows/ci.yml
 └── moon.mod / moon.pkg
 ```
+
+---
+
+## 跨 taskId merge · 设计
+
+多 Agent 各自 fork 自同一 base 盒后，演化独立 task 的事件必然携带各自的 task_id。merge 时如果把 B 的事件原样 replay 到 A 上，`set_task("task-b", "status", "blocked")` 会触发 `TaskMismatch`。
+
+**解法**：`rewrite_event_for_task(event, old, new)` 在三层入口做全量改写：
+
+```
+                    TaskFieldSet(_, field, value)
+                    → TaskFieldSet(new, field, value)
+                    ObservationAdded(id, tool, status, summary, _, out)
+                    → ObservationAdded(id, tool, status, summary, new, out)
+                    DependencyAdded(_, dep)
+                    → DependencyAdded(new, dep)
+                    DependencyRemoved(_, dep)
+                    → DependencyRemoved(new, dep)
+                    PolicySet(scope, key, val, enabled)  // 仅 scope=="task:"+old 时
+                    → PolicySet("task:"+new, key, val, enabled)
+                    FactSet / FactRetracted / DecisionAdded / ArtifactAdded / ...
+                    → 原样（无 task kind，零副作用）
+```
+
+### 三层入口统一生效
+
+| 入口 | 文件 | 触发时机 |
+|---|---|---|
+| `Box::fork(new_task_id)` | `box.mbt:1782` | fork 时立即把所有旧事件的 task kind 重写成新 task_id |
+| `merge_to_box(a, b)` / `merge_boxes(a, b)` | `box.mbt:1706` / `api.mbt:969` | `a.task_id != b.task_id` 时对 b.events 做 map rewrite |
+| `merge_three_way(base, a, b)` | `sync.mbt:279` | 同上，对 b.events rewrite 后再 merge |
+| `import_events_jsonl(data, task_id)` | `import_events.mbt:412` | bridge 入口，构造目标 task 盒时自动 rewrite（防 replay 炸） |
+| Python SDK | `platform/sdk/python/loomdb.py:314` | 已去掉 `if other.task != self.task → raise` 这一层硬挡 |
+
+### 不变量 & 幂等
+
+- 同 taskId merge：rewrite 是恒等变换，零额外开销（`old == new → 事件不变`）
+- 跨 taskId merge：rewrite 后 A 和 B 的 stateHash 各自收敛（Lamport 裁决 + 事件集去重）
+- `merge_to_box(merged, b)` 幂等：同一 b.events merge 两次 → 同一 state_hash
+- fork + merge 链路完整验证：`base.fork("a") → 演化 → base.fork("b") → 演化 → merge` 后 `merged.events()` 遍历，所有 task kind 事件的 task_id 必须等于 merged.task_id()
+- **7 个单元测试** 全部覆盖：fork 后全量 rewrite、fact 零副作用、幂等性、MergeReport、merge_three_way、dep/obs/policy 分支精确计数、同 taskId 回归保护
 
 ---
 

@@ -312,8 +312,6 @@ class LoomBox:
         )["audit"]
 
     def merge(self, other: "LoomBox") -> dict[str, Any]:
-        if other.task != self.task:
-            raise LoomError("E_TASK_MISMATCH", f"{self.task} != {other.task}")
         result = self.bridge.call(
             {
                 "op": "merge",

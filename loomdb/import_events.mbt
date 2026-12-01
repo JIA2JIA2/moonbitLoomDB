@@ -407,6 +407,11 @@ fn build_imported_box(
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
   }
+  // 自动 rewrite task kind 事件归目标 task_id
+  // （跨 taskId import / merge 场景：事件来自别的盒子，task kind 字段不同，统一改写）
+  let events = events.map(fn(e) {
+    rewrite_event_for_task(e, "", task_id)
+  })
   let seen : Map[String, Unit] = Map([])
   let mut max_clock = 0
   for event in events {
@@ -414,25 +419,7 @@ fn build_imported_box(
       return Err(InvalidEvent)
     }
     seen.set(event.id, ())
-    match event.kind {
-      TaskFieldSet(other, _, _) =>
-        if other != task_id {
-          return Err(TaskMismatch)
-        }
-      DependencyAdded(other, _) =>
-        if other != task_id {
-          return Err(TaskMismatch)
-        }
-      DependencyRemoved(other, _) =>
-        if other != task_id {
-          return Err(TaskMismatch)
-        }
-      ObservationAdded(_, _, _, _, other, _) =>
-        if other != task_id {
-          return Err(TaskMismatch)
-        }
-      _ => ()
-    }
+    // task kind 事件已在上面 rewrite 归 task_id，不再检查
     if event.clock > max_clock {
       max_clock = event.clock
     }
