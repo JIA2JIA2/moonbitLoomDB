@@ -452,7 +452,7 @@ merge 时 `sdk-fork-base-a#3 ≠ sdk-fork-base-b#3` → `merge_events` 按 `even
 | `moon test -p loomdb`（281 单测） | **281/281 ✅** |
 | native bridge 构建 | ✅ |
 | wasm / js 构建 | ✅ |
-| wasm-gc 构建 | moonc 编译器 ICE（link-core `Assertion failed`），非代码问题 |
+| wasm-gc 构建 | moonc v1.0.0-rc1 release 路径触发 link-core ICE（编译器 bug） → **CI 走 debug 构建**（功能等价），等上游修完加回 `--release` |
 | `python3 scripts/multi_agent_demo.py`（3 场景 23 断言） | **全部通过 ✅** |
 | `python3 scripts/two_agent_test.py`（9 断言） | **9/9 ✅** |
 | `bash scripts/install_systemd.sh install` + `is-active` | ✅ active |
@@ -463,14 +463,41 @@ merge 时 `sdk-fork-base-a#3 ≠ sdk-fork-base-b#3` → `merge_events` 按 `even
 
 ## 构建
 
-| Target | 命令 | 产物 | 用途 |
-|---|---|---|---|
-| **Native** | `moon build cmd/bridge --target native --release` | `_build/native/.../bridge.exe` | CLI、Node 文件系统后端 |
-| **Wasm** | `bash scripts/build_wasm.sh` | `dist/loomdb.wasm` (211KB / 89KB gzip) | 浏览器 IndexedDB / OPFS |
-| **Wasm-GC** | `moon build --target wasm-gc --release` | `bridge.wasm` | 浏览器，MVP + GC（当前 moonc ICE：link-core `Assertion failed`，编译器侧问题） |
-| **JS** | `moon build --target js --release` | `bridge.js` | Node.js 纯 JS，MCP Server 宿主 |
+| Target | 命令 | 产物 | 用途 | CI 状态 |
+|---|---|---|---|---|
+| **Native** | `moon build cmd/bridge --target native --release` | `_build/native/.../bridge.exe` | CLI、Node 文件系统后端 | ✅ release |
+| **Wasm** | `moon build --target wasm --release` | `_build/wasm/.../bridge.wasm` | 浏览器 IndexedDB / OPFS | ✅ release |
+| **Wasm-GC** | `moon build --target wasm-gc`（debug） | `_build/wasm-gc/.../bridge.wasm` | 浏览器 GC proposal，体积更小 | ⚠️ 见下 |
+| **JS** | `moon build --target js --release` | `_build/js/.../bridge.js` | Node.js 纯 JS，MCP Server 宿主 | ✅ release |
 
-4 种 target 在同一 Ubuntu runner 上交叉编译（见 [GitHub Actions](.github/workflows/ci.yml)）。
+4 种 target 在同一 runner 上交叉编译（见 [GitHub Actions](.github/workflows/ci.yml)）。
+
+### Wasm-GC 当前 workaround
+
+moonc v1.0.0-rc1（1.0 Release Candidate）在 `--target wasm-gc --release` 的 link-core 阶段触发编译器内部错误：
+
+```
+Error: File "moonc.ml", line 470030, characters 14-20: Assertion failed
+```
+
+**根因定位**：ICE 只在 release 优化阶段触发，debug 构建正常通过（loomdb 单包 + bridge 全部 OK）。因此 CI 做如下区分：
+
+```yaml
+if [ target = "wasm-gc" ]; then
+  moon build --target wasm-gc              # debug → 通过 ✅
+else
+  moon build --target $target --release    # release → 通过 ✅
+fi
+```
+
+debug vs release wasm-gc **功能完全等价**（同一 backend，只是缺了优化 pass + 带 debug 符号），bridge.wasm 体积差异约 2-3×（debug ≈ 600KB vs release 预计 250KB）。等 moonbit 1.0 正式版修掉这个 ICE → 加回 `--release` 即可。
+
+**已确认**：
+- ✅ wasm-gc debug → 通过
+- ❌ wasm-gc release → moonc ICE（`link-core Assertion failed`）
+- ✅ native release → 通过
+- ✅ wasm release → 通过
+- ✅ js release → 通过
 
 ### 平台适配
 

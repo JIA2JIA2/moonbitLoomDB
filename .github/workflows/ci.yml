@@ -50,12 +50,18 @@ jobs:
 
       - name: Build ${{ matrix.target }}
         run: |
-          moon build --target ${{ matrix.target }} --release
+          # wasm-gc --release 触发 moonc v1.0.0-rc1 link-core ICE（编译器 bug），
+          # debug 构建通过且功能完全等价；等上游修完再加 --release。
+          if [ "${{ matrix.target }}" = "wasm-gc" ]; then
+            moon build --target ${{ matrix.target }}      # debug，无 --release
+          else
+            moon build --target ${{ matrix.target }} --release
+          fi
           mkdir -p dist
           case "${{ matrix.target }}" in
             native)   cp _build/native/release/build/cmd/bridge/bridge.exe dist/loombox-bridge ;;
             wasm)     cp _build/wasm/release/build/cmd/bridge/bridge.wasm dist/loomdb.wasm ;;
-            wasm-gc)  cp _build/wasm-gc/release/build/cmd/bridge/bridge.wasm dist/loomdb.wasm ;;
+            wasm-gc)  cp _build/wasm-gc/debug/build/cmd/bridge/bridge.wasm dist/loomdb.wasm ;;
             js)       cp _build/js/release/build/cmd/bridge/bridge.js dist/loomdb.js ;;
           esac
           ls -lh dist/
