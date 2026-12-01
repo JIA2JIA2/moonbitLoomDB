@@ -2,7 +2,7 @@
 
 <!-- badges: start -->
 [![CI · Unit tests](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
-![](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
+[![CI · Native](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
 [![CI · Wasm](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=wasm)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
 <!-- badges: end -->
 
