@@ -642,6 +642,56 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     }
   } else if op == "ping" {
     Ok(ok_response(cache_hit, [("ping", jstr("pong"))]))
+  } else if op == "snapshot" {
+    // 返回 checkpoint + delta：checkpoint = clock <= cp_clock 的 events，delta = clock > cp_clock 的 events
+    let cp_clock : Int32 = match input {
+      Object(map) =>
+        match map.get("clock") {
+          Some(Number(n, ..)) => n.to_int()
+          _ => box.clock
+        }
+      _ => box.clock
+    }
+    let all_events = box.events
+    let cp_lines : Array[String] = []
+    let delta_lines : Array[String] = []
+    for e in all_events {
+      if e.clock <= cp_clock { cp_lines.push(@loomdb.event_json(e)) }
+      else { delta_lines.push(@loomdb.event_json(e)) }
+    }
+    Ok(
+      ok_response(cache_hit, [
+        ("checkpoint", jstr(cp_lines.join("\n"))),
+        ("delta", jstr(delta_lines.join("\n"))),
+        ("clock", jnum(cp_clock)),
+        ("eventCount", jnum(all_events.length())),
+        ("stateHash", jstr(box.state_hash())),
+      ]),
+    )
+  } else if op == "restore_checkpoint" {
+    // checkpoint import + delta incremental apply → 返回完整 events
+    let checkpoint_data = field_string(input, "checkpoint")
+    let delta_data = field_string(input, "delta")
+    let agent = field_optional(input, "agentId").unwrap_or(agent_id)
+    // import checkpoint → rebuild
+    let cp_box = match @loomdb.import_events_jsonl(checkpoint_data, task_id, agent_id=agent) {
+      Ok(b) => b
+      Err(error) => return Err(error)
+    }
+    // apply delta events incrementally
+    let delta_events = match @loomdb.decode_events_jsonl(delta_data) {
+      Ok(evts) => evts
+      Err(_) => []
+    }
+    let _ = cp_box.apply_events_incremental(delta_events)
+    cache.set(task_id, cp_box)
+    Ok(
+      ok_response(cache_hit, [
+        ("stateHash", jstr(cp_box.state_hash())),
+        ("events", jstr(cp_box.export_events_jsonl())),
+        ("clock", jnum(cp_box.clock)),
+      ]),
+    )
   } else {
     Err(@loomdb.InvalidEvent)
   }

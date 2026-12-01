@@ -213,6 +213,12 @@ class FileStore:
     def events_path(self, task: str) -> Path:
         return self.task_dir(task) / "events.jsonl"
 
+    def checkpoint_path(self, task: str) -> Path:
+        return self.task_dir(task) / "checkpoint.json"
+
+    def checkpoint_events_path(self, task: str) -> Path:
+        return self.task_dir(task) / "checkpoint.events.jsonl"
+
     def metadata_path(self, task: str) -> Path:
         return self.task_dir(task) / "box.json"
 
@@ -241,6 +247,56 @@ class FileStore:
 
     def save_events(self, task: str, events: str) -> None:
         self.events_path(task).write_text(events, encoding="utf-8")
+
+    # ── checkpoint 管理 ──────────────────────────────────────────
+
+    def has_checkpoint(self, task: str) -> bool:
+        return self.checkpoint_path(task).exists() and self.checkpoint_events_path(task).exists()
+
+    def read_checkpoint(self, task: str) -> dict[str, Any]:
+        """返回 checkpoint.json 的内容，或 raise E_NO_CHECKPOINT。"""
+        path = self.checkpoint_path(task)
+        if not path.exists():
+            raise LoomError("E_NO_CHECKPOINT", task)
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def delta_events(self, task: str) -> str:
+        """返回 events.jsonl 中 clock > checkpoint.clock 的部分（JSONL 字符串）。
+        若没有 checkpoint，返回完整 events。"""
+        if not self.has_checkpoint(task):
+            return self.events(task)
+        cp = self.read_checkpoint(task)
+        cp_clock: int = cp.get("clock", 0)
+        delta_lines = [
+            line for line in self.events(task).splitlines()
+            if line.strip() and json.loads(line).get("clock", 0) > cp_clock
+        ]
+        return "\n".join(delta_lines)
+
+    def write_checkpoint(self, task: str, clock: int, checkpoint_events: str,
+                         state_hash: str | None = None) -> dict[str, Any]:
+        """写 checkpoint.json + checkpoint.events.jsonl，返回 checkpoint dict。"""
+        directory = self.task_dir(task)
+        directory.mkdir(parents=True, exist_ok=True)
+        cp = {
+            "task": task,
+            "clock": clock,
+            "timestamp": int(os.path.getmtime(self.events_path(task))) if self.events_path(task).exists() else 0,
+        }
+        if state_hash:
+            cp["stateHash"] = state_hash
+        self.checkpoint_path(task).write_text(
+            json.dumps(cp, indent=2) + "\n", encoding="utf-8"
+        )
+        self.checkpoint_events_path(task).write_text(checkpoint_events, encoding="utf-8")
+        return cp
+
+    def clear_checkpoint(self, task: str) -> None:
+        for p in (self.checkpoint_path(task), self.checkpoint_events_path(task)):
+            try:
+                p.unlink()
+            except FileNotFoundError:
+                pass
 
     def list(self) -> list[dict[str, str]]:
         if not self.root.exists():
@@ -525,3 +581,76 @@ class LoomBox:
         except FileNotFoundError:
             forked._events_cache_mtime = 0.0
         return forked
+
+    # ── 增量快照 / delta restore ────────────────────────────────
+
+    def snapshot(self, clock: int | None = None) -> dict[str, Any]:
+        """为当前 box 做 checkpoint。
+
+        若 clock=None，使用 bridge 缓存里的最新 clock。
+        返回 dict：{clock, stateHash, checkpoint (JSONL), delta (JSONL), checkpointPath}
+        同时把 checkpoint.json + checkpoint.events.jsonl 写入磁盘。
+        """
+        result = self.bridge.call(
+            {
+                "op": "snapshot",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self.events(),
+                "reload": True,
+                **({"clock": clock} if clock is not None else {}),
+            }
+        )
+        cp_clock: int = int(result["clock"])
+        # 写 checkpoint 到磁盘
+        self.store.write_checkpoint(
+            self.task,
+            clock=cp_clock,
+            checkpoint_events=result["checkpoint"],
+            state_hash=result.get("stateHash"),
+        )
+        return {
+            "clock": cp_clock,
+            "stateHash": result.get("stateHash", ""),
+            "checkpoint": result["checkpoint"],
+            "delta": result["delta"],
+            "checkpointPath": str(self.store.checkpoint_path(self.task)),
+            "eventCount": int(result.get("eventCount", 0)),
+        }
+
+    def restore_from_checkpoint(self) -> dict[str, Any]:
+        """从磁盘 checkpoint + events.jsonl 中 delta 重建 box。
+
+        流程：读取 checkpoint.json → checkpoint.events.jsonl + events.jsonl 中
+        clock > checkpoint.clock 的部分 → bridge restore_checkpoint → 更新 events.jsonl
+        返回 dict：{stateHash, clock, eventCount}
+        """
+        if not self.store.has_checkpoint(self.task):
+            raise LoomError("E_NO_CHECKPOINT", self.task)
+        checkpoint_events = self.store.checkpoint_events_path(self.task).read_text(encoding="utf-8")
+        delta = self.store.delta_events(self.task)
+        result = self.bridge.call(
+            {
+                "op": "restore_checkpoint",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self.events(),  # 传给 _prepare_request 做 bridge cache 同步
+                "reload": True,
+                "checkpoint": checkpoint_events,
+                "delta": delta,
+            }
+        )
+        # restore_checkpoint 返回完整 events → 覆盖写磁盘
+        self.store.save_events(self.task, result["events"])
+        self._events_cache = result["events"]
+        try:
+            self._events_cache_mtime = self.events_path.stat().st_mtime
+        except FileNotFoundError:
+            self._events_cache_mtime = 0.0
+        # checkpoint 现在已经不再是 checkpoint 了——delta 被吸收，清除旧 checkpoint
+        self.store.clear_checkpoint(self.task)
+        return {
+            "stateHash": result["stateHash"],
+            "clock": int(result["clock"]),
+            "eventCount": len(result["events"].splitlines()),
+        }
