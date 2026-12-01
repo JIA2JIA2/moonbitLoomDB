@@ -60,6 +60,7 @@ class Bridge:
         self._proc: subprocess.Popen[str] | None = None
         self._lock = threading.Lock()
         self._use_persistent = os.environ.get("LOOMBOX_BRIDGE_PERSISTENT", "1") != "0"
+        self._cache_tasks: set[str] = set()  # 已知在 bridge BoxCache 里的 task_id
 
     # ── 进程管理 ────────────────────────────────────────────────
 
@@ -101,33 +102,56 @@ class Bridge:
     DATA_VIA_STDIN = "@@stdin"  # bridge 协议：events JSONL 从 stdin 单独传
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
-        """发 JSON 请求，收 JSON 响应。data 字段自动走 stdin（不嵌 argv）。"""
+        """发 JSON 请求，收 JSON 响应。
+
+        - data 字段自动走 stdin（不嵌 argv）
+        - 空 events 不传 data（bridge 用 BoxCache / create_box）
+        - 非 reload + 已知 cache hit → 不传 data（bridge cache hit 时完全忽略 data）
+        - 响应里的 cacheHit 自动更新本地 _cache_tasks 状态
+        """
+        task_id = payload.get("taskId", "")
         if self._use_persistent:
             try:
-                return self._call_persistent(payload)
+                result = self._call_persistent(payload)
+                self._update_cache_state(task_id, result)
+                return result
             except Exception:  # noqa: BLE001
-                # stdin 模式 bridge 可能不支持（旧版本只有 argv 模式），回退
                 self.close()
                 self._use_persistent = False
-        return self._call_one_shot(payload)
+        result = self._call_one_shot(payload)
+        self._update_cache_state(task_id, result)
+        return result
 
-    def _prepare_request(self, payload: dict[str, Any]) -> tuple[str, str | None]:
+    def _prepare_request(
+        self, payload: dict[str, Any], force_data: bool = False
+    ) -> tuple[str, str | None]:
         """拆分 payload：返回 (payload_json_line, events_text_or_None)。
-        若 payload 带 data 字段 → 替换成 DATA_VIA_STDIN，events 单独返回。
-        否则原样返回（events=None）。"""
-        events = payload.pop("data", None)
-        if events is not None:
+        空 events 视为不需要 data；已知 task_id 在 bridge cache 里且非 reload → 不传 data。"""
+        task_id = payload.get("taskId", "")
+        reload_flag = bool(payload.get("reload"))
+        data = payload.pop("data", None)
+        has_events = bool(data and data.strip())  # 空字符串也视为无 data
+        send_data = (
+            force_data
+            or reload_flag
+            or (has_events and task_id not in self._cache_tasks)
+            or (task_id not in self._cache_tasks)  # 第一次 call：必须让 bridge import（即使空 events）
+        )
+        # 但如果 send_data=True 但 has_events=False（空 events），也不传——bridge 空 events 会触发 BridgeRestarted
+        # 第一次 call + 空 events 是 create 场景 → bridge 调 create_box 不需要 events
+        send_data = send_data and has_events
+        if send_data:
             payload["data"] = self.DATA_VIA_STDIN
-        request = json.dumps(payload, separators=(",", ":"))
-        return request, events
+        return json.dumps(payload, separators=(",", ":")), (data if send_data else None)
 
-    def _call_persistent(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def _call_persistent(
+        self, payload: dict[str, Any], force_data: bool = False
+    ) -> dict[str, Any]:
         with self._lock:
             self._ensure_running()
             assert self._proc is not None
             assert self._proc.stdin is not None and self._proc.stdout is not None
-            request, events = self._prepare_request(payload)
-            # 协议：payload 一行 + events 多行 + "__END__" 分隔（若有 events）
+            request, events = self._prepare_request(payload, force_data)
             if events is not None:
                 self._proc.stdin.write(request + "\n" + events + "\n__END__\n")
             else:
@@ -147,7 +171,6 @@ class Bridge:
 
     def _call_one_shot(self, payload: dict[str, Any]) -> dict[str, Any]:
         request, events = self._prepare_request(payload)
-        # argv 传 JSON，events 从 stdin 传（若有）
         input_text = (events + "\n__END__\n") if events is not None else None
         proc = subprocess.run(
             [str(self.path), request],
@@ -168,6 +191,16 @@ class Bridge:
         if not result.get("ok"):
             raise LoomError(result.get("code", "E_BRIDGE_FAILED"))
         return result
+
+    def _update_cache_state(self, task_id: str, result: dict[str, Any]) -> None:
+        """根据 bridge 返回的 cacheHit 字段更新本地 _cache_tasks。"""
+        if not task_id:
+            return
+        if result.get("cacheHit"):
+            self._cache_tasks.add(task_id)
+        else:
+            # cache miss → 可能是第一次 call 或 reload → 也加进 set（下次就 hit 了）
+            self._cache_tasks.add(task_id)
 
 
 class FileStore:
@@ -306,7 +339,12 @@ class LoomBox:
             }
         )
         self.store.save_events(self.task, result["events"])
-        self._invalidate_events_cache()
+        # bridge 返回的 events 就是刚写磁盘的完整内容 → 回填缓存
+        self._events_cache = result["events"]
+        try:
+            self._events_cache_mtime = self.events_path.stat().st_mtime
+        except FileNotFoundError:
+            self._events_cache_mtime = 0.0
         return result
 
     def set(self, field: str, value: str) -> dict[str, Any]:
@@ -445,7 +483,11 @@ class LoomBox:
             }
         )
         self.store.save_events(self.task, result["events"])
-        self._invalidate_events_cache()
+        self._events_cache = result["events"]
+        try:
+            self._events_cache_mtime = self.events_path.stat().st_mtime
+        except FileNotFoundError:
+            self._events_cache_mtime = 0.0
         return result
 
     def fork(self, new_task_id: str) -> "LoomBox":
@@ -476,6 +518,10 @@ class LoomBox:
         self.store.save_events(new_task_id, result["events"])
         # 返回新 LoomBox 实例（同一 store + bridge）
         forked = LoomBox(self.store, new_task_id, self.agent, self.bridge)
+        fork_path = self.store.events_path(new_task_id)
         forked._events_cache = result["events"]
-        forked._events_cache_mtime = 0.0
+        try:
+            forked._events_cache_mtime = fork_path.stat().st_mtime
+        except FileNotFoundError:
+            forked._events_cache_mtime = 0.0
         return forked

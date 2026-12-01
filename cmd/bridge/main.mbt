@@ -46,6 +46,20 @@ async fn resolve_payload(input : @json.Json) -> @json.Json {
 }
 
 ///|
+/// 构造成功响应，统一带 ok + cacheHit 字段，其余字段由调用方追加。
+fn ok_response(cache_hit : Bool, extra : Array[(String, @json.Json)]) -> @json.Json {
+  let pairs : Array[(String, @json.Json)] = [
+    ("ok", jbool(true)),
+    ("cacheHit", jbool(cache_hit)),
+  ]
+  // 手动追加 extra 到 pairs（Array.concat 不存在）
+  let map : Map[String, @json.Json] = Map([])
+  for (k, v) in pairs { map.set(k, v) }
+  for (k, v) in extra { map.set(k, v) }
+  @json.Json::object(map)
+}
+
+///|
 fn jstr(value : String) -> @json.Json {
   @json.Json::string(value)
 }
@@ -191,19 +205,20 @@ pub fn BoxCache::get_or_load(
   agent_id : String,
   data : String,
   reload : Bool,
-) -> Result[@loomdb.Box, @loomdb.LoomError] {
+) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError] {
   if !reload {
     match self.boxes.get(task_id) {
-      Some(box) => return Ok(box)
+      Some(box) => return Ok((box, true))
       None => ()
     }
   }
+  // cache miss（或 reload）→ 走 load_box：data 非 blank → import；data 空 → create_box
   let box = match load_box(task_id, agent_id, data) {
     Ok(b) => b
     Err(err) => return Err(err)
   }
   self.boxes.set(task_id, box)
-  Ok(box)
+  Ok((box, false))
 }
 
 ///|
@@ -519,8 +534,8 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")
   let reload = field_bool(input, "reload")
-  let box = match cache.get_or_load(task_id, agent_id, data, reload) {
-    Ok(value) => value
+  let (box, cache_hit) = match cache.get_or_load(task_id, agent_id, data, reload) {
+    Ok((b, h)) => (b, h)
     Err(error) => return Err(error)
   }
   if op == "apply" {
@@ -537,16 +552,14 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Err(error) => return Err(error)
     }
     Ok(
-      jobj([
-        ("ok", jbool(true)),
+      ok_response(cache_hit, [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
       ]),
     )
   } else if op == "events" {
     Ok(
-      jobj([
-        ("ok", jbool(true)),
+      ok_response(cache_hit, [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
       ]),
@@ -557,48 +570,43 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     let sort = field_optional(input, "sort")
     match box.context(agent_id, task_id, as_of?, view?, sort?) {
       Ok(pack) =>
-        Ok(jobj([("ok", jbool(true)), ("context", context_json(pack))]))
+        Ok(ok_response(cache_hit, [("context", context_json(pack))]))
       Err(error) => Err(error)
     }
   } else if op == "why" {
     match box.why(task_id, field_string(input, "field")) {
       Ok(explanation) =>
-        Ok(jobj([("ok", jbool(true)), ("why", explanation_json(explanation))]))
+        Ok(ok_response(cache_hit, [("why", explanation_json(explanation))]))
       Err(error) => Err(error)
     }
   } else if op == "next" {
     match box.next(agent_id, task_id) {
       Ok(actions) =>
         Ok(
-          jobj([
-            ("ok", jbool(true)),
+          ok_response(cache_hit, [
             ("actions", jarr(actions.map(action_json))),
           ]),
         )
       Err(error) => Err(error)
     }
   } else if op == "health" {
-    Ok(jobj([("ok", jbool(true)), ("health", health_json(box.health()))]))
+    Ok(ok_response(cache_hit, [("health", health_json(box.health()))]))
   } else if op == "timeline" {
     Ok(
-      jobj([
-        ("ok", jbool(true)),
+      ok_response(cache_hit, [
         ("timeline", jarr(box.timeline().map(timeline_json))),
       ]),
     )
   } else if op == "causal" {
     Ok(
-      jobj([
-        ("ok", jbool(true)),
+      ok_response(cache_hit, [
         ("edges", jarr(box.causal_graph().map(edge_json))),
       ]),
     )
   } else if op == "audit" {
-    Ok(jobj([("ok", jbool(true)), ("audit", jstr(box.export_audit()))]))
+    Ok(ok_response(cache_hit, [("audit", jstr(box.export_audit()))]))
   } else if op == "merge" {
     let other_data = field_string(input, "otherData")
-    // Python 侧已经对 other 做过 fork 时的 rewrite（fork 事件里 taskId 就是新 task_id）
-    // 但 fork 后 other 自己 edit 产生的事件也带了新 task_id —— 所以我们需要知道 other 的 task_id
     let other_task_id = field_optional(input, "otherTaskId")
     let other = match load_box(other_task_id.unwrap_or(task_id), agent_id, other_data) {
       Ok(value) => value
@@ -606,11 +614,9 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     }
     match @loomdb.merge_to_box(box, other) {
       Ok(merged) => {
-        // merge 后更新主缓存
         cache.set(task_id, merged)
         Ok(
-          jobj([
-            ("ok", jbool(true)),
+          ok_response(cache_hit, [
             ("stateHash", jstr(merged.state_hash())),
             ("events", jstr(merged.export_events_jsonl())),
           ]),
@@ -624,8 +630,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Ok(forked) => {
         cache.set(new_task_id, forked)
         Ok(
-          jobj([
-            ("ok", jbool(true)),
+          ok_response(cache_hit, [
             ("taskId", jstr(new_task_id)),
             ("agentId", jstr(forked.agent_id)),
             ("stateHash", jstr(forked.state_hash())),
@@ -636,7 +641,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Err(error) => Err(error)
     }
   } else if op == "ping" {
-    Ok(jobj([("ok", jbool(true)), ("ping", jstr("pong"))]))
+    Ok(ok_response(cache_hit, [("ping", jstr("pong"))]))
   } else {
     Err(@loomdb.InvalidEvent)
   }

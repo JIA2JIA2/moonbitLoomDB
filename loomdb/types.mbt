@@ -91,6 +91,7 @@ pub(all) enum LoomError {
   InvalidAccess
   InvalidKey
   IntegrityFailed
+  BridgeRestarted
 }
 
 ///|
@@ -149,6 +150,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidAccess => "E_INVALID_ACCESS"
     InvalidKey => "E_INVALID_KEY"
     IntegrityFailed => "E_INTEGRITY_FAILED"
+    BridgeRestarted => "E_BRIDGE_RESTARTED"
   }
 }
 
