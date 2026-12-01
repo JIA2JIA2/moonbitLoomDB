@@ -21,10 +21,23 @@ fn compare_event(a : Event, b : Event) -> Int32 {
 }
 
 ///|
+/// Fast path: O(n) check → already sorted → return events directly (zero-copy, zero-sort).
+/// Fallback: O(n log n) copy + sort (defensive for merge/compact edge cases where events order may be broken).
+/// NOTE: 必须返回 Array copy 因为 14 个调用者里有 mutate 返回值的场景（pack.mbt / history.mbt 等）。
 fn sorted_events(events : Array[Event]) -> Array[Event] {
-  let ordered = events.copy()
-  ordered.sort_by(compare_event)
-  ordered
+  // O(n) 检查：如果已经 sorted → 安全 copy 再返回（调用者可能 mutate）
+  let copy = events.copy()
+  let mut sorted = true
+  let mut i : Int32 = 1
+  while i < copy.length() {
+    match compare_event(copy[i - 1], copy[i]) {
+      x if x <= 0 => i = i + 1
+      _ => { sorted = false; i = copy.length() }
+    }
+  }
+  if sorted { return copy }
+  copy.sort_by(compare_event)
+  copy
 }
 
 ///|
@@ -346,12 +359,31 @@ fn[V] sorted_keys(map : Map[String, V]) -> Array[String] {
 }
 
 ///|
-fn Box::canonical(self : Box) -> String {
-  let mut output = "loomdb:state:v1|" + escape_field(self.task_id)
-  for key in sorted_keys(self.facts) {
-    match self.facts.get(key) {
+/// canonical() 的 builder：collect 所有片段 → 一次性 join。
+/// 替代 repeated `output = output +`（O(n²) 累积分配）。
+fn canonical_builder(task_id : String, facts : Map[String, FactState],
+                      dependencies : Map[String, DependencyState],
+                      tasks : Map[String, Map[String, FieldState]],
+                      decision_ids : Array[String],
+                      decisions : Map[String, DecisionState],
+                      observation_ids : Array[String],
+                      observations : Map[String, ObservationState],
+                      artifact_ids : Array[String],
+                      artifacts : Map[String, ArtifactState],
+                      policies : Map[String, PolicyState],
+                      actions : Map[String, ActionState],
+                      merge_strategies : Map[String, String],
+                      permissions : Map[String, String],
+                      field_visibility : Map[String, Bool],
+                      sensitive_fields : Map[String, Bool],
+                      integrity_ledger : String?) -> String {
+  let parts : Array[String] = []
+  parts.push("loomdb:state:v1|")
+  parts.push(escape_field(task_id))
+  for key in sorted_keys(facts) {
+    match facts.get(key) {
       Some(fact) =>
-        output = output +
+        parts.push(
           "|fact|" +
           escape_field(key) +
           "|" +
@@ -380,43 +412,41 @@ fn Box::canonical(self : Box) -> String {
             Some(value) => value.to_string()
             None => ""
           })
+        )
       None => ()
     }
   }
-  for dependency in sorted_keys(self.dependencies) {
-    match self.dependencies.get(dependency) {
+  for dependency in sorted_keys(dependencies) {
+    match dependencies.get(dependency) {
       Some(state) =>
-        output = output +
-          "|dependency|" +
-          escape_field(dependency) +
-          "|" +
-          escape_field(state.event_id)
+        parts.push("|dependency|" + escape_field(dependency) + "|" + escape_field(state.event_id))
       None => ()
     }
   }
-  for task_id in sorted_keys(self.tasks) {
-    match self.tasks.get(task_id) {
+  for task_id_key in sorted_keys(tasks) {
+    match tasks.get(task_id_key) {
       Some(fields) =>
         for field in sorted_keys(fields) {
           match fields.get(field) {
             Some(value) =>
-              output = output +
+              parts.push(
                 "|field|" +
-                escape_field(task_id) +
+                escape_field(task_id_key) +
                 "|" +
                 escape_field(field) +
                 "|" +
                 escape_field(value.value) +
                 "|" +
                 escape_field(value.event_id)
+              )
             None => ()
           }
         }
       None => ()
     }
   }
-  for id in self.decision_ids {
-    match self.decisions.get(id) {
+  for id in decision_ids {
+    match decisions.get(id) {
       Some(value) => {
         let supersedes = match value.supersedes {
           Some(text) => escape_field(text)
@@ -426,8 +456,7 @@ fn Box::canonical(self : Box) -> String {
           Some(text) => escape_field(text)
           None => ""
         }
-        output = output +
-          "|decision|" +
+        let mut line = "|decision|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.question) +
@@ -439,17 +468,18 @@ fn Box::canonical(self : Box) -> String {
           supersedes +
           "|" +
           superseded_by
-        let dependencies = value.depends_on.copy()
-        dependencies.sort_by(fn(a, b) { a.compare(b) })
-        for dependency in dependencies {
-          output = output + "|ddep|" + escape_field(dependency)
+        let depends = value.depends_on.copy()
+        depends.sort_by(fn(a, b) { a.compare(b) })
+        for d in depends {
+          line = line + "|ddep|" + escape_field(d)
         }
+        parts.push(line)
       }
       None => ()
     }
   }
-  for id in self.observation_ids {
-    match self.observations.get(id) {
+  for id in observation_ids {
+    match observations.get(id) {
       Some(value) => {
         let mut line = "|observation|" +
           escape_field(value.id) +
@@ -462,18 +492,18 @@ fn Box::canonical(self : Box) -> String {
           "|" +
           escape_field(value.task_id)
         match value.output_ref {
-          Some(output_ref) => line = line + "|" + escape_field(output_ref)
+          Some(oref) => line = line + "|" + escape_field(oref)
           None => ()
         }
-        output = output + line
+        parts.push(line)
       }
       None => ()
     }
   }
-  for id in self.artifact_ids {
-    match self.artifacts.get(id) {
+  for id in artifact_ids {
+    match artifacts.get(id) {
       Some(value) =>
-        output = output +
+        parts.push(
           "|artifact|" +
           escape_field(value.id) +
           "|" +
@@ -482,13 +512,14 @@ fn Box::canonical(self : Box) -> String {
           escape_field(value.uri) +
           "|" +
           escape_field(value.content_hash)
+        )
       None => ()
     }
   }
-  for storage_key in sorted_keys(self.policies) {
-    match self.policies.get(storage_key) {
+  for storage_key in sorted_keys(policies) {
+    match policies.get(storage_key) {
       Some(value) =>
-        output = output +
+        parts.push(
           "|policy|" +
           escape_field(value.scope) +
           "|" +
@@ -497,13 +528,14 @@ fn Box::canonical(self : Box) -> String {
           escape_field(value.value) +
           "|" +
           (if value.enabled { "1" } else { "0" })
+        )
       None => ()
     }
   }
-  for id in sorted_keys(self.actions) {
-    match self.actions.get(id) {
+  for id in sorted_keys(actions) {
+    match actions.get(id) {
       Some(value) =>
-        output = output +
+        parts.push(
           "|action|" +
           escape_field(value.id) +
           "|" +
@@ -528,58 +560,54 @@ fn Box::canonical(self : Box) -> String {
           escape_field(value.observation_id) +
           "|" +
           escape_field(value.plan_id)
+        )
       None => ()
     }
   }
-  for field in sorted_keys(self.merge_strategies) {
-    match self.merge_strategies.get(field) {
+  for field in sorted_keys(merge_strategies) {
+    match merge_strategies.get(field) {
       Some(value) =>
-        output = output +
-          "|mstrategy|" +
-          escape_field(field) +
-          "|" +
-          escape_field(value)
+        parts.push("|mstrategy|" + escape_field(field) + "|" + escape_field(value))
       None => ()
     }
   }
-  for agent in sorted_keys(self.permissions) {
-    match self.permissions.get(agent) {
+  for agent in sorted_keys(permissions) {
+    match permissions.get(agent) {
       Some(value) =>
-        output = output +
-          "|permission|" +
-          escape_field(agent) +
-          "|" +
-          escape_field(value)
+        parts.push("|permission|" + escape_field(agent) + "|" + escape_field(value))
       None => ()
     }
   }
-  for key in sorted_keys(self.field_visibility) {
-    match self.field_visibility.get(key) {
+  for key in sorted_keys(field_visibility) {
+    match field_visibility.get(key) {
       Some(value) =>
-        output = output +
-          "|visibility|" +
-          escape_field(key) +
-          "|" +
-          (if value { "1" } else { "0" })
+        parts.push("|visibility|" + escape_field(key) + "|" + (if value { "1" } else { "0" }))
       None => ()
     }
   }
-  for field in sorted_keys(self.sensitive_fields) {
-    match self.sensitive_fields.get(field) {
+  for field in sorted_keys(sensitive_fields) {
+    match sensitive_fields.get(field) {
       Some(value) =>
-        output = output +
-          "|sensitive|" +
-          escape_field(field) +
-          "|" +
-          (if value { "1" } else { "0" })
+        parts.push("|sensitive|" + escape_field(field) + "|" + (if value { "1" } else { "0" }))
       None => ()
     }
   }
-  match self.integrity_ledger {
-    Some(ledger) => output = output + "|seal|" + sha256_hex(ledger)
+  match integrity_ledger {
+    Some(ledger) => parts.push("|seal|" + sha256_hex(ledger))
     None => ()
   }
-  output
+  parts.join("")
+}
+
+///|
+fn Box::canonical(self : Box) -> String {
+  canonical_builder(
+    self.task_id, self.facts, self.dependencies, self.tasks,
+    self.decision_ids, self.decisions, self.observation_ids, self.observations,
+    self.artifact_ids, self.artifacts, self.policies, self.actions,
+    self.merge_strategies, self.permissions, self.field_visibility,
+    self.sensitive_fields, self.integrity_ledger,
+  )
 }
 
 ///|
