@@ -30,11 +30,12 @@ jobs:
       - name: Install MoonBit (windows)
         if: runner.os == 'Windows'
         run: |
-          curl -fsSL https://cli.moonbitlang.com/install/unix.sh -o install-moon.sh
-          bash install-moon.sh
-          echo "$env:USERPROFILE\.moon\bin" >> "$GITHUB_PATH"
-          moon --version
-        shell: bash
+          Set-ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
+          irm https://cli.moonbitlang.com/install/powershell.ps1 | iex
+          $moon = "$env:USERPROFILE\.moon\bin\moon.exe"
+          Write-Output "::add-path::$env:USERPROFILE\.moon\bin"
+          & $moon --version
+        shell: pwsh
 
       - name: Install Python
         uses: actions/setup-python@v5
