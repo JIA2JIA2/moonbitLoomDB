@@ -1,2 +1,212 @@
-# moonbitLoomDB
-moonbitLoomDB
+# LoomDB · 多 Agent 记忆内核
+
+<!-- badges: start -->
+[![CI · Unit tests](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
+[![CI · Native](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
+[![CI · Wasm](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=wasm)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
+<!-- badges: end -->
+
+> 本地优先 · 事件溯源 · 确定性强
+
+LoomDB 把任务过程中的事实、状态、决策、观测和产物记录为可回放的事件，向 Agent 提供**上下文、解释与下一步动作**。核心用 [MoonBit](https://moonbitlang.com) 实现，一份源码可编译为 **Native / Wasm / Wasm-GC / JS** 四端。
+
+---
+
+## 快速开始
+
+```bash
+# 安装 MoonBit
+curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+
+# 编译 & 跑测试
+git clone <repo-url> moonbitLoomDB && cd moonbitLoomDB
+moon test -p loomdb           # 274 单元测试全过
+bash scripts/build_wasm.sh    # → dist/loomdb.wasm
+bash scripts/build_bridge.sh  # → dist/loombox-bridge
+python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
+
+# CLI 速览
+python3 platform/cli/loombox.py create issue-42
+python3 platform/cli/loombox.py fact    issue-42 repo tool pnpm
+python3 platform/cli/loombox.py observe issue-42 pytest passed "64/64 ok"
+python3 platform/cli/loombox.py context issue-42      # 取上下文包
+python3 platform/cli/loombox.py why     issue-42 repo # 问来由
+python3 platform/cli/loombox.py next    issue-42      # 看下一步动作
+python3 platform/cli/loombox.py check   issue-42      # CI 检查（有矛盾则退出码非零）
+```
+
+---
+
+## 架构
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│  Platform Layer                                              │
+│  ┌──────────┐ ┌───────┐ ┌────┐ ┌────┐ ┌──────┐ ┌───────┐  │
+│  │ JS/TS SDK │ │  CLI  │ │MCP │ │ CI │ │ Git  │ │ IndexedDB│ │
+│  └────┬─────┘ └───┬───┘ └─┬──┘ └─┬──┘ └──┬───┘ └───┬───┘  │
+│       │           │       │      │        │         │       │
+│  ┌────▼───────────▼───────▼──────▼────────▼─────────▼───┐   │
+│  │                 MoonBit Core                          │   │
+│  │  ┌─────────┐  ┌──────────┐  ┌──────────┐  ┌────────┐ │   │
+│  │  │ 事件模型 │  │ 状态归约  │  │ 合并 /   │  │ 检索 / │ │   │
+│  │  │ Lamport │  │stateHash │  │  CRDT    │  │ 安全   │ │   │
+│  │  └─────────┘  └──────────┘  └──────────┘  └────────┘ │   │
+│  └──────────────────────────────────────────────────────┘   │
+│           一份源码 · 编译为 Native / Wasm / JS                │
+└─────────────────────────────────────────────────────────────┘
+```
+
+| 层 | 说明 |
+|---|---|
+| **事件模型** | 每类写入生成确定性事件：`FactSet`、`TaskFieldSet`、`DecisionAdded`、`ObservationAdded`、`ArtifactAdded` 等。事件含 `id/type/actor/lamport/payload/refs`。 |
+| **状态归约** | `stateHash = sha256(replay(events))`——相同事件序列必然得到相同哈希。LWW 冲突裁决按 Lamport 时钟。 |
+| **合并 / CRDT** | 版本向量 + 三路合并 + 可插拔策略（LWW / OR-Set / Counter）。`merge(A, B)` 后双方哈希一致。 |
+| **检索 / 安全** | 全文 / 字段 / 聚合 / 分页 / 流式 / 跨任务 / 递归规则 / 确定性向量检索；盒子级 + 字段级权限；敏感字段脱敏；完整性校验。 |
+
+---
+
+## 五类记忆 & API
+
+### Node.js / TypeScript SDK
+
+```typescript
+import { LoomBox } from "./bindings/loomdb-sdk.mjs";
+
+const box = LoomBox.create("issue-42", { agent: "planner" });
+box.fact("repo", "tool", "pnpm");                        // 写事实
+box.observe("pytest", "fail", "64/64 ok");                // 记观测
+box.decide("build tool?", "pnpm", "fast install");        // 记决策
+box.artifact("lockfile", "pnpm-lock.yaml", "sha256:abc"); // 记产物
+
+box.context();       // 上下文包（状态 / 事实 / 决策 / 观测 / 产物）
+box.why("repo#tool");// 问来由 → 依赖链
+box.next();          // 下一步动作
+box.health();        // 健康度（矛盾事实 / 过期决策 / 未关联观测）
+box.check();         // CI 检查（有矛盾则退出码非零）
+box.merge(other);    // 与另一盒合并（三路合并 + CRDT 收敛）
+box.timeline();      // 事件时间线
+box.causal();        // 因果图（DAG，无环、无悬挂边）
+box.audit();         // 审计导出 JSON
+```
+
+完整签名见 [`bindings/loomdb-sdk.d.ts`](bindings/loomdb-sdk.d.ts)。
+
+### CLI 速查表
+
+| 命令 | 说明 |
+|---|---|
+| `create <task>` | 建盒（默认 agent=planner） |
+| `list` | 列出所有盒子 |
+| `fact <task> <subj> <pred> <obj> [--source]` | 写事实 |
+| `observe <task> <tool> <status> <summary>` | 记观测 |
+| `decide <task> <q> <choice> <rationale>` | 记决策 |
+| `artifact <task> <name> <uri> <hash>` | 记产物 |
+| `set/policy/permission` | 任务字段 / 策略 / 权限 |
+| `events <task>` | 原始事件 JSONL |
+| `context/why/next` | 取上下文 / 问来由 / 看下一步 |
+| `timeline/causal/audit` | 时间线 / 因果图 / 审计导出 |
+| `check <task>` | 矛盾检测（退出码非零 = 有问题） |
+| `merge <taskA> <taskB>` | 合并两盒 |
+
+### MCP Server
+
+Agent 通过 MCP 协议调用 LoomDB：
+
+| MCP Tool | 说明 |
+|---|---|
+| `loombox_context` | 取 ContextPack（字段、事实、决策、观测、策略） |
+| `loombox_next` | 当前可执行动作（含目标、依据、优先级） |
+| `loombox_why` | 问来由 → 源头事件依赖链 |
+| `loombox_check` | 盒子健康检查 |
+| `loombox_list` | 列出所有盒子 |
+
+启动：`node platform/mcp/server.mjs`（MCP 客户端配置 `command: node, args: ["./platform/mcp/server.mjs"]`）。
+
+---
+
+## 确定性保证
+
+> 相同事件序列 = 相同状态哈希
+
+```
+stateHash = sha256( canonical( replay( events ) ) )
+```
+
+- Lamport 时钟保证因果有序
+- `confidence` 只用于展示排序，不参与冲突裁决
+- 合并收敛靠 CRDT + 可插拔策略（本地多 Agent 最终一致）
+- 所有验收标准二元判定（通过 / 不通过）
+
+---
+
+## 构建
+
+| Target | 命令 | 产物 | 用途 |
+|---|---|---|---|
+| **Native** | `moon build cmd/bridge --target native --release` | `_build/native/.../bridge.exe` | CLI、Node 文件系统后端 |
+| **Wasm** | `bash scripts/build_wasm.sh` | `dist/loomdb.wasm` (211KB / 89KB gzip) | 浏览器 IndexedDB / OPFS |
+| **Wasm-GC** | `moon build --target wasm-gc --release` | `bridge.wasm` | 浏览器，MVP + GC |
+| **JS** | `moon build --target js --release` | `bridge.js` | Node.js 纯 JS，MCP Server 宿主 |
+
+4 种 target 在同一 Ubuntu runner 上交叉编译（见 [GitHub Actions](.github/workflows/ci.yml)）。
+
+### 平台适配
+
+| 适配 | 位置 | 说明 |
+|---|---|---|
+| **文件系统** | MoonBit core 内置 | Node / Native runner 写 `events.jsonl` |
+| **IndexedDB** | `platform/storage/indexeddb.mjs` | Wasm 宿主持久化 |
+| **Git** | `platform/git/pre-commit` + `gitattributes.snippet` + `loombox-history.sh` | 事件文件纳入版本控制，`git diff` 即记忆变化 |
+| **CI 检查** | `platform/ci/check.sh` + `loombox.py check` | 矛盾事实 / 过期决策 → 非零退出码 |
+
+---
+
+## 测试与验收
+
+```
+moon test -p loomdb              # 274 tests · 全过
+python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
+bash scripts/build_wasm.sh       # wasm 编译 + selftest + gzip ≤ 500KB
+```
+
+按 [LoomDB 需求清单 v1.0](LoomDB_需求清单-评审版.md) 的 **103 项需求**全部「已验收」，覆盖 M0 内核 → M1 记忆闭环 → M2 解释回溯 → M3 协作行动 → M4 检索安全接入五个里程碑。
+
+### Out of Scope（本期不做）
+
+| 项 | 重评条件 |
+|---|---|
+| 存储加密 `encryptBox` | M4 验收后 |
+| VS Code 侧边栏插件 | M3 + M4 验收后 |
+| Web DevTools 可视化 | M2 验收后 |
+| 多语言 SDK（Rust / Go） | M1 验收后 |
+| 分布式跨机器同步服务 | 产品形态明确后 |
+
+---
+
+## 目录结构
+
+```
+moonbitLoomDB/
+├── loomdb/                 # MoonBit 核心（事件模型 / 状态归约 / 合并 / 检索）
+├── cmd/
+│   ├── bridge/             # Native 可执行（CLI 宿主）
+│   └── ffi/                # Wasm / JS FFI 接口
+├── bindings/               # TypeScript 类型声明 + JS 绑定
+├── platform/
+│   ├── cli/                # Python CLI（调用 native bridge）
+│   ├── mcp/server.mjs      # MCP Server
+│   ├── sdk/python/         # Python SDK（CLI 内部用）
+│   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
+│   ├── git/                # Git 集成钩子
+│   └── ci/check.sh         # CI 检查脚本
+├── scripts/                # 构建 & 冒烟脚本
+├── .github/workflows/ci.yml
+└── moon.mod / moon.pkg
+```
+
+---
+
+## License
+
+See [LICENSE](LICENSE).
