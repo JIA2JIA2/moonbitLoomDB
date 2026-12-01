@@ -25,6 +25,7 @@ bash scripts/build_wasm.sh    # → dist/loomdb.wasm
 bash scripts/build_bridge.sh  # → dist/loombox-bridge
 python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
 python3 scripts/multi_agent_demo.py  # 3 场景 24 断言（跨 taskId merge）
+python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
 
 # CLI 速览
 python3 platform/cli/loombox.py create issue-42
@@ -170,6 +171,8 @@ stateHash = sha256( canonical( replay( events ) ) )
 moon test -p loomdb              # 281 tests · 全过（含 7 个跨 taskId merge 集成测试）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
+python3 scripts/two_agent_test.py   # 两个最小 Agent 并发操作 · 9 断言 · pytest 友好
+python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
 bash scripts/build_wasm.sh       # wasm 编译 + selftest + gzip ≤ 500KB
 ```
 
@@ -203,11 +206,12 @@ moonbitLoomDB/
 │   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
 │   ├── git/                # Git 集成钩子
 │   └── ci/check.sh         # CI 检查脚本
-├── scripts/                # 构建 & 冒烟 & 演示脚本
+├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试脚本
 │   ├── build_wasm.sh
 │   ├── build_bridge.sh
 │   ├── platform_smoke.py
-│   └── multi_agent_demo.py # Planner + Executor 跨 taskId merge 演示
+│   ├── multi_agent_demo.py # Planner + Executor 跨 taskId merge 演示
+│   └── two_agent_test.py   # 两 Agent 并发集成测试（threading + 9 断言）
 ├── .github/workflows/ci.yml
 └── moon.mod / moon.pkg
 ```
@@ -252,6 +256,88 @@ moonbitLoomDB/
 - `merge_to_box(merged, b)` 幂等：同一 b.events merge 两次 → 同一 state_hash
 - fork + merge 链路完整验证：`base.fork("a") → 演化 → base.fork("b") → 演化 → merge` 后 `merged.events()` 遍历，所有 task kind 事件的 task_id 必须等于 merged.task_id()
 - **7 个单元测试** 全部覆盖：fork 后全量 rewrite、fact 零副作用、幂等性、MergeReport、merge_three_way、dep/obs/policy 分支精确计数、同 taskId 回归保护
+
+---
+
+## 两 Agent 并发集成测试
+
+[`scripts/two_agent_test.py`](scripts/two_agent_test.py) 起两个最小 AI Agent（**无需外部 LLM**），用真实 `threading.Thread` 并发操作同一个 LoomDB 盒子，模拟 fork → 各自演化 → 跨 taskId merge 的完整链路。
+
+### 运行方式
+
+```bash
+# 直接跑（打印漂亮日志 + 9 断言）
+python3 scripts/two_agent_test.py
+
+# pytest 风格
+python3 -m pytest scripts/two_agent_test.py -v -s
+```
+
+### 场景
+
+```
+base 盒（status=pending, repo.name=loombot）
+  ├── thread=Planner  task_id=...-planner
+  │     set status=analyzing → claim owner → fact build.tool=npm
+  │     fact build.fail_reason=.npmrc → decide fix → set status=blocked
+  │
+  └── thread=Executor  task_id=...-executor
+        observe ci fail → observe install pass → artifact .npmrc
+        fact env.node_path → set status=in_progress → set status=done
+
+    ↓ merge executor → planner（跨 taskId，自动 rewrite）
+
+最终 Planner 盒:
+  ├── status = "done"        ← Lamport LWW，Executor 最后一次写胜
+  ├── decisions = 1          ← Planner 写的
+  ├── observations = 2       ← Executor 写的（task_id 已 rewrite）
+  ├── artifacts = 1          ← Executor 写的
+  ├── facts: 4 条全部合入    ← Planner 的 build.* + Executor 的 env.node_path
+  ├── timeline: 14 事件     ← Lamport 严格递增
+  └── contradictions = 0
+```
+
+### 9 个断言
+
+| # | 断言 | 验证 |
+|---|---|---|
+| 1 | Planner/Executor state_hash 不同 | 各自演化独立 |
+| 2 | merge 落盘后再 open，hash 一致 | merge + rewrite 真正落地 |
+| 3 | 最终 status == "done" | Lamport LWW 冲突裁决正确 |
+| 4 | decisions ≥ 1, observations ≥ 2 | 两边内容都在 |
+| 5 | build.tool="npm" + env.node_path | fact 合并正确 |
+| 6 | artifacts ≥ 1 | Executor 产物进来了 |
+| 7 | timeline Lamport 严格递增 | 时间线有序 |
+| 8 | **rewrite 无泄漏** | 遍历 merge 后事件 JSONL，所有 `kind ∈ {task, observation, dep, undep}` 的 `taskId` 都等于 Planner task_id；所有 `policy.scope` 不以 `task:` 开头或等于 `task:planner_task_id` |
+| 9 | merge 幂等 | 同一 Executor box 再 merge 一次 → state_hash 不变 |
+
+### 一次真实输出
+
+```
+┌─ 结果 ─────────────────────────────────────────────────────
+│ base_hash            = sha256:261154e5f
+│ planner(before)      = sha256:77c57bc70  ← 各自演化，不同
+│ executor(before)     = sha256:9b328798c  ← 各自演化，不同
+│ merged_hash          = sha256:2715e616f  ← 跨 taskId merge 收敛
+│ final_hash           = sha256:2715e616f  ← 落盘后打开，一致
+│ timeline events      = 14                ← Lamport 有序
+│ contradictions       = 0                 ← merge 后无矛盾
+│ decisions            = 1
+│ observations         = 2
+│ artifacts            = 1
+└─────────────────────────────────────────────────────────────
+✅ 全部 9 个断言通过！两 Agent 操作 + 跨 taskId merge 收敛正确。
+```
+
+### 设计取舍
+
+| 维度 | 选择 | 理由 |
+|---|---|---|
+| **Agent 实现** | 规则引擎（deterministic） | 不依赖任何外部 LLM API，纯离线可复现 |
+| **并发模型** | `threading.Thread` × 2，每 thread 独持一份 `LoomBox` + native bridge 子进程 | 真实模拟多 Agent 并发，而不是伪顺序 |
+| **task_id 隔离** | Planner/Executor 各持独立 task_id | 故意触发 `rewrite_event_for_task` 路径 |
+| **merge 方向** | executor → planner（跨 taskId） | Planner 主导，Executor 的 task kind 自动 rewrite |
+| **两层入口** | `main()` 直接打印 + pytest `test_two_agents_concurrent_merge()` | 既可以单独跑也能进 CI |
 
 ---
 
