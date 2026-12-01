@@ -1,5 +1,7 @@
 import {
   "JIA2JIA2/loomdb/loomdb",
+  "moonbitlang/core/async",
+  "moonbitlang/core/async/stdio",
   "moonbitlang/core/env",
   "moonbitlang/core/json",
 }

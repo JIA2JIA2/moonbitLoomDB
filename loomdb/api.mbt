@@ -976,6 +976,9 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   let merged = a.copy_box()
   let events_to_merge = if a.task_id != b.task_id {
     b.events.map(fn(e) {
+      // 只改 kind 里的 task 字段，event.id 不动
+      // fork 后 b 的 agent = {原agent}-{b.task_id}，a 的 agent 不同，id 天然隔离
+      // 所以不需要改 id（改 id 会破坏 valid_event 的 id == author#clock 约束）
       rewrite_event_for_task(e, b.task_id, a.task_id)
     })
   } else {

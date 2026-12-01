@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import threading
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,17 @@ def bridge_candidates() -> list[Path]:
     ]
 
 
+# ──────────────────────────────────────────────────────────────
+# Bridge: 长驻进程，stdin/stdout JSON RPC
+#
+# 为什么不用每 subprocess.run()？
+#   每 spawn + argv 解析 + exit 约 5-8ms。LoomDB 读操作（context/timeline/
+#   state_hash）每次调 bridge 都要重建 Box。长驻进程可以：
+#   1. 消除 spawn 开销
+#   2. （后续扩展）bridge 内按 task_id 缓存 Box，读操作秒回
+# ──────────────────────────────────────────────────────────────
+
+
 class Bridge:
     def __init__(self, path: str | Path | None = None) -> None:
         configured = path or os.environ.get("LOOMBOX_BRIDGE")
@@ -45,8 +57,79 @@ class Bridge:
                 "E_BRIDGE_MISSING",
                 "build the native bridge with: moon build cmd/bridge --target native --release",
             )
+        self._proc: subprocess.Popen[str] | None = None
+        self._lock = threading.Lock()
+        self._use_persistent = os.environ.get("LOOMBOX_BRIDGE_PERSISTENT", "1") != "0"
+
+    # ── 进程管理 ────────────────────────────────────────────────
+
+    def _ensure_running(self) -> None:
+        if self._proc is not None and self._proc.poll() is None:
+            return
+        # 先试一次性（传 argv JSON），不支持 stdin 协议时回退
+        self._proc = subprocess.Popen(
+            [str(self.path)],  # 无 argv → 走 stdin 模式（空命令行）
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            bufsize=1,  # line buffered
+        )
+
+    def close(self) -> None:
+        if self._proc is not None:
+            try:
+                assert self._proc.stdin is not None
+                self._proc.stdin.write("exit\n")
+                self._proc.stdin.flush()
+                self._proc.wait(timeout=2)
+            except Exception:  # noqa: BLE001
+                try:
+                    self._proc.kill()
+                except Exception:  # noqa: BLE001
+                    pass
+            self._proc = None
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+    # ── 两种调用模式 ─────────────────────────────────────────────
 
     def call(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """发 JSON 请求，收 JSON 响应。优先长驻 stdin 模式，失败回退一次性 spawn。"""
+        if self._use_persistent:
+            try:
+                return self._call_persistent(payload)
+            except Exception:  # noqa: BLE001
+                # stdin 模式 bridge 可能不支持（旧版本只有 argv 模式），回退
+                self.close()
+                self._use_persistent = False
+        return self._call_one_shot(payload)
+
+    def _call_persistent(self, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._lock:
+            self._ensure_running()
+            assert self._proc is not None
+            assert self._proc.stdin is not None and self._proc.stdout is not None
+            request = json.dumps(payload, separators=(",", ":"))
+            self._proc.stdin.write(request + "\n")
+            self._proc.stdin.flush()
+            line = self._proc.stdout.readline()
+            if not line:
+                stderr = self._proc.stderr.read() if self._proc.stderr else ""
+                raise LoomError("E_BRIDGE_FAILED", f"bridge exited. stderr: {stderr.strip()}")
+        try:
+            result = json.loads(line)
+        except json.JSONDecodeError as exc:
+            raise LoomError("E_BRIDGE_FAILED", f"bad json: {line.strip()}") from exc
+        if not result.get("ok"):
+            raise LoomError(result.get("code", "E_BRIDGE_FAILED"))
+        return result
+
+    def _call_one_shot(self, payload: dict[str, Any]) -> dict[str, Any]:
         proc = subprocess.run(
             [str(self.path), json.dumps(payload, separators=(",", ":"))],
             capture_output=True,
@@ -129,6 +212,9 @@ class LoomBox:
         self.task = task
         self.agent = agent
         self.bridge = bridge
+        # 事件缓存：避免每次 bridge.call 都读磁盘 + 传相同字符串
+        self._events_cache: str | None = None
+        self._events_cache_mtime: float = 0.0
 
     @classmethod
     def create(
@@ -166,7 +252,22 @@ class LoomBox:
         return self.store.events_path(self.task)
 
     def events(self) -> str:
-        return self.store.events(self.task)
+        """带缓存：同文件 mtime 未变则复用内存中的 events 字符串。"""
+        path = self.events_path
+        try:
+            mtime = path.stat().st_mtime
+        except FileNotFoundError:
+            mtime = 0.0
+        if self._events_cache is not None and mtime == self._events_cache_mtime:
+            return self._events_cache
+        self._events_cache = path.read_text(encoding="utf-8")
+        self._events_cache_mtime = mtime
+        return self._events_cache
+
+    def _invalidate_events_cache(self) -> None:
+        """写操作后：缓存置空，下次读自动同步磁盘。"""
+        self._events_cache = None
+        self._events_cache_mtime = 0.0
 
     def state_hash(self) -> str:
         result = self.bridge.call(
@@ -185,6 +286,7 @@ class LoomBox:
             }
         )
         self.store.save_events(self.task, result["events"])
+        self._invalidate_events_cache()
         return result
 
     def set(self, field: str, value: str) -> dict[str, Any]:
@@ -319,7 +421,41 @@ class LoomBox:
                 "agentId": self.agent,
                 "data": self.events(),
                 "otherData": other.events(),
+                "otherTaskId": other.task,
             }
         )
         self.store.save_events(self.task, result["events"])
+        self._invalidate_events_cache()
         return result
+
+    def fork(self, new_task_id: str) -> "LoomBox":
+        """Fork 当前 box 到一个新 task_id，事件和派生状态自动重写。
+
+        等价于先 save_events() 再在新 task_id 上 import，但 fork 保留
+        template / slots / Lamport clock 等元信息，是三方合并前的标准准备。
+        """
+        if not new_task_id or new_task_id == self.task:
+            raise LoomError("E_INVALID_ARGUMENT", f"new_task_id must differ from {self.task!r}")
+        result = self.bridge.call(
+            {
+                "op": "fork",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self.events(),
+                "newTaskId": new_task_id,
+            }
+        )
+        # fork 返回的 events JSONL 写入新 task 的 events.jsonl + box.json
+        fork_dir = self.store.task_dir(new_task_id)
+        fork_dir.mkdir(parents=True, exist_ok=True)
+        # box.json：让 LoomBox.open() 能找到这个 task
+        (fork_dir / "box.json").write_text(
+            json.dumps({"task": new_task_id, "agent": self.agent}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        self.store.save_events(new_task_id, result["events"])
+        # 返回新 LoomBox 实例（同一 store + bridge）
+        forked = LoomBox(self.store, new_task_id, self.agent, self.bridge)
+        forked._events_cache = result["events"]
+        forked._events_cache_mtime = 0.0
+        return forked

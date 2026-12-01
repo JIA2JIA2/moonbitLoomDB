@@ -584,10 +584,18 @@ fn Box::canonical(self : Box) -> String {
 
 ///|
 pub fn Box::state_hash(self : Box) -> String {
-  if self.event_count() == 0 {
-    "sha256:" + "0".repeat(64)
-  } else {
-    "sha256:" + sha256_hex(self.canonical())
+  match self.state_hash_cache {
+    Some(h) => h
+    None => {
+      let computed =
+        if self.event_count() == 0 {
+          "sha256:" + "0".repeat(64)
+        } else {
+          "sha256:" + sha256_hex(self.canonical())
+        }
+      self.state_hash_cache = Some(computed)
+      computed
+    }
   }
 }
 

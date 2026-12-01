@@ -1,0 +1,42 @@
+# LoomBridge — 用 systemd 用户服务托管 bridge 长驻进程
+#
+# 安装（只需一次）:
+#   mkdir -p ~/.config/systemd/user
+#   cp systemd/loombridge.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now loombridge
+#
+# 管理:
+#   systemctl --user status loombridge      # 状态
+#   systemctl --user restart loombridge    # 重启
+#   journalctl --user -u loombridge -f      # 实时日志
+#
+# 让服务在用户登出后继续跑（可选）:
+#   sudo loginctl enable-linger $USER
+#
+# 环境变量可在 service 文件里改，或通过:
+#   systemctl --user set-environment LOOMBOX_BRIDGE=/path/to/bridge
+
+[Unit]
+Description=LoomDB Bridge (async stdin long驻)
+After=network.target
+
+[Service]
+Type=simple
+# 在 Repo 根目录下跑，这样 dist/ 和 .loombox/ 相对路径都对
+WorkingDirectory=%h/moonbitLoomDB
+ExecStart=%h/moonbitLoomDB/dist/loombox-bridge
+Restart=on-failure
+RestartSec=2
+# 关键点：stdin 必须打开。bridge 是 async fn main 从 stdin 读 JSON。
+# systemd 默认会保持 stdin 打开，这里显式声明空设备避免意外关闭。
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+
+# 环境变量（按需改）
+Environment=LOOMBOX_ROOT=%h/moonbitLoomDB/.loombox
+# Environment=LOOMBOX_BRIDGE=%h/moonbitLoomDB/dist/loombox-bridge
+
+[Install]
+WantedBy=default.target

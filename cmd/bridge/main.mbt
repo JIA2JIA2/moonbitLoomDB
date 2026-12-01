@@ -107,17 +107,61 @@ fn error_json(code : String) -> String {
   jobj([("ok", jbool(false)), ("code", jstr(code))]).stringify()
 }
 
+// ──────────────────────────────────────────────────────────────
+// BoxCache: 按 task_id 缓存 Box，跨 op 调用复用。
+//
+// 设计：
+//   - 读路径（context / timeline / state_hash）命中缓存直接返回内存 Box → 零 rebuild
+//   - 写路径（apply / merge）在同一 Box 对象上调用，内存状态直接更新 → 下次读不需要 rebuild
+//   - 外部强制刷新：payload 带 reload=true 时从 data 重建并覆盖缓存
+// ──────────────────────────────────────────────────────────────
+
+pub struct BoxCache {
+  boxes : Map[String, @loomdb.Box]
+}
+
 ///|
-fn open_box(
+pub fn BoxCache::new() -> BoxCache {
+  { boxes: Map([]) }
+}
+
+///|
+fn load_box(
   task_id : String,
   agent_id : String,
   data : String,
 ) -> Result[@loomdb.Box, @loomdb.LoomError] {
-  if data.is_blank() {
-    @loomdb.create_box(task_id, agent_id~)
-  } else {
-    @loomdb.import_events_jsonl(data, task_id, agent_id~)
+  if !data.is_blank() {
+    return @loomdb.import_events_jsonl(data, task_id, agent_id~)
   }
+  @loomdb.create_box(task_id, agent_id~)
+}
+
+///|
+pub fn BoxCache::get_or_load(
+  self : BoxCache,
+  task_id : String,
+  agent_id : String,
+  data : String,
+  reload : Bool,
+) -> Result[@loomdb.Box, @loomdb.LoomError] {
+  if !reload {
+    match self.boxes.get(task_id) {
+      Some(box) => return Ok(box)
+      None => ()
+    }
+  }
+  let box = match load_box(task_id, agent_id, data) {
+    Ok(b) => b
+    Err(err) => return Err(err)
+  }
+  self.boxes.set(task_id, box)
+  Ok(box)
+}
+
+///|
+pub fn BoxCache::set(self : BoxCache, task_id : String, box : @loomdb.Box) -> Unit {
+  self.boxes.set(task_id, box)
 }
 
 ///|
@@ -422,12 +466,13 @@ fn edge_json(edge : @loomdb.CausalEdge) -> @json.Json {
 }
 
 ///|
-fn run(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
+fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
   let op = field_string(input, "op")
   let task_id = field_string(input, "taskId")
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")
-  let box = match open_box(task_id, agent_id, data) {
+  let reload = field_bool(input, "reload")
+  let box = match cache.get_or_load(task_id, agent_id, data, reload) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
@@ -505,12 +550,17 @@ fn run(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
     Ok(jobj([("ok", jbool(true)), ("audit", jstr(box.export_audit()))]))
   } else if op == "merge" {
     let other_data = field_string(input, "otherData")
-    let other = match open_box(task_id, agent_id, other_data) {
+    // Python 侧已经对 other 做过 fork 时的 rewrite（fork 事件里 taskId 就是新 task_id）
+    // 但 fork 后 other 自己 edit 产生的事件也带了新 task_id —— 所以我们需要知道 other 的 task_id
+    let other_task_id = field_optional(input, "otherTaskId")
+    let other = match load_box(other_task_id.unwrap_or(task_id), agent_id, other_data) {
       Ok(value) => value
       Err(error) => return Err(error)
     }
     match @loomdb.merge_to_box(box, other) {
-      Ok(merged) =>
+      Ok(merged) => {
+        // merge 后更新主缓存
+        cache.set(task_id, merged)
         Ok(
           jobj([
             ("ok", jbool(true)),
@@ -518,28 +568,116 @@ fn run(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
             ("events", jstr(merged.export_events_jsonl())),
           ]),
         )
+      }
       Err(error) => Err(error)
     }
+  } else if op == "fork" {
+    let new_task_id = field_string(input, "newTaskId")
+    match @loomdb.Box::fork(box, new_task_id) {
+      Ok(forked) => {
+        cache.set(new_task_id, forked)
+        Ok(
+          jobj([
+            ("ok", jbool(true)),
+            ("taskId", jstr(new_task_id)),
+            ("agentId", jstr(forked.agent_id)),
+            ("stateHash", jstr(forked.state_hash())),
+            ("events", jstr(forked.export_events_jsonl())),
+          ]),
+        )
+      }
+      Err(error) => Err(error)
+    }
+  } else if op == "ping" {
+    Ok(jobj([("ok", jbool(true)), ("ping", jstr("pong"))]))
   } else {
     Err(@loomdb.InvalidEvent)
   }
 }
 
 ///|
-fn main {
+async fn main {
   let args = @env.args()
-  if args.length() <= 1 {
-    println(error_json("E_MISSING_COMMAND"))
+  let cache = BoxCache::new()
+  if args.length() > 1 {
+    // argv one-shot 模式：和之前完全兼容
+    let input = @json.parse(args[1]) catch {
+      _ => {
+        println(error_json("E_INVALID_JSON"))
+        return
+      }
+    }
+    match run(cache, input) {
+      Ok(value) => println(value.stringify())
+      Err(error) => println(error_json(error.code()))
+    }
     return
   }
-  let input = @json.parse(args[1]) catch {
-    _ => {
-      println(error_json("E_INVALID_JSON"))
-      return
+  // stdin 长驻模式：逐行读 JSON，逐行输出结果
+  // 协议：每行一条 JSON 请求 → 每行一条 JSON 响应
+  //   "exit" / "quit" → 优雅退出
+  //   "" 空行 → 跳过
+  //
+  // EOF 处理（关键点）：
+  //   systemd / nohup 会把 stdin 指向 /dev/null，read_until("\n") 立即返回 None（EOF）。
+  //   我们不会 break——而是短暂 sleep 后重试，这样外部进程（/dev/null）永远不写入也不退出。
+  //   但是！如果是用户**裸调** bridge（./dist/loombox-bridge 没传 argv 也没 pipe stdin），
+  //   我们不想让它永远挂着。做法：在收到第一条有效 request 之前，EOF 次数超过阈值就退出。
+  let mut eof_count = 0
+  let mut slept_forever = false
+  let mut served_any = false    // 是否成功处理过至少一条 request
+  let max_idle_eof = 5          // 前 5 次 EOF（≈5s）还没收到任何请求就退出
+  while true {
+    let maybe_line = @stdio.stdin.text.read_until("\n")
+    match maybe_line {
+      Some(line) => {
+        eof_count = 0
+        slept_forever = false
+        let trimmed = line.trim_end(chars="\r").trim()
+        if !trimmed.is_blank() {
+          if trimmed == "exit" || trimmed == "quit" {
+            break
+          }
+          let input = @json.parse(trimmed) catch {
+            _ => {
+              println(error_json("E_INVALID_JSON"))
+              continue
+            }
+          }
+          match run(cache, input) {
+            Ok(value) => {
+              served_any = true
+              @stdio.stdout.text.write(value.stringify() + "\n")
+            }
+            Err(error) => {
+              served_any = true
+              @stdio.stdout.text.write(error_json(error.code()) + "\n")
+            }
+          }
+        }
+      }
+      None => {
+        // EOF：短暂 sleep 后重试，避免 busy loop
+        eof_count = eof_count + 1
+        // 如果还没服务过任何 request，且 EOF 次数超过阈值，说明用户裸调 bridge 没人跟它说话
+        if !served_any && eof_count >= max_idle_eof {
+          // 没人理它，自己退出（返回码 0，因为 stdin 确实没东西可读）
+          break
+        }
+        // 如果已经服务过 request（systemd / Python persistent 模式），进入 polling 循环
+        // 不会 break——除非真收到 "exit" 或 stdin 被外部关闭
+        if !served_any && slept_forever {
+          // 还没服务过任何 request 且过了 sleep 仍然 EOF → stdin 真关了（不是 /dev/null polling 场景）
+          break
+        }
+        slept_forever = true
+      }
     }
-  }
-  match run(input) {
-    Ok(value) => println(value.stringify())
-    Err(error) => println(error_json(error.code()))
+    // 非 EOF 后重置的分支不会走到这里（下一次 while 立即 read_until）
+    // EOF 分支走到这里 = 短暂 sleep 一下再试
+    if slept_forever {
+      @async.sleep(1000)
+      slept_forever = false
+    }
   }
 }

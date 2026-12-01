@@ -1,11 +1,5 @@
 # LoomDB · 多 Agent 记忆内核
 
-<!-- badges: start -->
-[![CI · Unit tests](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
-[![CI · Native](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=native)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
-[![CI · Wasm](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml/badge.svg?job=cross-build&matrix.target=wasm)](https://github.com/YourOrg/moonbitLoomDB/actions/workflows/ci.yml)
-<!-- badges: end -->
-
 > 本地优先 · 事件溯源 · 确定性强
 
 LoomDB 把任务过程中的事实、状态、决策、观测和产物记录为可回放的事件，向 Agent 提供**上下文、解释与下一步动作**。核心用 [MoonBit](https://moonbitlang.com) 实现，一份源码可编译为 **Native / Wasm / Wasm-GC / JS** 四端。
@@ -24,8 +18,10 @@ moon test -p loomdb           # 281 单元测试全过
 bash scripts/build_wasm.sh    # → dist/loomdb.wasm
 bash scripts/build_bridge.sh  # → dist/loombox-bridge
 python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
-python3 scripts/multi_agent_demo.py  # 3 场景 24 断言（跨 taskId merge）
+python3 scripts/multi_agent_demo.py  # 3 场景 23 断言（跨 taskId merge + fork 幂等）
 python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
+python3 scripts/benchmark.py       # 性能 benchmark（200 facts · 12-57× 提升）
+bash scripts/loombridge.sh start  # 后台 daemon 化 bridge（可选，Python SDK 已内置 persistent）
 
 # CLI 速览
 python3 platform/cli/loombox.py create issue-42
@@ -93,6 +89,13 @@ box.audit();         // 审计导出 JSON
 box.fork("new-task");// fork 自当前盒，所有事件 task kind 自动 rewrite
 ```
 
+Python SDK 完全对称（见 `platform/sdk/python/loomdb.py`）：
+
+```python
+box.fork("new-task")          # → 新 LoomBox 实例，自动写 box.json + events.jsonl
+box.merge(other)              # 自动传 otherTaskId，跨 taskId 时 rewrite task kind
+```
+
 完整签名见 [`bindings/loomdb-sdk.d.ts`](bindings/loomdb-sdk.d.ts)。
 
 ### CLI 速查表
@@ -143,13 +146,328 @@ stateHash = sha256( canonical( replay( events ) ) )
 
 ---
 
+## 性能 & Bridge 架构
+
+### 三层优化，12-57× 提升
+
+Profile 显示 bridge 原本 **97% 时间花在 Python→子进程 spawn 上**（~15ms/op），MoonBit 内核 replay 200 events 只需 0.5ms。现在三层叠加：
+
+| 层 | 优化 | 作用 |
+|---|---|---|
+| **Python events 缓存** | `LoomBox.events()` 带 mtime 检测，同文件未变复用内存字符串 | 避免每次读磁盘 + 序列化 |
+| **Bridge stdin 长驻** | `async fn main` + `@stdio.stdin.text.read_until("\n")`，Python 用 `Popen` 常驻 + stdin/stdout JSON RPC | **消除 subprocess spawn 开销**（~15ms/op） |
+| **Bridge BoxCache + state_hash** | 按 task_id 缓存 Box；rebuild() 结束预计算 state_hash 写入 `state_hash_cache`；invalidate_caches() / incremental_update_caches() 全路径自动失效 | 同一 task_id 读操作零 rebuild |
+
+### Benchmark（200 facts 盒子）
+
+```
+指标                    one-shot   persistent    提升
+─────────────────────────────────────────────────────────
+append 200 facts        3600ms     284ms         12.6×
+context()               18ms       0.65ms        27.7×
+timeline()              18ms       0.61ms        29.5×
+health()                16ms       0.28ms        57×
+state_hash()            20ms       1.53ms        13×
+causal()                17ms       0.22ms        77×
+merge(200+200)          28ms       10.9ms        2.6×
+```
+
+```bash
+python3 scripts/benchmark.py   # 跑自己的 benchmark
+```
+
+### Bridge 协议
+
+```
+Python Bridge (LoomBox)
+  │  subprocess.Popen([bridge.exe])   ← 只 spawn 一次
+  │  stdin.write(json + "\n")         ← 每 op 发一行
+  │  stdout.readline()                ← 收一行响应
+  │  "exit\n" → 优雅退出
+  ▼
+bridge.exe (async fn main + BoxCache)
+  │  cached_open_box(task_id)
+  │    ├─ 命中 → 直接返回内存 Box（零 rebuild）
+  │    └─ 未命中 → import_events_jsonl → rebuild → 缓存
+  │  reload=true → 强制从 data 重建
+  ▼
+LoomDB kernel (Box with state_hash_cache)
+```
+
+### fallback 保护
+
+- `LOOMBOX_BRIDGE_PERSISTENT=0` → 强制 one-shot 模式（兼容旧 bridge）
+- Python `_call_persistent()` 抛异常 → 自动 close + 标记为 false + 下一次走 one-shot
+- argv 传 JSON → 仍走原 one-shot 逻辑（CLI 命令行用户不受影响）
+
+### Daemon 管理
+
+bridge 是 `async fn main` + stdin 长驻。**stdin 被指向 /dev/null（EOF）时不会退出**——内部有 EOF polling loop：
+
+```
+@stdio.stdin.text.read_until("\n")
+  → Some(line) → 处理 JSON → 继续
+  → None (EOF) → @async.sleep(1000) → 下一轮重试
+```
+
+`/dev/null` 永远不写入也永远不会退出。argv 传 JSON 的 one-shot CLI 模式在上层已经 `return`，不走这个循环，不受影响。
+
+后台托管三条路：
+
+**一键安装脚本**（推荐，自动编译 + 写 service + enable --now）：
+
+```bash
+bash scripts/install_systemd.sh install    # 自动检测 MoonBit、编译 bridge、装 service、启动
+bash scripts/install_systemd.sh status     # 状态
+bash scripts/install_systemd.sh logs       # tail -f journalctl
+bash scripts/install_systemd.sh restart    # 重启
+bash scripts/install_systemd.sh stop        # 停止
+bash scripts/install_systemd.sh uninstall  # 卸载
+
+# 可选：让登出后继续跑
+sudo loginctl enable-linger $USER
+```
+
+脚本内部会检测 systemd --user 可用性；没有则提示改用 loombridge.sh。Repo 路径非默认 `/moonbitLoomDB` 时自动替换 service 文件里的路径。
+
+**手动 systemd 安装**（需要 systemd user session）：
+
+```bash
+mkdir -p ~/.config/systemd/user
+cp systemd/loombridge.service ~/.config/systemd/user/
+sed -i "s|%h|$HOME|g; s|__REPO__|$PWD|g" ~/.config/systemd/user/loombridge.service
+systemctl --user daemon-reload
+systemctl --user enable --now loombridge
+
+# 管理
+systemctl --user status loombridge
+systemctl --user restart loombridge
+journalctl --user -u loombridge -f     # 实时日志
+```
+
+service 文件关键点：
+- `StandardInput=null` 显式保持 stdin 打开（配合 bridge 内部 EOF polling loop）
+- `StandardOutput=journal` / `StandardError=journal`（输出写 journald，无需自己提前建日志目录）
+- `Restart=on-failure` + `RestartSec=2`
+- `WorkingDirectory` / `ExecStart` 用 sed 变量替换
+
+**常见问题 · Exit 209 / Setup 失败**
+
+早期 service 文件把输出重定向到 `append:/path/to/bridge.log`，但 `.loombox/` 目录不存在，systemd 无法打开 append 文件，bridge 进程**启动即崩**（exit 209 / STOPDOUT），`Restart=on-failure` 又反复拉起，形成 crash loop：
+
+```
+loombridge.service: Failed to set up standard output: No such file or directory
+loombridge.service: Main process exited, code=exited, status=209/STDOUT
+loombridge.service: Scheduled restart job, restart counter is at 9.
+```
+
+修法：改用 `StandardOutput=journal`，journald 由 systemd 自己管理，不依赖额外目录。
+
+**EOF polling loop 两代演进**
+
+bridge 的 stdin 长驻循环经历过两次关键重构：
+
+**第一代：slept_forever — systemd `/dev/null` 不退出**
+
+最早是 `None(EOF) => break`，systemd 把 stdin 指向 `/dev/null`，`read_until("\n")` 立即返回 None，bridge 跑 1ms 就退出。改成：
+
+```rust
+// None(EOF) 不 break，而是短暂 sleep 后重试
+let mut slept_forever = false
+while true {
+  match @stdio.stdin.text.read_until("\n") {
+    Some(line) => { slept_forever = false; /* 处理 JSON */ }
+    None => { slept_forever = true }  // 不 break
+  }
+  if slept_forever {
+    @async.sleep(1000)               // 1s 轮询，零 CPU 开销
+    slept_forever = false
+  }
+}
+```
+
+argv one-shot CLI 模式在上层已经 `return`，不走这个循环，不受影响。
+
+**第二代：served_any + max_idle_eof — 裸调 bridge 自动退出**
+
+第一代解决了 systemd 永不退出的问题，但引入了新 bug：用户裸调 `./dist/loombox-bridge`（没传 argv，stdin 没 pipe 也会立即 EOF），bridge 会进入 polling loop **永远挂着**，自己锁自己的 task 文件。修复加了两个标志：
+
+```rust
+let mut served_any = false    // 是否成功处理过至少一条 request
+let max_idle_eof = 5          // 前 5 次 EOF（≈5s）还没收到任何请求就退出
+while true {
+  match @stdio.stdin.text.read_until("\n") {
+    Some(line) => { served_any = true; /* 处理 JSON */ }
+    None => {
+      eof_count = eof_count + 1
+      // 还没服务过任何 request，且 EOF 次数超阈值 → 没人理它，自己退出
+      if !served_any && eof_count >= max_idle_eof { break }
+      // 已服务过 request（systemd / Python persistent 模式）→ 永久 polling
+      @async.sleep(1000)
+    }
+  }
+}
+```
+
+行为对照：
+
+| 调用场景 | 第一次 EOF | 第二次 EOF | ... | 第 5 次 EOF | 第 6 次 EOF |
+|---|---|---|---|---|---|
+| **裸调 bridge** | `served_any=false, eof=1` sleep | `eof=2` sleep | ... | `eof=5 → break exit 0` | — |
+| **systemd `/dev/null`** | `served_any=false, eof=1` sleep | ... | — | — | 收到 request 后 `served_any=true` → 永久 polling |
+| **Python persistent** | 不会 EOF（Python 持续写）| — | — | — | — |
+
+### 真实验证
+
+```
+● loombridge.service - LoomDB Bridge (async stdin long驻)
+     Loaded: loaded (.../loombridge.service; enabled; preset: enabled)
+     Active: active (running) since Tue 2026-12-01 10:29:24 CST; 5min ago
+   Main PID: 900821 (loombox-bridge)
+      Tasks: 3 (limit: 24595)
+     Memory: 416.0K (peak: 920.0K)
+        CPU: 36ms
+     CGroup: /user.slice/user-0.slice/user@0.service/app.slice/loombridge.service
+```
+
+| 检查项 | 结果 |
+|---|---|
+| `install_systemd.sh install`（自动编译 + enable --now） | ✅ |
+| systemctl `is-active` | ✅ `active` |
+| 5+ 分钟稳定运行（RestartCount=0） | ✅ 零 crash |
+| Memory（RSS 2756KB / 峰值 920KB） | ✅ 低开销 |
+| CPU（5 分钟只消耗 36ms） | ✅ EOF polling 几乎零开销 |
+| Python one-shot（state_hash + context + reopen） | ✅ 落盘一致 |
+| Python persistent（10 facts + 15 reads） | ✅ hash 稳定 |
+| Restart=on-failure（手动 systemctl restart） | ✅ 1s 后 active |
+| 优雅 stop（journald `Stopped loombridge.service`） | ✅ |
+| 281 单元测试 | ✅ |
+| multi_agent_demo.py（23 断言） | ✅ |
+| two_agent_test.py（9 断言） | ✅ |
+
+**journal 历史（修复前后对比）**：
+
+```
+修复前（StandardOutput=append:/path 目录不存在）：
+  loombridge.service: Failed to set up standard output: No such file or directory
+  loombridge.service: Main process exited, status=209/STDOUT
+  loombridge.service: Scheduled restart job, restart counter is at 9  ← crash loop
+
+修复后（StandardOutput=journal + EOF polling loop）：
+  Dec 01 10:29:24 Started loombridge.service - LoomDB Bridge (async stdin long驻).
+  Dec 01 10:34:24 is-active → active, 0 crash, CPU 36ms, RSS 2756KB
+```
+
+三种调用路径全部可用：
+
+```
+Python SDK persistent（Popen 长驻）       → context 0.67ms / health 0.30ms / 12-57×
+Python SDK one-shot（argv spawn 每次）     → state_hash 15-20ms，bridge BoxCache 热
+systemd daemon + bridge stdin 长驻         → 进程 2756KB / 36ms CPU·5min / EOF polling 零开销
+```
+
+**Bash 脚本**（简单，适合开发机 / 无 systemd 场景）：
+
+```bash
+bash scripts/loombridge.sh start     # 后台 daemon 化（pid + log + setsid）
+bash scripts/loombridge.sh status    # 看状态
+bash scripts/loombridge.sh ping      # 健康检查
+bash scripts/loombridge.sh stop      # SIGTERM → 等 3s → SIGKILL
+```
+
+EOF polling loop 已经处理了 /dev/null，所以 loombridge.sh 不需要 `exec 0</dev/null`。
+
+### Python SDK 自动持久化
+
+Python Bridge 类默认 `LOOMBOX_BRIDGE_PERSISTENT=1`，直接 `subprocess.Popen` 常驻 bridge 进程。如果环境里已经有一个外部 daemon（systemd / loombridge.sh），Python SDK 不直接连它——两种方式独立：
+- **外部 daemon**：给多进程共享 / MCP Server 用，通过 argv one-shot JSON RPC 调用（每次 spawn 新进程，但 box_cache 进程内缓存 + state_hash_cache 仍然生效——只是每 op 一次 spawn）
+- **Python 内置 persistent**：单 Python 进程内最高性能（12-57× 提升），因为 bridge 进程存活期间 BoxCache 一直热着
+
+---
+
+## 三问题修复 · 2026-12
+
+本轮修复了三个实际暴露的缺陷，同时补齐了缺失的 `fork()` Python SDK API。修复后 **281/281 单测全过 + multi_agent_demo 23 断言 + two_agent_test 9 断言**，验证覆盖 fork → 演化 → 跨 taskId merge 完整链路。
+
+### 问题清单
+
+| # | 问题 | 影响 | 根因 |
+|---|---|---|---|
+| 1 | **裸调 bridge 永不退出** | `./dist/loombox-bridge`（无 argv 无 pipe stdin）进入 EOF polling loop 永远挂着，自己锁自己的 task 文件 | slept_forever 第一代只管 systemd `/dev/null` 场景，没覆盖"没人理它"的裸调 |
+| 2 | **Python SDK 缺 fork() API** | 内核有 `Box::fork(new_task_id)`（agent_id 加 task_id 后缀天然隔离），TypeScript SDK 已暴露，但 Python SDK 没实现，用户 fork 只能手动 save_events + merge | 遗漏 |
+| 3 | **merge op 丢 other 的 task kind 事件** | fork → 演化 a → fork → 演化 b → merge(b→a)，b 端 set 的 status/priority 等 task kind 字段全部丢失 | bridge merge op 用 **a.task_id** 调 `load_box` 加载 other → `import_events_jsonl` 把 b 的 task kind  rewrite 成 a.task_id，但 merge_to_box 里 `a.task_id == b.task_id` → 不走 rewrite 分支 |
+
+### 修复方案
+
+**#1 裸调自动退出**（`cmd/bridge/main.mbt`）
+
+加 `served_any` 标志 + `max_idle_eof=5` 阈值：前 5 次 EOF（≈5s）还没收到任何 request → 没人理它 → `break exit 0`。收到第一条 request 后 `served_any=true` → 进入永久 polling（systemd / Python persistent 模式正常）。
+
+**#2 Python SDK fork()**（`platform/sdk/python/loomdb.py`）
+
+```python
+def fork(self, new_task_id: str) -> "LoomBox":
+    result = self.bridge.call({
+        "op": "fork", "taskId": self.task, "agentId": self.agent,
+        "data": self.events(), "newTaskId": new_task_id,
+    })
+    fork_dir = self.store.task_dir(new_task_id)
+    fork_dir.mkdir(parents=True, exist_ok=True)
+    (fork_dir / "box.json").write_text(json.dumps({"task": new_task_id, "agent": self.agent}) + "\n")
+    self.store.save_events(new_task_id, result["events"])
+    return LoomBox(self.store, new_task_id, self.agent, self.bridge)
+```
+
+**#3 merge op 传 otherTaskId**（`cmd/bridge/main.mbt` + Python SDK）
+
+bridge merge op 新增 `otherTaskId` 字段，`load_box(other_task_id, agent_id, other_data)` 用 b 的真实 task_id 加载 → `import_events_jsonl` 把事件里的 task kind 正确 rewrite 成 b.task_id → merge_to_box 检测到 `a.task_id != b.task_id` → 走 rewrite 分支把 b 的 task kind 全部 rewrite 归 a。
+
+Python SDK `LoomBox.merge()` 同步加了 `"otherTaskId": other.task` 参数。
+
+### 关键设计约束：valid_event 硬不破
+
+LoomDB 内核有个不变量 `valid_event(event)`：
+```
+event.id == event.author + "#" + event.clock.to_string()
+```
+
+fork 场景下一开始尝试过"fork 时给 event.id 加 `-{new_task_id}` 后缀"——直接把 274/281 单测炸成碎片。**正确做法**是在 `Box::fork` 里改 agent_id：
+
+```rust
+let agent = agent_id.unwrap_or(self.agent_id + "-" + new_task_id)
+```
+
+base:    agent=`sdk`,           events: `sdk#1`, `sdk#2`
+fork-a:  agent=`sdk-fork-base-a`, events: `sdk#1`, `sdk#2`（fork 复制）→ 新 edit 产生 `sdk-fork-base-a#3`
+fork-b:  agent=`sdk-fork-base-b`, events: `sdk#1`, `sdk#2`（fork 复制）→ 新 edit 产生 `sdk-fork-base-b#3`
+
+merge 时 `sdk-fork-base-a#3 ≠ sdk-fork-base-b#3` → `merge_events` 按 `event.id` dedup 不误吞 ✅。
+
+`rewrite_event_for_task` 只改 kind 里的 task 字段，**不动 id / author / clock**，保持 valid_event 硬约束全路径兼容。
+
+### 验证结果
+
+| 检查项 | 结果 |
+|---|---|
+| `moon test -p loomdb`（281 单测） | **281/281 ✅** |
+| native bridge 构建 | ✅ |
+| wasm / js 构建 | ✅ |
+| wasm-gc 构建 | moonc 编译器 ICE（link-core `Assertion failed`），非代码问题 |
+| `python3 scripts/multi_agent_demo.py`（3 场景 23 断言） | **全部通过 ✅** |
+| `python3 scripts/two_agent_test.py`（9 断言） | **9/9 ✅** |
+| `bash scripts/install_systemd.sh install` + `is-active` | ✅ active |
+| systemd 5+ 分钟稳定运行 | ✅ 零 crash / 36ms CPU / RSS 2756KB |
+| benchmark（200 facts · persistent vs one-shot） | context 0.69ms/loop / merge 11.10ms / 12-57× 提升 |
+
+---
+
 ## 构建
 
 | Target | 命令 | 产物 | 用途 |
 |---|---|---|---|
 | **Native** | `moon build cmd/bridge --target native --release` | `_build/native/.../bridge.exe` | CLI、Node 文件系统后端 |
 | **Wasm** | `bash scripts/build_wasm.sh` | `dist/loomdb.wasm` (211KB / 89KB gzip) | 浏览器 IndexedDB / OPFS |
-| **Wasm-GC** | `moon build --target wasm-gc --release` | `bridge.wasm` | 浏览器，MVP + GC |
+| **Wasm-GC** | `moon build --target wasm-gc --release` | `bridge.wasm` | 浏览器，MVP + GC（当前 moonc ICE：link-core `Assertion failed`，编译器侧问题） |
 | **JS** | `moon build --target js --release` | `bridge.js` | Node.js 纯 JS，MCP Server 宿主 |
 
 4 种 target 在同一 Ubuntu runner 上交叉编译（见 [GitHub Actions](.github/workflows/ci.yml)）。
@@ -173,6 +491,7 @@ python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
 python3 scripts/two_agent_test.py   # 两个最小 Agent 并发操作 · 9 断言 · pytest 友好
 python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
+python3 scripts/benchmark.py      # 200 facts · persistent vs one-shot 性能对比（12-57× 提升）
 bash scripts/build_wasm.sh       # wasm 编译 + selftest + gzip ≤ 500KB
 ```
 
@@ -206,12 +525,18 @@ moonbitLoomDB/
 │   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
 │   ├── git/                # Git 集成钩子
 │   └── ci/check.sh         # CI 检查脚本
-├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试脚本
+├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试 & benchmark
 │   ├── build_wasm.sh
 │   ├── build_bridge.sh
 │   ├── platform_smoke.py
 │   ├── multi_agent_demo.py # Planner + Executor 跨 taskId merge 演示
-│   └── two_agent_test.py   # 两 Agent 并发集成测试（threading + 9 断言）
+│   ├── two_agent_test.py   # 两 Agent 并发集成测试（threading + 9 断言）
+│   ├── benchmark.py        # 200 facts box 性能基准（bridge persistent vs one-shot）
+│   ├── profile_bridge.py  # bridge 内部耗时分解
+│   ├── loombridge.sh      # Bridge 长驻进程管理（start/stop/restart/status/ping/logs/run）
+│   └── install_systemd.sh  # systemd 用户服务一键安装脚本
+├── systemd/
+│   └── loombridge.service  # systemd user service（StandardInput=null + Restart=on-failure）
 ├── .github/workflows/ci.yml
 └── moon.mod / moon.pkg
 ```

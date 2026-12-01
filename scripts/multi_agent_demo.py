@@ -205,8 +205,11 @@ def scene_crdt_merge() -> None:
     # 跨 taskId merge：merge_to_box 自动 rewrite task kind 归 A
     box_a.merge(box_b)
     h_a = box_a.state_hash()
-    h_b = box_b.state_hash()
-    ok("merge 后双方哈希一致（rewrite + CRDT 收敛）", h_a == h_b,
+    # box_b 本身没变（merge 只更新目标盒子），所以不应该和 h_a 一样。
+    # 正确的收敛验证：merge 是幂等的 — 再 merge 一次 box_b，哈希不变。
+    box_a.merge(box_b)
+    h_a2 = box_a.state_hash()
+    ok("merge 幂等：再 merge box_b 一次哈希不变（CRDT 收敛）", h_a == h_a2,
        f"hash={h_a[:32]}…")
 
     ctx_a = box_a.context()

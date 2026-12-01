@@ -128,6 +128,7 @@ pub struct Box {
   mut search_index_id_index : Map[String, Int32]
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
+  mut state_hash_cache : String?
 }
 
 ///|
@@ -176,6 +177,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     search_index_id_index: Map([]),
     event_index_cache: None,
     cache_version: 0,
+    state_hash_cache: None,
   }
 }
 
@@ -808,6 +810,8 @@ fn Box::rebuild(self : Box) -> Unit {
   for event in ordered {
     self.apply_one_event(event)
   }
+  // rebuild 完成后 state 全齐，预计算并缓存 state_hash
+  let _ = self.state_hash()
 }
 
 ///|
@@ -816,6 +820,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.search_index_id_index = Map([])
   self.event_index_cache = None
   self.cache_version = self.cache_version + 1
+  self.state_hash_cache = None
 }
 
 ///|
@@ -835,6 +840,8 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
 
 ///|
 fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
+  // state_hash 增量更新失效
+  self.state_hash_cache = None
   // event_index_cache: O(1) push 到有序数组（append 事件 Lamport 必然最大）
   match self.event_index_cache {
     Some((ordered, positions, dropped)) => {
@@ -1749,6 +1756,9 @@ pub fn rewrite_event_for_task(
       )
     _ => event.kind
   }
+  // 注意：这里**不改 event.id / author / clock**。
+  // fork 的 agent_id 加 task_id 后缀（sdk → sdk-{new_task_id}）天然隔离 counter，
+  // 保持了 valid_event 的 id == author#clock 硬约束，import_events_jsonl / rebuild / replay 全兼容。
   { id: event.id, author: event.author, clock: event.clock, kind, }
 }
 
@@ -1764,7 +1774,10 @@ pub fn Box::fork(
   if new_task_id == self.task_id {
     return Err(TaskMismatch)
   }
-  let agent = agent_id.unwrap_or(self.agent_id)
+  // 默认 agent_id 加 task_id 后缀 —— 这是关键设计：
+  // fork 出来的 box agent 不同，各自 edit 产生的 {agent}#{clock} 天然隔离，
+  // merge 时不会被 event.id dedup 吞掉（不需要破坏 valid_event 的 id == author#clock 约束）
+  let agent = agent_id.unwrap_or(self.agent_id + "-" + new_task_id)
   if agent.is_blank() {
     return Err(EmptyAgentId)
   }
@@ -1779,6 +1792,7 @@ pub fn Box::fork(
   }
   let copied : Array[Event] = []
   for event in self.events {
+    // 只改 kind 里的 task 字段，event.id 不动（保持 {agent}#{clock} 格式，valid_event 不变）
     copied.push(rewrite_event_for_task(event, self.task_id, new_task_id))
   }
   forked.events = copied
