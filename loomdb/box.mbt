@@ -129,6 +129,12 @@ pub struct Box {
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
+  /// 已 replay 到的最大 clock（rebuild 增量 apply 优化）
+  mut replayed_clock : Int32
+  /// 最后一次 rebuild 时 replay 的 events 数量（快速路径检测 events 集合变化）
+  mut replayed_count : Int32
+  /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
+  mut canonical_cache : String?
 }
 
 ///|
@@ -178,6 +184,9 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     event_index_cache: None,
     cache_version: 0,
     state_hash_cache: None,
+    replayed_clock: 0,
+    replayed_count: 0,
+    canonical_cache: None,
   }
 }
 
@@ -658,160 +667,208 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         self.integrity_ledger = Some(value)
       }
   }
+  // apply 完事件后自动维护 replayed_clock（append / incremental_apply / rebuild replay 全路径受益）
+  if event.clock > self.replayed_clock {
+    self.replayed_clock = event.clock
+  }
 }
 
 ///|
 fn Box::rebuild(self : Box) -> Unit {
   self.invalidate_caches()
-  self.facts.clear()
-  self.tasks.clear()
-  self.decisions.clear()
-  self.decision_ids.clear()
-  self.observations.clear()
-  self.observation_ids.clear()
-  self.artifacts.clear()
-  self.artifact_ids.clear()
-  self.policies.clear()
-  self.actions.clear()
-  self.action_ids.clear()
-  self.merge_strategies.clear()
-  self.permissions.clear()
-  self.field_visibility.clear()
-  self.sensitive_fields.clear()
-  self.integrity_ledger = None
-  self.dependencies.clear()
-  match self.base {
-    Some(base) => {
-      for key in base.facts.keys() {
-        match base.facts.get(key) {
-          Some(value) => self.facts.set(key, {
-            object: value.object,
-            event_id: value.event_id,
-            retracted: value.retracted,
-            valid_from: value.valid_from,
-            valid_to: value.valid_to,
-            source: value.source,
-            confidence: value.confidence,
-          })
-          None => ()
-        }
-      }
-      for dep in base.dependencies.keys() {
-        match base.dependencies.get(dep) {
-          Some(value) => self.dependencies.set(dep, { event_id: value.event_id })
-          None => ()
-        }
-      }
-      for task_id in base.tasks.keys() {
-        match base.tasks.get(task_id) {
-          Some(fields) => self.tasks.set(task_id, copy_fields(fields))
-          None => ()
-        }
-      }
-      for id in base.decision_ids {
-        match base.decisions.get(id) {
-          Some(value) => self.decisions.set(id, {
-            id: value.id,
-            question: value.question,
-            choice: value.choice,
-            rationale: value.rationale,
-            supersedes: value.supersedes,
-            superseded_by: value.superseded_by,
-            depends_on: value.depends_on.copy(),
-          })
-          None => ()
-        }
-        self.decision_ids.push(id)
-      }
-      for id in base.observation_ids {
-        match base.observations.get(id) {
-          Some(value) => self.observations.set(id, {
-            id: value.id,
-            tool: value.tool,
-            status: value.status,
-            summary: value.summary,
-            task_id: value.task_id,
-            output_ref: value.output_ref,
-          })
-          None => ()
-        }
-        self.observation_ids.push(id)
-      }
-      for id in base.artifact_ids {
-        match base.artifacts.get(id) {
-          Some(value) => self.artifacts.set(id, {
-            id: value.id,
-            name: value.name,
-            uri: value.uri,
-            content_hash: value.content_hash,
-          })
-          None => ()
-        }
-        self.artifact_ids.push(id)
-      }
-      for sk in base.policies.keys() {
-        match base.policies.get(sk) {
-          Some(v) => self.policies.set(sk, { scope: v.scope, key: v.key, value: v.value, enabled: v.enabled })
-          None => ()
-        }
-      }
-      for f in base.merge_strategies.keys() {
-        match base.merge_strategies.get(f) {
-          Some(v) => self.merge_strategies.set(f, v)
-          None => ()
-        }
-      }
-      for a in base.permissions.keys() {
-        match base.permissions.get(a) {
-          Some(v) => self.permissions.set(a, v)
-          None => ()
-        }
-      }
-      for k in base.field_visibility.keys() {
-        match base.field_visibility.get(k) {
-          Some(v) => self.field_visibility.set(k, v)
-          None => ()
-        }
-      }
-      for f in base.sensitive_fields.keys() {
-        match base.sensitive_fields.get(f) {
-          Some(v) => self.sensitive_fields.set(f, v)
-          None => ()
-        }
-      }
-      match base.integrity_ledger {
-        Some(v) => self.integrity_ledger = Some(v)
-        None => ()
-      }
-      for id in base.action_ids {
-        match base.actions.get(id) {
-          Some(value) => self.actions.set(id, {
-            id: value.id,
-            key: value.key,
-            description: value.description,
-            priority: value.priority,
-            depends_on: value.depends_on.copy(),
-            requires_approval: value.requires_approval,
-            retry_delay: value.retry_delay,
-            retry_max: value.retry_max,
-            attempts: value.attempts,
-            status: value.status,
-            observation_id: value.observation_id,
-            plan_id: value.plan_id,
-          })
-          None => ()
-        }
-        self.action_ids.push(id)
+
+  // ── 1. 计算最大 clock，快速路径检测 ────────────────────────
+  let mut max_clock : Int32 = 0
+  for e in self.events {
+    if e.clock > max_clock { max_clock = e.clock }
+  }
+  let current_count = self.events.length()
+  // 快速路径：events 集合完全没变（max_clock + count 都没变）
+  // 注意：merge push 同 clock 的 back-dated 事件 → count 变大 → 不触发（正确）
+  //       compact 切分 → max_clock 变小 + count 变小 → 不触发（正确）
+  if self.replayed_clock == max_clock && self.replayed_count == current_count && max_clock > 0 {
+    let _hash = self.state_hash()
+    return
+  }
+
+  // ── 2. 检测：是否存在 back-dated 事件 ────────────────────────
+  // 如果 events 里有 clock <= replayed_clock 的事件，说明 events 集合被改过
+  // （比如 merge 加了 back-dated、fork rewrite、compact 改了 events）
+  // 这种情况下必须 clear + base copy + 全量 replay
+  let sorted_for_check = sorted_events(self.events)
+  let mut has_backdated : Bool = self.replayed_clock <= 0
+  if !has_backdated {
+    for e in sorted_for_check {
+      if e.clock <= self.replayed_clock {
+        has_backdated = true
+        break
       }
     }
-    None => ()
   }
-  let ordered = sorted_events(self.events)
-  for event in ordered {
-    self.apply_one_event(event)
+
+  if has_backdated {
+    // ═══ 全量重建路径 ═══ clear 所有派生状态 + base copy + replay 所有事件
+    self.facts.clear()
+    self.tasks.clear()
+    self.decisions.clear()
+    self.decision_ids.clear()
+    self.observations.clear()
+    self.observation_ids.clear()
+    self.artifacts.clear()
+    self.artifact_ids.clear()
+    self.policies.clear()
+    self.actions.clear()
+    self.action_ids.clear()
+    self.merge_strategies.clear()
+    self.permissions.clear()
+    self.field_visibility.clear()
+    self.sensitive_fields.clear()
+    self.integrity_ledger = None
+    self.dependencies.clear()
+    match self.base {
+      Some(base) => {
+        for key in base.facts.keys() {
+          match base.facts.get(key) {
+            Some(value) => self.facts.set(key, {
+              object: value.object,
+              event_id: value.event_id,
+              retracted: value.retracted,
+              valid_from: value.valid_from,
+              valid_to: value.valid_to,
+              source: value.source,
+              confidence: value.confidence,
+            })
+            None => ()
+          }
+        }
+        for dep in base.dependencies.keys() {
+          match base.dependencies.get(dep) {
+            Some(value) => self.dependencies.set(dep, { event_id: value.event_id })
+            None => ()
+          }
+        }
+        for task_id in base.tasks.keys() {
+          match base.tasks.get(task_id) {
+            Some(fields) => self.tasks.set(task_id, copy_fields(fields))
+            None => ()
+          }
+        }
+        for id in base.decision_ids {
+          match base.decisions.get(id) {
+            Some(value) => self.decisions.set(id, {
+              id: value.id,
+              question: value.question,
+              choice: value.choice,
+              rationale: value.rationale,
+              supersedes: value.supersedes,
+              superseded_by: value.superseded_by,
+              depends_on: value.depends_on.copy(),
+            })
+            None => ()
+          }
+          self.decision_ids.push(id)
+        }
+        for id in base.observation_ids {
+          match base.observations.get(id) {
+            Some(value) => self.observations.set(id, {
+              id: value.id,
+              tool: value.tool,
+              status: value.status,
+              summary: value.summary,
+              task_id: value.task_id,
+              output_ref: value.output_ref,
+            })
+            None => ()
+          }
+          self.observation_ids.push(id)
+        }
+        for id in base.artifact_ids {
+          match base.artifacts.get(id) {
+            Some(value) => self.artifacts.set(id, {
+              id: value.id,
+              name: value.name,
+              uri: value.uri,
+              content_hash: value.content_hash,
+            })
+            None => ()
+          }
+          self.artifact_ids.push(id)
+        }
+        for sk in base.policies.keys() {
+          match base.policies.get(sk) {
+            Some(v) => self.policies.set(sk, { scope: v.scope, key: v.key, value: v.value, enabled: v.enabled })
+            None => ()
+          }
+        }
+        for f in base.merge_strategies.keys() {
+          match base.merge_strategies.get(f) {
+            Some(v) => self.merge_strategies.set(f, v)
+            None => ()
+          }
+        }
+        for a in base.permissions.keys() {
+          match base.permissions.get(a) {
+            Some(v) => self.permissions.set(a, v)
+            None => ()
+          }
+        }
+        for k in base.field_visibility.keys() {
+          match base.field_visibility.get(k) {
+            Some(v) => self.field_visibility.set(k, v)
+            None => ()
+          }
+        }
+        for f in base.sensitive_fields.keys() {
+          match base.sensitive_fields.get(f) {
+            Some(v) => self.sensitive_fields.set(f, v)
+            None => ()
+          }
+        }
+        match base.integrity_ledger {
+          Some(v) => self.integrity_ledger = Some(v)
+          None => ()
+        }
+        for id in base.action_ids {
+          match base.actions.get(id) {
+            Some(value) => self.actions.set(id, {
+              id: value.id,
+              key: value.key,
+              description: value.description,
+              priority: value.priority,
+              depends_on: value.depends_on.copy(),
+              requires_approval: value.requires_approval,
+              retry_delay: value.retry_delay,
+              retry_max: value.retry_max,
+              attempts: value.attempts,
+              status: value.status,
+              observation_id: value.observation_id,
+              plan_id: value.plan_id,
+            })
+            None => ()
+          }
+          self.action_ids.push(id)
+        }
+      }
+      None => ()
+    }
+    let ordered = sorted_for_check
+    for event in ordered {
+      self.apply_one_event(event)
+    }
+  } else {
+    // ═══ 增量重建路径 ═══ events 全是 clock > replayed_clock 的新增事件
+    let ordered = sorted_for_check
+    for event in ordered {
+      if event.clock > self.replayed_clock {
+        self.apply_one_event(event)
+      }
+    }
   }
+
+  self.replayed_clock = max_clock
+  self.replayed_count = current_count
   // rebuild 完成后 state 全齐，预计算并缓存 state_hash
-  let _ = self.state_hash()
+  let _final_hash = self.state_hash()
 }
 
 ///|
@@ -821,6 +878,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.event_index_cache = None
   self.cache_version = self.cache_version + 1
   self.state_hash_cache = None
+  self.canonical_cache = None
 }
 
 ///|
@@ -840,8 +898,9 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
 
 ///|
 fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
-  // state_hash 增量更新失效
+  // state_hash + canonical 增量更新失效
   self.state_hash_cache = None
+  self.canonical_cache = None
   // event_index_cache: O(1) push 到有序数组（append 事件 Lamport 必然最大）
   match self.event_index_cache {
     Some((ordered, positions, dropped)) => {
