@@ -2587,6 +2587,145 @@ fn Box::build_reference_index(self : Box) -> ReferenceIndex {
 }
 
 ///|
+/// 判断单个引用是否指向“不存在”的实体（悬空）：仅对可追踪的实体引用
+/// （observation/decision/artifact/action）判定；task:/fact: 等外部引用不视为悬空。
+fn reference_target_exists(idx : ReferenceIndex, reference : String) -> Bool {
+  if reference.is_blank() {
+    return true
+  }
+  if reference.has_prefix("task:") || reference.has_prefix("fact:") {
+    return true
+  }
+  if reference.has_prefix("observation:") {
+    return resolve_entity_candidate(
+      idx.observation_candidates,
+      idx.observation_display,
+      reference[12:].to_owned(),
+      "",
+    ) != ""
+  } else if reference.has_prefix("decision:") {
+    return resolve_entity_candidate(
+      idx.decision_candidates,
+      idx.decision_display,
+      reference[9:].to_owned(),
+      "",
+    ) != ""
+  } else if reference.has_prefix("artifact:") {
+    return resolve_entity_candidate(
+      idx.artifact_candidates,
+      idx.artifact_display,
+      reference[9:].to_owned(),
+      "",
+    ) != ""
+  } else if reference.has_prefix("action:") {
+    return resolve_entity_candidate(
+      idx.action_candidates,
+      idx.action_display,
+      reference[7:].to_owned(),
+      "",
+    ) != ""
+  }
+  let observation = resolve_entity_candidate(
+    idx.observation_candidates, idx.observation_display, reference, "",
+  )
+  if observation != "" {
+    return true
+  }
+  let decision = resolve_entity_candidate(
+    idx.decision_candidates, idx.decision_display, reference, "",
+  )
+  if decision != "" {
+    return true
+  }
+  let artifact = resolve_entity_candidate(
+    idx.artifact_candidates, idx.artifact_display, reference, "",
+  )
+  if artifact != "" {
+    return true
+  }
+  let action = resolve_entity_candidate(
+    idx.action_candidates, idx.action_display, reference, "",
+  )
+  action != ""
+}
+
+///|
+/// 列出当前无法解析到现存实体的引用（决策/动作依赖、观测 output_ref、任务依赖）。
+/// 目标从未存在的引用无法凭空修复，但可通过该报告被感知与处理（②）。
+pub fn Box::dangling_references(self : Box) -> Array[DanglingReference] {
+  let idx = self.build_reference_index()
+  let result : Array[DanglingReference] = []
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(decision) =>
+        for dependency in decision.depends_on {
+          if !reference_target_exists(idx, dependency) {
+            result.push({
+              category: "decision",
+              owner: decision.id,
+              reference: dependency,
+            })
+          }
+        }
+      None => ()
+    }
+  }
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(action) =>
+        for dependency in action.depends_on {
+          if !reference_target_exists(idx, dependency) {
+            result.push({
+              category: "action",
+              owner: action.id,
+              reference: dependency,
+            })
+          }
+        }
+      None => ()
+    }
+  }
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(observation) =>
+        match observation.output_ref {
+          Some(reference) =>
+            if !reference_target_exists(idx, reference) {
+              result.push({
+                category: "observation",
+                owner: observation.id,
+                reference: reference,
+              })
+            }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  for dependency in self.dependencies.keys() {
+    if !reference_target_exists(idx, dependency) {
+      result.push({
+        category: "dependency",
+        owner: self.task_id,
+        reference: dependency,
+      })
+    }
+  }
+  result.sort_by(fn(a, b) {
+    let by_category = a.category.compare(b.category)
+    if by_category != 0 {
+      return by_category
+    }
+    let by_owner = a.owner.compare(b.owner)
+    if by_owner != 0 {
+      return by_owner
+    }
+    a.reference.compare(b.reference)
+  })
+  result
+}
+
+///|
 fn remove_id_from(ids : Array[String], target : String) -> Unit {
   let mut index = 0
   while index < ids.length() {

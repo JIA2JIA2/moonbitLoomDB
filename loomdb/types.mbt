@@ -198,6 +198,15 @@ pub(all) struct DependencyView {
 }
 
 ///|
+/// 无法解析到现存实体的引用（悬空引用）。category 取值：decision/action/
+/// observation/dependency；owner 为所属实体的展示编号或 task_id。
+pub(all) struct DanglingReference {
+  category : String
+  owner : String
+  reference : String
+}
+
+///|
 pub(all) struct FactContradiction {
   subject : String
   predicate : String

@@ -143,6 +143,7 @@ pub fn Box::complete_action(Self, String, ObservationInput) -> Result[Array[Even
 pub fn Box::conflict_log(Self) -> Array[ConflictEntry]
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
+pub fn Box::dangling_references(Self) -> Array[DanglingReference]
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
 pub fn Box::dependencies(Self) -> Array[String]
@@ -293,6 +294,12 @@ pub(all) struct ContextPack {
   blocked_reasons : Array[String]
 }
 pub fn ContextPack::render(Self) -> String
+
+pub(all) struct DanglingReference {
+  category : String
+  owner : String
+  reference : String
+}
 
 pub(all) struct DecisionExplanation {
   id : String
