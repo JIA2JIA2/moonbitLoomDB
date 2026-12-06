@@ -55,6 +55,72 @@ const TOOLS = [
     description: "List known memory boxes.",
     inputSchema: { type: "object", properties: { root: { type: "string" } } },
   },
+  {
+    name: "loombox_retract_fact",
+    description: "Retract a fact from a task box.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        subject: { type: "string" },
+        predicate: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task", "subject", "predicate"],
+    },
+  },
+  {
+    name: "loombox_retract_observation",
+    description: "Retract an observation from a task box.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        id: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task", "id"],
+    },
+  },
+  {
+    name: "loombox_retract_artifact",
+    description: "Retract an artifact from a task box.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        id: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task", "id"],
+    },
+  },
+  {
+    name: "loombox_retract_decision",
+    description: "Retract a decision from a task box.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        id: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task", "id"],
+    },
+  },
+  {
+    name: "loombox_clear_field",
+    description: "Clear a task field from a task box.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        field: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task", "field"],
+    },
+  },
 ];
 
 function run(args) {
@@ -84,6 +150,23 @@ function callTool(name, args = {}) {
     result = run(["--root", root, "check", args.task]);
   } else if (name === "loombox_list") {
     result = run(["--root", root, "--json", "list"]);
+  } else if (name === "loombox_retract_fact") {
+    result = run([
+      "--root",
+      root,
+      "retract-fact",
+      args.task,
+      args.subject,
+      args.predicate,
+    ]);
+  } else if (name === "loombox_retract_observation") {
+    result = run(["--root", root, "retract-observation", args.task, args.id]);
+  } else if (name === "loombox_retract_artifact") {
+    result = run(["--root", root, "retract-artifact", args.task, args.id]);
+  } else if (name === "loombox_retract_decision") {
+    result = run(["--root", root, "retract-decision", args.task, args.id]);
+  } else if (name === "loombox_clear_field") {
+    result = run(["--root", root, "clear-field", args.task, args.field]);
   } else {
     return { isError: true, content: [{ type: "text", text: `unknown tool ${name}` }] };
   }
