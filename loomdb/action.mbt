@@ -476,27 +476,41 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
     ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
     _ => return Err(InvalidEvent)
   }
+  // 用实际展示编号填充 PlanView，保证返回当刻与 actions() 一致；
+  // 若该 action 因同号冲突已被改名，也反映为当前展示编号而非过期载荷编号。
+  let first_display = match self.action_by_id(first_id) {
+    Some(state) => state.id
+    None => first_id
+  }
+  let second_display = match self.action_by_id(second_id) {
+    Some(state) => state.id
+    None => second_id
+  }
+  let third_display = match self.action_by_id(third_id) {
+    Some(state) => state.id
+    None => third_id
+  }
   let nodes : Array[PlanNode] = [
     {
-      action_id: first_id,
+      action_id: first_display,
       description: "write test for " + goal,
       priority: "P0",
       status: "pending",
       depends_on: [],
     },
     {
-      action_id: second_id,
+      action_id: second_display,
       description: "fix code for " + goal,
       priority: "P0",
       status: "blocked",
-      depends_on: [first_id],
+      depends_on: [first_display],
     },
     {
-      action_id: third_id,
+      action_id: third_display,
       description: "rerun tests for " + goal,
       priority: "P0",
       status: "blocked",
-      depends_on: [second_id],
+      depends_on: [second_display],
     },
   ]
   Ok({ id: plan_id, goal, nodes, })
