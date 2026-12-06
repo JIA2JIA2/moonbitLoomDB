@@ -873,7 +873,60 @@ pub fn event_json(event : Event) -> String {
       json_escape(value) +
       "\""
   }
-  head + body + "}"
+  let payload = "{" + body[1:].to_owned() + "}"
+  head +
+  ",\"type\":\"" + event_type_name(event.kind) + "\"" +
+  ",\"actor\":\"" + json_escape(event.author) + "\"" +
+  ",\"lamport\":" + event.clock.to_string() +
+  ",\"payload\":" + payload +
+  ",\"refs\":" + event_refs_json(event.kind) +
+  body +
+  "}"
+}
+
+///|
+/// 事件的规范类型名（供 event JSON 的 `type` 字段使用）。
+fn event_type_name(kind : EventKind) -> String {
+  match kind {
+    FactSet(_, _, _, _, _, _, _) => "fact"
+    FactRetracted(_, _) => "retract"
+    DependencyAdded(_, _) => "dep"
+    DependencyRemoved(_, _) => "undep"
+    TaskFieldSet(_, _, _) => "task"
+    DecisionAdded(_, _, _, _, _) => "decision"
+    DecisionDepends(_, _) => "ddep"
+    ObservationAdded(_, _, _, _, _, _) => "observation"
+    ArtifactAdded(_, _, _, _) => "artifact"
+    PolicySet(_, _, _, _) => "policy"
+    ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
+    MergeStrategySet(_, _) => "merge-strategy"
+    SecuritySet(_, _, _, _) => "security"
+  }
+}
+
+///|
+fn refs_json_array(items : Array[String]) -> String {
+  let mut output = "["
+  for index in 0..<items.length() {
+    if index > 0 {
+      output = output + ","
+    }
+    output = output + "\"" + json_escape(items[index]) + "\""
+  }
+  output + "]"
+}
+
+///|
+/// 事件引用集合（供 event JSON 的 `refs` 字段使用）。
+fn event_refs_json(kind : EventKind) -> String {
+  match kind {
+    DependencyAdded(_, dependency) => refs_json_array([dependency])
+    DependencyRemoved(_, dependency) => refs_json_array([dependency])
+    DecisionDepends(_, dependency) => refs_json_array([dependency])
+    ActionStateSet(_, _, _, _, depends_display, _, _, _, _, _, _, _) =>
+      refs_json_array(action_depends(depends_display))
+    _ => "[]"
+  }
 }
 
 ///|
