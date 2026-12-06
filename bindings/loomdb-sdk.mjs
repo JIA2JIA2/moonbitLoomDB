@@ -332,6 +332,31 @@ export class LoomBox {
     this.store.saveEvents(this.task, result.events);
     return result;
   }
+
+  fork(newTaskId) {
+    if (!newTaskId || newTaskId === this.task) {
+      throw new LoomError(
+        "E_INVALID_ARGUMENT",
+        `newTaskId must differ from ${this.task}`,
+      );
+    }
+    const result = this.bridge.call({
+      op: "fork",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      newTaskId,
+    });
+    const dir = this.store.taskDir(newTaskId);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "box.json"),
+      `${JSON.stringify({ task: newTaskId, agent: this.agent }, null, 2)}\n`,
+      "utf8",
+    );
+    this.store.saveEvents(newTaskId, result.events);
+    return new LoomBox(this.store, newTaskId, this.agent, this.bridge);
+  }
 }
 
 export default LoomBox;

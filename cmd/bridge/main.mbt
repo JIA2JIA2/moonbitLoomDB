@@ -522,6 +522,30 @@ fn explanation_json(explanation : @loomdb.Explanation) -> @json.Json {
 }
 
 ///|
+fn jopt_double(value : Double?) -> @json.Json {
+  match value {
+    Some(number) => @json.Json::number(number)
+    None => @json.Json::null()
+  }
+}
+
+///|
+fn fact_explanation_json(explanation : @loomdb.FactExplanation) -> @json.Json {
+  jobj([
+    ("kind", jstr("fact")),
+    ("subject", jstr(explanation.subject)),
+    ("predicate", jstr(explanation.predicate)),
+    ("object", jstr(explanation.object)),
+    ("source", jopt(explanation.source)),
+    ("eventId", jstr(explanation.event_id)),
+    ("validFrom", jopt(explanation.valid_from)),
+    ("validTo", jopt(explanation.valid_to)),
+    ("confidence", jopt_double(explanation.confidence)),
+    ("retracted", jbool(explanation.retracted)),
+  ])
+}
+
+///|
 fn health_json(report : @loomdb.HealthReport) -> @json.Json {
   jobj([
     ("contradictions", jnum(report.contradictions)),
@@ -598,9 +622,27 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Err(error) => Err(error)
     }
   } else if op == "why" {
-    match box.why(task_id, field_string(input, "field")) {
+    let field = field_string(input, "field")
+    match box.why(task_id, field) {
       Ok(explanation) =>
         Ok(ok_response(cache_hit, [("why", explanation_json(explanation))]))
+      Err(@loomdb.FieldNotFound) => {
+        // README/SDK 示例使用 "subject#predicate" 问事实来由，此处回退到 why_fact。
+        let parts = Array::from_iter(field.split("#"))
+        if parts.length() == 2 {
+          match box.why_fact(parts[0].to_owned(), parts[1].to_owned()) {
+            Ok(explanation) =>
+              Ok(
+                ok_response(cache_hit, [
+                  ("why", fact_explanation_json(explanation)),
+                ]),
+              )
+            Err(error) => Err(error)
+          }
+        } else {
+          Err(@loomdb.FieldNotFound)
+        }
+      }
       Err(error) => Err(error)
     }
   } else if op == "next" {

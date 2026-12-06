@@ -36,6 +36,11 @@ export class LoomBox {
     options?: { supersedes?: string; dependsOn?: string[] },
   ): JsonRecord;
   artifact(name: string, uri: string, contentHash: string): JsonRecord;
+  retractFact(subject: string, predicate: string): JsonRecord;
+  retractObservation(observationId: string): JsonRecord;
+  retractArtifact(artifactId: string): JsonRecord;
+  retractDecision(decisionId: string): JsonRecord;
+  clearField(field: string): JsonRecord;
   policy(key: string, value: string, options?: { enabled?: boolean; scope?: string }): JsonRecord;
   permission(agent: string, access: "read" | "write" | "none"): JsonRecord;
   context(options?: ContextOptions): JsonRecord;
@@ -47,6 +52,7 @@ export class LoomBox {
   causal(): JsonRecord[];
   audit(): string;
   merge(other: LoomBox): JsonRecord;
+  fork(newTaskId: string): LoomBox;
 }
 
 export default LoomBox;
