@@ -152,6 +152,21 @@ fn template_slots(name : String) -> Array[BoxSlot]? {
 }
 
 ///|
+/// Agent 标识合法性：非空、无空白/控制字符、不含事件 id 分隔符 '#'。
+fn valid_agent_id(agent : String) -> Bool {
+  if agent.is_blank() {
+    return false
+  }
+  for ch in agent {
+    let code = ch.to_int()
+    if code <= 0x20 || code == 0x7F || code == 0x23 {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn new_box(task_id : String, agent_id : String) -> Box {
   {
     task_id,
@@ -2699,6 +2714,9 @@ pub fn Box::fork(
   let agent = agent_id.unwrap_or(self.agent_id + "-" + new_task_id)
   if agent.is_blank() {
     return Err(EmptyAgentId)
+  }
+  if !valid_agent_id(agent) {
+    return Err(InvalidAgentId)
   }
   let forked = new_box(new_task_id, agent)
   forked.template = self.template

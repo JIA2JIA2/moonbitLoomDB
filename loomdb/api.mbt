@@ -242,6 +242,9 @@ fn build_box(
   if agent.is_blank() {
     return Err(EmptyAgentId)
   }
+  if !valid_agent_id(agent) {
+    return Err(InvalidAgentId)
+  }
   let box = new_box(task_id, agent)
   match template {
     Some(name) =>
@@ -573,6 +576,9 @@ pub fn Box::snapshot(self : Box) -> String {
 pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
+  }
+  if !valid_agent_id(agent_id) {
+    return Err(InvalidAgentId)
   }
   let lines = Array::from_iter(data.split("\n"))
   if lines.length() < 2 {

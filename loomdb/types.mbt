@@ -92,6 +92,7 @@ pub(all) enum LoomError {
   InvalidKey
   IntegrityFailed
   BridgeRestarted
+  InvalidAgentId
 }
 
 ///|
@@ -99,6 +100,7 @@ pub fn LoomError::code(self : LoomError) -> String {
   match self {
     EmptyTaskId => "E_EMPTY_TASK_ID"
     EmptyAgentId => "E_EMPTY_AGENT_ID"
+    InvalidAgentId => "E_INVALID_AGENT_ID"
     EmptySubject => "E_EMPTY_SUBJECT"
     EmptyPredicate => "E_EMPTY_PREDICATE"
     EmptyObject => "E_EMPTY_OBJECT"

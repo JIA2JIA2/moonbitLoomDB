@@ -407,6 +407,9 @@ fn build_imported_box(
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
   }
+  if !valid_agent_id(agent_id) {
+    return Err(InvalidAgentId)
+  }
   // 自动 rewrite task kind 事件归目标 task_id
   // （跨 taskId import / merge 场景：事件来自别的盒子，task kind 字段不同，统一改写）
   let events = events.map(fn(e) {
