@@ -53,6 +53,8 @@ export class LoomBox {
   audit(): string;
   merge(other: LoomBox): JsonRecord;
   fork(newTaskId: string): LoomBox;
+  snapshot(clock?: number): JsonRecord;
+  restoreFromCheckpoint(): JsonRecord;
 }
 
 export default LoomBox;

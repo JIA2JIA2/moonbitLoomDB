@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -110,6 +110,62 @@ class FileStore {
 
   saveEvents(task, events) {
     writeFileSync(this.eventsPath(task), events, "utf8");
+  }
+
+  checkpointPath(task) {
+    return join(this.taskDir(task), "checkpoint.json");
+  }
+
+  checkpointEventsPath(task) {
+    return join(this.taskDir(task), "checkpoint.events.jsonl");
+  }
+
+  hasCheckpoint(task) {
+    return (
+      existsSync(this.checkpointPath(task)) &&
+      existsSync(this.checkpointEventsPath(task))
+    );
+  }
+
+  readCheckpoint(task) {
+    const path = this.checkpointPath(task);
+    if (!existsSync(path)) throw new LoomError("E_NO_CHECKPOINT", task);
+    return JSON.parse(readFileSync(path, "utf8"));
+  }
+
+  deltaEvents(task) {
+    if (!this.hasCheckpoint(task)) return this.events(task);
+    const checkpoint = this.readCheckpoint(task);
+    const cpClock = Number(checkpoint.clock || 0);
+    return this.events(task)
+      .split(/\r?\n/)
+      .filter((line) => {
+        if (!line.trim()) return false;
+        const event = JSON.parse(line);
+        return Number(event.clock ?? event.lamport ?? 0) > cpClock;
+      })
+      .join("\n");
+  }
+
+  writeCheckpoint(task, clock, checkpointEvents, stateHash) {
+    mkdirSync(this.taskDir(task), { recursive: true });
+    const checkpoint = { task, clock, timestamp: Math.floor(Date.now() / 1000) };
+    if (stateHash) checkpoint.stateHash = stateHash;
+    writeFileSync(
+      this.checkpointPath(task),
+      `${JSON.stringify(checkpoint, null, 2)}\n`,
+      "utf8",
+    );
+    writeFileSync(this.checkpointEventsPath(task), checkpointEvents, "utf8");
+    return checkpoint;
+  }
+
+  clearCheckpoint(task) {
+    for (const path of [this.checkpointPath(task), this.checkpointEventsPath(task)]) {
+      try {
+        unlinkSync(path);
+      } catch {}
+    }
   }
 
   list() {
@@ -318,6 +374,60 @@ export class LoomBox {
       agentId: this.agent,
       data: this.events(),
     }).audit;
+  }
+
+  snapshot(clock) {
+    const payload = {
+      op: "snapshot",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      reload: true,
+    };
+    if (clock !== undefined && clock !== null) payload.clock = clock;
+    const result = this.bridge.call(payload);
+    const cpClock = Number(result.clock);
+    this.store.writeCheckpoint(
+      this.task,
+      cpClock,
+      result.checkpoint,
+      result.stateHash,
+    );
+    return {
+      clock: cpClock,
+      stateHash: result.stateHash || "",
+      checkpoint: result.checkpoint,
+      delta: result.delta,
+      checkpointPath: this.store.checkpointPath(this.task),
+      eventCount: Number(result.eventCount || 0),
+    };
+  }
+
+  restoreFromCheckpoint() {
+    if (!this.store.hasCheckpoint(this.task)) {
+      throw new LoomError("E_NO_CHECKPOINT", this.task);
+    }
+    const checkpointEvents = readFileSync(
+      this.store.checkpointEventsPath(this.task),
+      "utf8",
+    );
+    const delta = this.store.deltaEvents(this.task);
+    const result = this.bridge.call({
+      op: "restore_checkpoint",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this.events(),
+      reload: true,
+      checkpoint: checkpointEvents,
+      delta,
+    });
+    this.store.saveEvents(this.task, result.events);
+    this.store.clearCheckpoint(this.task);
+    return {
+      stateHash: result.stateHash,
+      clock: Number(result.clock),
+      eventCount: result.events.split(/\r?\n/).filter((line) => line.trim()).length,
+    };
   }
 
   merge(other) {
