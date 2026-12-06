@@ -156,6 +156,36 @@ def command_path(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_fork(args: argparse.Namespace) -> int:
+    box = open_box(args, args.task)
+    forked = box.fork(args.new_task)
+    result = {
+        "task": forked.task,
+        "agent": forked.agent,
+        "stateHash": forked.state_hash(),
+        "eventsPath": str(forked.events_path),
+    }
+    if args.json:
+        dump(result)
+    else:
+        print(f"forked {forked.task} ({forked.agent}) at {forked.events_path}")
+    return 0
+
+
+def command_snapshot(args: argparse.Namespace) -> int:
+    box = open_box(args, args.task)
+    result = box.snapshot(args.clock)
+    if args.json:
+        dump(result)
+    else:
+        print(
+            f"snapshot {args.task} clock={result['clock']} "
+            f"events={result['eventCount']} hash={result['stateHash']} "
+            f"path={result['checkpointPath']}"
+        )
+    return 0
+
+
 def parser_error(message: str) -> None:
     print(f"loombox: {message}", file=sys.stderr)
     raise SystemExit(2)
@@ -255,6 +285,18 @@ def build_parser() -> argparse.ArgumentParser:
     merge.add_argument("other")
     merge.add_argument("--agent", default=None)
     merge.set_defaults(func=command_merge)
+
+    fork = sub.add_parser("fork")
+    fork.add_argument("task")
+    fork.add_argument("new_task")
+    fork.add_argument("--agent", default=None)
+    fork.set_defaults(func=command_fork)
+
+    snapshot = sub.add_parser("snapshot")
+    snapshot.add_argument("task")
+    snapshot.add_argument("--clock", type=int, default=None)
+    snapshot.add_argument("--agent", default=None)
+    snapshot.set_defaults(func=command_snapshot)
 
     path = sub.add_parser("path")
     path.add_argument("task")
