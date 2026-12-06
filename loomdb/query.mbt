@@ -174,7 +174,7 @@ fn Box::dependency_views(self : Box) -> Array[DependencyView] {
           idx.action_candidates,
           idx.action_display,
           key,
-          "",
+          storage_key_author(state.event_id),
         )
         let value = if display == "" { key } else { display }
         views.push({ dependency: value, event_id: state.event_id })

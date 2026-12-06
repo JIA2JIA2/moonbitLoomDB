@@ -1691,6 +1691,10 @@ pub fn Box::dependencies(self : Box) -> Array[String] {
   let seen : Map[String, Bool] = Map([])
   let result : Array[String] = []
   for key in self.dependencies.keys() {
+    let author = match self.dependencies.get(key) {
+      Some(state) => storage_key_author(state.event_id)
+      None => ""
+    }
     let display = resolve_typed_reference(
       idx.observation_candidates,
       idx.observation_display,
@@ -1701,7 +1705,7 @@ pub fn Box::dependencies(self : Box) -> Array[String] {
       idx.action_candidates,
       idx.action_display,
       key,
-      "",
+      author,
     )
     let value = if display == "" { key } else { display }
     if !seen.contains(value) {
