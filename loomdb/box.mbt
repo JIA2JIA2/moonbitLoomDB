@@ -2129,6 +2129,24 @@ fn add_entity_candidate(
 }
 
 ///|
+/// 拆分引用中的 @author 限定：`core@author` -> (core, author)；
+/// 无 @ 或 @ 后为空时返回 (reference, "")，保持原解析语义。
+fn split_reference_author(reference : String) -> (String, String) {
+  let parts = Array::from_iter(reference.split("@"))
+  let last = parts.length() - 1
+  if last >= 1 {
+    let author = parts[last].to_owned()
+    if !author.is_blank() {
+      return (
+        reference[0:reference.length() - author.length() - 1].to_owned(),
+        author,
+      )
+    }
+  }
+  (reference, "")
+}
+
+///|
 fn resolve_entity_candidate(
   candidates : Map[String, Array[String]],
   display_by_key : Map[String, String],
@@ -2138,12 +2156,21 @@ fn resolve_entity_candidate(
   if id.is_blank() {
     return ""
   }
-  match candidates.get(id) {
+  // 支持 `编号@author` 精确限定：只匹配指定作者的实体，命中不到则返回空
+  // （不回退到其他作者），从而彻底消除跨 Agent 主动引用对方同号实体的歧义。
+  let (core, override_author) = split_reference_author(id)
+  let lookup = if override_author.is_blank() { id } else { core }
+  match candidates.get(lookup) {
     Some(keys) => {
       let mut best = ""
       for pass in 0..<2 {
         for key in keys {
-          if pass == 1 || storage_key_author(key) == author {
+          let matches = if override_author.is_blank() {
+            pass == 1 || storage_key_author(key) == author
+          } else {
+            pass == 0 && storage_key_author(key) == override_author
+          }
+          if matches {
             if best == "" || compare_storage_key(key, best) < 0 {
               best = key
             }
@@ -2154,6 +2181,9 @@ fn resolve_entity_candidate(
             Some(display) => return display
             None => return ""
           }
+        }
+        if !override_author.is_blank() {
+          break
         }
       }
       ""
