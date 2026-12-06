@@ -77,7 +77,7 @@ pub fn Box::timeline(self : Box) -> Array[TimelineEntry] {
 
 ///|
 fn normalize_causal_node(box : Box, dependency : String) -> String {
-  if box.observations.contains(dependency) {
+  if box.observation_by_id(dependency) is Some(_) {
     dependency
   } else if dependency.has_prefix("observation:") {
     dependency[12:].to_owned()
@@ -113,7 +113,7 @@ pub fn Box::causal_graph(self : Box) -> Array[CausalEdge] {
             edges,
             seen,
             normalize_causal_node(self, dependency),
-            id,
+            decision.id,
             "depends",
           )
         }
@@ -127,7 +127,7 @@ pub fn Box::causal_graph(self : Box) -> Array[CausalEdge] {
         Some(observation) =>
           if observation.task_id == self.task_id &&
             failed_status(observation.status) {
-            add_causal_edge(edges, seen, id, "status", "blocks")
+            add_causal_edge(edges, seen, observation.id, "status", "blocks")
           }
         None => ()
       }
@@ -208,24 +208,36 @@ pub fn Box::diff(
   let decisions_removed : Array[String] = []
   for id in to_box.decision_ids {
     if !from_box.decisions.contains(id) {
-      decisions_added.push(id)
+      match to_box.decisions.get(id) {
+        Some(decision) => decisions_added.push(decision.id)
+        None => ()
+      }
     }
   }
   for id in from_box.decision_ids {
     if !to_box.decisions.contains(id) {
-      decisions_removed.push(id)
+      match from_box.decisions.get(id) {
+        Some(decision) => decisions_removed.push(decision.id)
+        None => ()
+      }
     }
   }
   let observations_added : Array[String] = []
   for id in to_box.observation_ids {
     if !from_box.observations.contains(id) {
-      observations_added.push(id)
+      match to_box.observations.get(id) {
+        Some(observation) => observations_added.push(observation.id)
+        None => ()
+      }
     }
   }
   let artifacts_added : Array[String] = []
   for id in to_box.artifact_ids {
     if !from_box.artifacts.contains(id) {
-      artifacts_added.push(id)
+      match to_box.artifacts.get(id) {
+        Some(artifact) => artifacts_added.push(artifact.id)
+        None => ()
+      }
     }
   }
   Ok({

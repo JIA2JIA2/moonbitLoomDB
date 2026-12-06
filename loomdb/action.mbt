@@ -128,7 +128,7 @@ fn Box::persisted_action_views(self : Box, owner : String?) -> Array[Action] {
         if status != "done" {
           let waiting : Array[String] = []
           for dependency in state.depends_on {
-            let done = match self.actions.get(dependency) {
+            let done = match self.action_by_id(dependency) {
               Some(value) => value.status == "done"
               None => false
             }
@@ -231,7 +231,7 @@ pub fn Box::actions(self : Box) -> Array[Action] {
 
 ///|
 fn Box::resolve_action(self : Box, action_id : String) -> ActionState? {
-  match self.actions.get(action_id) {
+  match self.action_by_id(action_id) {
     Some(state) => return Some(state)
     None => ()
   }
@@ -418,7 +418,10 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
   if goal.is_blank() {
     return Err(EmptyGoal)
   }
-  let plan_id = "plan:p" + (self.clock + 1).to_string()
+  let plan_id = "plan:p" +
+    (self.clock + 1).to_string() +
+    "@" +
+    self.agent_id
   let first_event = match
     self.add_action(
       "plan:" + plan_id + ":write-test",

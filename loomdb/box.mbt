@@ -566,11 +566,26 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       }
     }
     DecisionAdded(id, question, choice, rationale, supersedes) => {
-      if !self.decisions.contains(id) {
-        self.decision_ids.push(id)
+      // 决策内部以事件坐标 event.id 存储；同一原始编号（不同 Agent 各自的
+      // decision:d{clock}）冲突时，全部改用 author#d{clock}，避免后到者覆盖。
+      let key = event.id
+      if !self.decisions.contains(key) {
+        self.decision_ids.push(key)
       }
-      self.decisions.set(id, {
-        id,
+      let mut collision = false
+      for other in self.decision_ids {
+        if other != key &&
+          decision_origin(other) == id {
+          collision = true
+        }
+      }
+      let display = if collision {
+        decision_fallback(key)
+      } else {
+        id
+      }
+      self.decisions.set(key, {
+        id: display,
         question,
         choice,
         rationale,
@@ -578,29 +593,83 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         superseded_by: None,
         depends_on: [],
       })
-      match supersedes {
-        Some(previous) =>
-          match self.decisions.get(previous) {
-            Some(old) => old.superseded_by = Some(id)
-            None => ()
+      if collision {
+        for other in self.decision_ids {
+          if other != key && decision_origin(other) == id {
+            match self.decisions.get(other) {
+              Some(value) =>
+                if value.id != decision_fallback(other) {
+                  self.decisions.set(other, {
+                    id: decision_fallback(other),
+                    question: value.question,
+                    choice: value.choice,
+                    rationale: value.rationale,
+                    supersedes: value.supersedes,
+                    superseded_by: value.superseded_by,
+                    depends_on: value.depends_on.copy(),
+                  })
+                }
+              None => ()
+            }
           }
+        }
+      }
+      match supersedes {
+        Some(previous) => {
+          let previous_key = self.decision_storage_key_for(previous, event.author)
+          if previous_key != "" {
+            match self.decisions.get(previous_key) {
+              Some(old) => old.superseded_by = Some(display)
+              None => ()
+            }
+          }
+        }
         None => ()
       }
     }
-    DecisionDepends(decision_id, dependency) =>
-      match self.decisions.get(decision_id) {
-        Some(decision) =>
-          if !decision.depends_on.contains(dependency) {
-            decision.depends_on.push(dependency)
-          }
-        None => ()
+    DecisionDepends(decision_id, dependency) => {
+let key = self.decision_storage_key_for(decision_id, event.author)
+      if key != "" {
+        match self.decisions.get(key) {
+          Some(decision) =>
+            if !decision.depends_on.contains(dependency) {
+              decision.depends_on.push(dependency)
+            }
+          None => ()
+        }
       }
+    }
     ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
-      if !self.observations.contains(id) {
-        self.observation_ids.push(id)
+      // 多 Agent 分叉后各自从同一 Lamport 时钟起步，观测逻辑编号 "o{clock}"
+      // 可能在不同 author 间重复。内部以事件坐标 event.id 作为唯一存储键；
+      // 逻辑编号重复时按 author#o{clock} 消解，避免后到的观测覆盖先到的观测
+      // （例如成功观测遮掉失败观测）。
+      //
+      // 兼容旧 compact base：旧数据以逻辑 id 为键，若该键已存在则复用，
+      // 不新增，避免重放保留事件时产生重复观测。
+      let fallback_key = observation_id(event.author, event.clock)
+      let storage_key = if self.observations.contains(fallback_key) {
+        fallback_key
+      } else if self.observations.contains(id) {
+        id
+      } else {
+        event.id
       }
-      self.observations.set(id, {
-        id,
+      let mut used_by_other = false
+      for existing_key in self.observation_ids {
+        if existing_key != storage_key {
+          match self.observations.get(existing_key) {
+            Some(existing) => if existing.id == id { used_by_other = true }
+            None => ()
+          }
+        }
+      }
+      let logical_id = if used_by_other { fallback_key } else { id }
+      if !self.observations.contains(storage_key) {
+        self.observation_ids.push(storage_key)
+      }
+      self.observations.set(storage_key, {
+        id: logical_id,
         tool,
         status,
         summary,
@@ -608,13 +677,46 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         output_ref,
       })
     }
-    ArtifactAdded(id, name, uri, content_hash) =>
+    ArtifactAdded(id, name, uri, content_hash) => {
       if self.artifact_by_hash(content_hash) is None {
-        if !self.artifacts.contains(id) {
-          self.artifact_ids.push(id)
+        // 产物同样以事件坐标存储；同号冲突时全部改为 author#art{clock}。
+        let key = event.id
+        if !self.artifacts.contains(key) {
+          self.artifact_ids.push(key)
         }
-        self.artifacts.set(id, { id, name, uri, content_hash, })
+        let mut collision = false
+        for other in self.artifact_ids {
+          if other != key && artifact_origin(other) == id {
+            collision = true
+          }
+        }
+        let display = if collision { artifact_fallback(key) } else { id }
+        self.artifacts.set(key, {
+          id: display,
+          name,
+          uri,
+          content_hash,
+        })
+        if collision {
+          for other in self.artifact_ids {
+            if other != key && artifact_origin(other) == id {
+              match self.artifacts.get(other) {
+                Some(value) =>
+                  if value.id != artifact_fallback(other) {
+                    self.artifacts.set(other, {
+                      id: artifact_fallback(other),
+                      name: value.name,
+                      uri: value.uri,
+                      content_hash: value.content_hash,
+                    })
+                  }
+                None => ()
+              }
+            }
+          }
+        }
       }
+    }
     PolicySet(scope, key, value, enabled) =>
       self.policies.set(policy_storage_key(scope, key), {
         scope,
@@ -636,11 +738,38 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       observation_id,
       plan_id,
     ) => {
-      if !self.actions.contains(id) {
-        self.action_ids.push(id)
+      // 创建事件：payload id 恰好由本事件 clock 派生；更新事件复用旧 id。
+      // 创建时以 event.id 为唯一存储键，更新时解析回创建键，避免碰撞覆盖。
+      let creation = id == action_origin(event.id)
+      let storage_key = if creation {
+        event.id
+      } else {
+        let resolved = self.action_storage_key_for(id, event.author)
+        if resolved == "" {
+          event.id
+        } else {
+          resolved
+        }
       }
-      self.actions.set(id, {
-        id,
+      if !self.actions.contains(storage_key) {
+        self.action_ids.push(storage_key)
+      }
+      let mut collision = false
+      for other in self.action_ids {
+        if other != storage_key {
+          let same_origin = action_origin(other) == id
+          let same_display = match self.actions.get(other) {
+            Some(value) => value.id == id
+            None => false
+          }
+          if same_origin || same_display {
+            collision = true
+          }
+        }
+      }
+      let display = if collision { action_fallback(storage_key) } else { id }
+      self.actions.set(storage_key, {
+        id: display,
         key,
         description,
         priority,
@@ -653,6 +782,37 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         observation_id,
         plan_id,
       })
+      if collision {
+        for other in self.action_ids {
+          let same_origin = action_origin(other) == id
+          let same_display = match self.actions.get(other) {
+            Some(value) => value.id == id
+            None => false
+          }
+          if same_origin || same_display {
+            match self.actions.get(other) {
+              Some(value) =>
+                if value.id != action_fallback(other) {
+                  self.actions.set(other, {
+                    id: action_fallback(other),
+                    key: value.key,
+                    description: value.description,
+                    priority: value.priority,
+                    depends_on: value.depends_on.copy(),
+                    requires_approval: value.requires_approval,
+                    retry_delay: value.retry_delay,
+                    retry_max: value.retry_max,
+                    attempts: value.attempts,
+                    status: value.status,
+                    observation_id: value.observation_id,
+                    plan_id: value.plan_id,
+                  })
+                }
+              None => ()
+            }
+          }
+        }
+      }
     }
     MergeStrategySet(field, strategy) =>
       self.merge_strategies.set(field, strategy)
@@ -865,6 +1025,11 @@ fn Box::rebuild(self : Box) -> Unit {
     }
   }
 
+  self.normalize_observation_ids()
+  self.decision_ids.sort_by(compare_storage_key)
+  self.artifact_ids.sort_by(compare_storage_key)
+  self.action_ids.sort_by(compare_storage_key)
+  self.rewrite_references()
   self.replayed_clock = max_clock
   self.replayed_count = current_count
   // rebuild 完成后 state 全齐，预计算并缓存 state_hash
@@ -943,19 +1108,23 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       self.remove_search_hit(key)
     }
     DecisionAdded(id, question, choice, rationale, _) => {
-      let key = "decision:" + id
+      let logical_id = match self.decisions.get(event.id) {
+        Some(state) => state.id
+        None => id
+      }
+      let key = "decision:" + logical_id
       let position = self.current_position(event.id)
       let fields : Map[String, String] = Map([])
       fields.set("question", question)
       fields.set("choice", choice)
       fields.set("rationale", rationale)
-      let mut text = id + ": " + question + " -> " + choice
+      let mut text = logical_id + ": " + question + " -> " + choice
       if !rationale.is_blank() {
         text = text + " (" + rationale + ")"
       }
       let hit : SearchHit = {
         kind: "decision",
-        id,
+        id: logical_id,
         text,
         task_id: self.task_id,
         event_id: event.id,
@@ -965,16 +1134,22 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       self.upsert_search_hit(key, hit)
     }
     ObservationAdded(id, tool, status, summary, _, _) => {
-      let key = "observation:" + id
+      // 对外搜索 id 必须与全量索引一致：使用消解后的逻辑编号，
+      // 而不是事件 payload 里可能碰撞的原始编号。
+      let logical_id = match self.observations.get(event.id) {
+        Some(state) => state.id
+        None => id
+      }
+      let key = "observation:" + logical_id
       let position = self.current_position(event.id)
       let fields : Map[String, String] = Map([])
       fields.set("tool", tool)
       fields.set("status", status)
       fields.set("summary", summary)
-      let text = id + ": " + tool + " " + status + " " + summary
+      let text = logical_id + ": " + tool + " " + status + " " + summary
       let hit : SearchHit = {
         kind: "observation",
-        id,
+        id: logical_id,
         text,
         task_id: self.task_id,
         event_id: event.id,
@@ -983,21 +1158,20 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       }
       self.upsert_search_hit(key, hit)
     }
-    ArtifactAdded(id, _, _, _) => {
+    ArtifactAdded(_, _, _, _) => {
       // 只有 content_hash 去重后 self.artifacts 里真的新增了才 upsert
-      match self.artifacts.get(id) {
-        Some(_) => {
-          let key = "artifact:" + id
+      match self.artifacts.get(event.id) {
+        Some(art) => {
+          let key = "artifact:" + art.id
           let position = self.current_position(event.id)
-          let art = self.artifacts.get(id).unwrap()
           let fields : Map[String, String] = Map([])
           fields.set("name", art.name)
           fields.set("uri", art.uri)
           fields.set("contentHash", art.content_hash)
           let hit : SearchHit = {
             kind: "artifact",
-            id,
-            text: id + ": " + art.name + " -> " + art.uri,
+            id: art.id,
+            text: art.id + ": " + art.name + " -> " + art.uri,
             task_id: self.task_id,
             event_id: event.id,
             position,
@@ -1171,6 +1345,9 @@ pub fn Box::apply_events_incremental(self : Box, new_events : Array[Event]) -> B
     self.apply_one_event(event)
     self.incremental_update_caches(event)
   }
+  // 增量恢复可能引入跨 Agent 的同号观测，需要统一规范化并刷新缓存。
+  self.normalize_observation_ids()
+  self.invalidate_caches()
   self
 }
 
@@ -1480,7 +1657,7 @@ pub fn Box::link_decision(
   if !self.can_write(self.agent_id) {
     return Err(PermissionDenied)
   }
-  if !self.decisions.contains(decision_id) {
+  if self.decision_by_id(decision_id) is None {
     return Err(DecisionNotFound)
   }
   if dependency.is_blank() {
@@ -1490,6 +1667,675 @@ pub fn Box::link_decision(
     return Err(DecisionCycle)
   }
   Ok(self.append(DecisionDepends(decision_id, dependency)))
+}
+
+///|
+/// 观测编号碰撞时的消解标识：绑定事件坐标（author + clock），
+/// 保证不同 Agent 的相同本地编号在合并后仍可区分。
+fn observation_id(author : String, clock : Int32) -> String {
+  author + "#o" + clock.to_string()
+}
+
+///|
+fn storage_key_author(key : String) -> String {
+  let parts = Array::from_iter(key.split("#"))
+  let last = parts.length() - 1
+  if last >= 1 {
+    key[0:key.length() - parts[last].length() - 1].to_owned()
+  } else {
+    key
+  }
+}
+
+///|
+fn decision_origin(key : String) -> String {
+  "decision:d" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn decision_fallback(key : String) -> String {
+  storage_key_author(key) + "#d" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn Box::decision_storage_key_for(
+  self : Box,
+  decision_id : String,
+  author : String,
+) -> String {
+  let mut best = ""
+  for pass in 0..<2 {
+    for key in self.decision_ids {
+      let origin_match = decision_origin(key) == decision_id
+      let display_match = match self.decisions.get(key) {
+        Some(value) => value.id == decision_id
+        None => false
+      }
+      if (origin_match || display_match) &&
+        (pass == 1 || storage_key_author(key) == author) {
+        if best == "" || compare_storage_key(key, best) < 0 {
+          best = key
+        }
+      }
+    }
+    if best != "" {
+      return best
+    }
+  }
+  best
+}
+
+///|
+fn Box::decision_storage_key(self : Box, decision_id : String) -> String {
+  self.decision_storage_key_for(decision_id, "")
+}
+
+///|
+fn Box::decision_by_id(self : Box, decision_id : String) -> DecisionState? {
+  let key = self.decision_storage_key(decision_id)
+  if key == "" {
+    None
+  } else {
+    self.decisions.get(key)
+  }
+}
+
+///|
+fn artifact_origin(key : String) -> String {
+  "artifact:a" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn artifact_fallback(key : String) -> String {
+  storage_key_author(key) + "#art" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn Box::artifact_storage_key(self : Box, artifact_id : String) -> String {
+  let mut best = ""
+  for key in self.artifact_ids {
+    let origin_match = artifact_origin(key) == artifact_id
+    let display_match = match self.artifacts.get(key) {
+      Some(value) => value.id == artifact_id
+      None => false
+    }
+    if origin_match || display_match {
+      if best == "" || compare_storage_key(key, best) < 0 {
+        best = key
+      }
+    }
+  }
+  best
+}
+
+///|
+fn Box::artifact_by_id(self : Box, artifact_id : String) -> ArtifactState? {
+  let key = self.artifact_storage_key(artifact_id)
+  if key == "" {
+    None
+  } else {
+    self.artifacts.get(key)
+  }
+}
+
+///|
+fn action_origin(key : String) -> String {
+  "a" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn action_fallback(key : String) -> String {
+  storage_key_author(key) + "#act" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn Box::action_storage_key_for(
+  self : Box,
+  action_id : String,
+  author : String,
+) -> String {
+  let mut best = ""
+  // 先按作者匹配（同一 Agent 的更新事件应命中自己创建的实体），
+  // 找不到再退化到全局最小键（跨 Agent 更新）。
+  for pass in 0..<2 {
+    for key in self.action_ids {
+      match self.actions.get(key) {
+        Some(value) => {
+          let matches = action_origin(key) == action_id || value.id == action_id
+          if matches && (pass == 1 || storage_key_author(key) == author) {
+            if best == "" || compare_storage_key(key, best) < 0 {
+              best = key
+            }
+          }
+        }
+        None => ()
+      }
+    }
+    if best != "" {
+      return best
+    }
+  }
+  best
+}
+
+///|
+fn Box::action_by_id(self : Box, action_id : String) -> ActionState? {
+  let key = self.action_storage_key_for(action_id, "")
+  if key == "" {
+    None
+  } else {
+    self.actions.get(key)
+  }
+}
+
+///|
+fn is_resolved_observation_id(id : String) -> Bool {
+  id.contains("#o")
+}
+
+///|
+fn observation_storage_clock(key : String) -> Int32 {
+  let parts = Array::from_iter(key.split("#"))
+  let last = parts.length() - 1
+  if last >= 0 {
+    match parse_int(parts[last].to_owned()) {
+      Some(value) => return value
+      None => ()
+    }
+  }
+  0
+}
+
+///|
+fn compare_storage_key(a : String, b : String) -> Int32 {
+  let by_clock = observation_storage_clock(a).compare(observation_storage_clock(b))
+  if by_clock != 0 {
+    return by_clock
+  }
+  a.compare(b)
+}
+
+///|
+/// 合并收敛的关键：观测展示编号与顺序必须只依赖事件集合，不能依赖
+/// 合并方向或 apply 顺序。对同一原始编号（如两个 Agent 各自的 "o1"）
+/// 的冲突组，按事件坐标确定性选出唯一保留者，其余改为 author#o{clock}。
+fn Box::normalize_observation_ids(self : Box) -> Unit {
+  if self.observation_ids.length() <= 1 {
+    return
+  }
+  let keys_by_origin : Map[String, Array[String]] = Map([])
+  for event in self.events {
+    match event.kind {
+      ObservationAdded(origin, _, _, _, _, _) => {
+        let keys = keys_by_origin.get_or_init(origin, fn() {
+          let empty : Array[String] = []
+          empty
+        })
+        keys.push(event.id)
+      }
+      _ => ()
+    }
+  }
+  // 旧 compact base 中已消解的项不再是原始编号，只把保留者纳入分组；
+  // 败者保持 fallback，避免重复参与。
+  match self.base {
+    Some(base) =>
+      for key in base.observation_ids {
+        match base.observations.get(key) {
+          Some(value) =>
+            if !is_resolved_observation_id(value.id) {
+              let keys = keys_by_origin.get_or_init(value.id, fn() {
+                let empty : Array[String] = []
+                empty
+              })
+              keys.push(key)
+            }
+          None => ()
+        }
+      }
+    None => ()
+  }
+  for origin in keys_by_origin.keys() {
+    match keys_by_origin.get(origin) {
+      Some(keys) =>
+        if keys.length() > 1 {
+          keys.sort_by(compare_storage_key)
+          let winner = keys[0]
+          for key in keys {
+            let target = if key == winner {
+              origin
+            } else {
+              let parts = Array::from_iter(key.split("#"))
+              let last = parts.length() - 1
+              if last >= 1 {
+                match parse_int(parts[last].to_owned()) {
+                  Some(clock) =>
+                    observation_id(
+                      key[0:key.length() - parts[last].length() - 1].to_owned(),
+                      clock,
+                    )
+                  None => key
+                }
+              } else {
+                key
+              }
+            }
+            match self.observations.get(key) {
+              Some(value) =>
+                if value.id != target {
+                  self.observations.set(key, {
+                    id: target,
+                    tool: value.tool,
+                    status: value.status,
+                    summary: value.summary,
+                    task_id: value.task_id,
+                    output_ref: value.output_ref,
+                  })
+                }
+              None => ()
+            }
+          }
+        }
+      None => ()
+    }
+  }
+  self.observation_ids.sort_by(compare_storage_key)
+}
+
+///|
+fn observation_origin(key : String) -> String {
+  "o" + observation_storage_clock(key).to_string()
+}
+
+///|
+fn add_entity_candidate(
+  candidates : Map[String, Array[String]],
+  display_by_key : Map[String, String],
+  key : String,
+  display : String,
+  origin : String,
+) -> Unit {
+  display_by_key.set(key, display)
+  for id in [display, key, origin] {
+    if !id.is_blank() {
+      let keys = candidates.get_or_init(id, fn() {
+        let empty : Array[String] = []
+        empty
+      })
+      keys.push(key)
+    }
+  }
+}
+
+///|
+fn resolve_entity_candidate(
+  candidates : Map[String, Array[String]],
+  display_by_key : Map[String, String],
+  id : String,
+  author : String,
+) -> String {
+  if id.is_blank() {
+    return ""
+  }
+  match candidates.get(id) {
+    Some(keys) => {
+      let mut best = ""
+      for pass in 0..<2 {
+        for key in keys {
+          if pass == 1 || storage_key_author(key) == author {
+            if best == "" || compare_storage_key(key, best) < 0 {
+              best = key
+            }
+          }
+        }
+        if best != "" {
+          match display_by_key.get(best) {
+            Some(display) => return display
+            None => return ""
+          }
+        }
+      }
+      ""
+    }
+    None => ""
+  }
+}
+
+///|
+fn resolve_typed_reference(
+  observation_candidates : Map[String, Array[String]],
+  observation_display : Map[String, String],
+  decision_candidates : Map[String, Array[String]],
+  decision_display : Map[String, String],
+  artifact_candidates : Map[String, Array[String]],
+  artifact_display : Map[String, String],
+  action_candidates : Map[String, Array[String]],
+  action_display : Map[String, String],
+  reference : String,
+  author : String,
+) -> String {
+  if reference.has_prefix("observation:") {
+    let raw = reference[12:].to_owned()
+    let display = resolve_entity_candidate(
+      observation_candidates, observation_display, raw, author,
+    )
+    if display != "" {
+      return "observation:" + display
+    }
+  } else if reference.has_prefix("decision:") {
+    let raw = reference[9:].to_owned()
+    let display = resolve_entity_candidate(
+      decision_candidates, decision_display, raw, author,
+    )
+    if display != "" {
+      return "decision:" + display
+    }
+  } else if reference.has_prefix("artifact:") {
+    let raw = reference[9:].to_owned()
+    let display = resolve_entity_candidate(
+      artifact_candidates, artifact_display, raw, author,
+    )
+    if display != "" {
+      return "artifact:" + display
+    }
+  } else if reference.has_prefix("action:") {
+    let raw = reference[7:].to_owned()
+    let display = resolve_entity_candidate(
+      action_candidates, action_display, raw, author,
+    )
+    if display != "" {
+      return "action:" + display
+    }
+  }
+  let observation = resolve_entity_candidate(
+    observation_candidates, observation_display, reference, author,
+  )
+  if observation != "" {
+    return observation
+  }
+  let decision = resolve_entity_candidate(
+    decision_candidates, decision_display, reference, author,
+  )
+  if decision != "" {
+    return decision
+  }
+  let artifact = resolve_entity_candidate(
+    artifact_candidates, artifact_display, reference, author,
+  )
+  if artifact != "" {
+    return artifact
+  }
+  let action = resolve_entity_candidate(
+    action_candidates, action_display, reference, author,
+  )
+  if action != "" {
+    return action
+  }
+  reference
+}
+
+///|
+/// 编号碰撞消解后，重写所有跨实体引用为当前存在的对外编号。
+/// 源实体创建作者优先匹配，避免同一 Agent 内的引用被错误指向其他 Agent。
+fn Box::rewrite_references(self : Box) -> Unit {
+  let observation_candidates : Map[String, Array[String]] = Map([])
+  let observation_display : Map[String, String] = Map([])
+  let decision_candidates : Map[String, Array[String]] = Map([])
+  let decision_display : Map[String, String] = Map([])
+  let artifact_candidates : Map[String, Array[String]] = Map([])
+  let artifact_display : Map[String, String] = Map([])
+  let action_candidates : Map[String, Array[String]] = Map([])
+  let action_display : Map[String, String] = Map([])
+
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          observation_candidates,
+          observation_display,
+          key,
+          value.id,
+          observation_origin(key),
+        )
+      None => ()
+    }
+  }
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          decision_candidates,
+          decision_display,
+          key,
+          value.id,
+          decision_origin(key),
+        )
+      None => ()
+    }
+  }
+  for key in self.artifact_ids {
+    match self.artifacts.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          artifact_candidates,
+          artifact_display,
+          key,
+          value.id,
+          artifact_origin(key),
+        )
+      None => ()
+    }
+  }
+  // 内容哈希去重可能丢弃后到产物；为被丢弃事件的原始编号建立到现存
+  // 产物的别名，避免 output_ref 等引用指向已不存在的产物编号。
+  for event in self.events {
+    match event.kind {
+      ArtifactAdded(_, _, _, content_hash) =>
+        match self.artifact_by_hash(content_hash) {
+          Some(artifact) =>
+            add_entity_candidate(
+              artifact_candidates,
+              artifact_display,
+              event.id,
+              artifact.id,
+              "artifact:a" + observation_storage_clock(event.id).to_string(),
+            )
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          action_candidates,
+          action_display,
+          key,
+          value.id,
+          action_origin(key),
+        )
+      None => ()
+    }
+  }
+
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(value) => {
+        let author = storage_key_author(key)
+        let depends : Array[String] = []
+        for dependency in value.depends_on {
+          depends.push(
+            resolve_typed_reference(
+              observation_candidates,
+              observation_display,
+              decision_candidates,
+              decision_display,
+              artifact_candidates,
+              artifact_display,
+              action_candidates,
+              action_display,
+              dependency,
+              author,
+            ),
+          )
+        }
+        let supersedes = match value.supersedes {
+          Some(raw) => {
+            let display = resolve_entity_candidate(
+              decision_candidates, decision_display, raw, author,
+            )
+            Some(if display == "" { raw } else { display })
+          }
+          None => None
+        }
+        let superseded_by = match value.superseded_by {
+          Some(raw) => {
+            let display = resolve_entity_candidate(
+              decision_candidates, decision_display, raw, author,
+            )
+            Some(if display == "" { raw } else { display })
+          }
+          None => None
+        }
+        self.decisions.set(key, {
+          id: value.id,
+          question: value.question,
+          choice: value.choice,
+          rationale: value.rationale,
+          supersedes,
+          superseded_by,
+          depends_on: depends,
+        })
+      }
+      None => ()
+    }
+  }
+
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(value) => {
+        let author = storage_key_author(key)
+        let depends : Array[String] = []
+        for dependency in value.depends_on {
+          let display = resolve_entity_candidate(
+            action_candidates, action_display, dependency, author,
+          )
+          depends.push(if display == "" { dependency } else { display })
+        }
+        let observation_id = if value.observation_id.is_blank() {
+          value.observation_id
+        } else {
+          let display = resolve_entity_candidate(
+            observation_candidates,
+            observation_display,
+            value.observation_id,
+            author,
+          )
+          if display == "" { value.observation_id } else { display }
+        }
+        self.actions.set(key, {
+          id: value.id,
+          key: value.key,
+          description: value.description,
+          priority: value.priority,
+          depends_on: depends,
+          requires_approval: value.requires_approval,
+          retry_delay: value.retry_delay,
+          retry_max: value.retry_max,
+          attempts: value.attempts,
+          status: value.status,
+          observation_id,
+          plan_id: value.plan_id,
+        })
+      }
+      None => ()
+    }
+  }
+
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) => {
+        let output_ref = match value.output_ref {
+          Some(reference) =>
+            if reference.has_prefix("artifact:") {
+              let raw = reference[9:].to_owned()
+              let display = resolve_entity_candidate(
+                artifact_candidates,
+                artifact_display,
+                raw,
+                storage_key_author(key),
+              )
+              Some(if display == "" { reference } else { "artifact:" + display })
+            } else {
+              Some(reference)
+            }
+          None => None
+        }
+        self.observations.set(key, {
+          id: value.id,
+          tool: value.tool,
+          status: value.status,
+          summary: value.summary,
+          task_id: value.task_id,
+          output_ref,
+        })
+      }
+      None => ()
+    }
+  }
+
+  // 依赖集合中的实体引用同样需要指向现存编号。
+  let rewritten : Array[(String, String)] = []
+  for dependency in sorted_keys(self.dependencies) {
+    match self.dependencies.get(dependency) {
+      Some(value) =>
+        rewritten.push((
+          resolve_typed_reference(
+            observation_candidates,
+            observation_display,
+            decision_candidates,
+            decision_display,
+            artifact_candidates,
+            artifact_display,
+            action_candidates,
+            action_display,
+            dependency,
+            "",
+          ),
+          value.event_id,
+        ))
+      None => ()
+    }
+  }
+  self.dependencies.clear()
+  for item in rewritten {
+    let (dependency, event_id) = item
+    match self.dependencies.get(dependency) {
+      Some(existing) =>
+        if event_id.compare(existing.event_id) < 0 {
+          self.dependencies.set(dependency, { event_id: event_id })
+        }
+      None => self.dependencies.set(dependency, { event_id: event_id })
+    }
+  }
+}
+
+///|
+/// 按对外逻辑编号查找观测。内部存储键是事件坐标，不能直接用逻辑编号索引。
+fn Box::observation_by_id(
+  self : Box,
+  observation_id : String,
+) -> ObservationState? {
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) => if value.id == observation_id {
+        return Some(value)
+      }
+      None => ()
+    }
+  }
+  None
 }
 
 ///|

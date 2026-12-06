@@ -32,12 +32,7 @@ fn Box::build_search_index_inner(self : Box) -> Array[SearchHit] {
           "fact:" + subject + "\u{1f}" + predicate,
           (event.id, position),
         )
-      DecisionAdded(id, _, _, _, _) =>
-        source_positions.set("decision:" + id, (event.id, position))
-      ObservationAdded(id, _, _, _, _, _) =>
-        source_positions.set("observation:" + id, (event.id, position))
-      ArtifactAdded(id, _, _, _) =>
-        source_positions.set("artifact:" + id, (event.id, position))
+      DecisionAdded(_, _, _, _, _) => ()
       DependencyAdded(_, dependency) =>
         source_positions.set("dependency:" + dependency, (event.id, position))
       _ => ()
@@ -65,79 +60,93 @@ fn Box::build_search_index_inner(self : Box) -> Array[SearchHit] {
       fields,
     })
   }
-  for decision in self.decision_views() {
-    let fields : Map[String, String] = Map([])
-    fields.set("question", decision.question)
-    fields.set("choice", decision.choice)
-    fields.set("rationale", decision.rationale)
-    let source = match source_positions.get("decision:" + decision.id) {
-      Some(value) => value
-      None => ("", 0)
+  for storage_key in self.decision_ids {
+    match self.decisions.get(storage_key) {
+      Some(decision) => {
+        let fields : Map[String, String] = Map([])
+        fields.set("question", decision.question)
+        fields.set("choice", decision.choice)
+        fields.set("rationale", decision.rationale)
+        let position = match event_positions.get(storage_key) {
+          Some(p) => p
+          None => 0
+        }
+        let mut text = decision.id +
+          ": " +
+          decision.question +
+          " -> " +
+          decision.choice
+        if !decision.rationale.is_blank() {
+          text = text + " (" + decision.rationale + ")"
+        }
+        hits.push({
+          kind: "decision",
+          id: decision.id,
+          text,
+          task_id: self.task_id,
+          event_id: storage_key,
+          position,
+          fields,
+        })
+      }
+      None => ()
     }
-    let (event_id, position) = source
-    let mut text = decision.id +
-      ": " +
-      decision.question +
-      " -> " +
-      decision.choice
-    if !decision.rationale.is_blank() {
-      text = text + " (" + decision.rationale + ")"
-    }
-    hits.push({
-      kind: "decision",
-      id: decision.id,
-      text,
-      task_id: self.task_id,
-      event_id,
-      position,
-      fields,
-    })
   }
-  for observation in self.observation_views(self.task_id) {
-    let fields : Map[String, String] = Map([])
-    fields.set("tool", observation.tool)
-    fields.set("status", observation.status)
-    fields.set("summary", observation.summary)
-    let source = match source_positions.get("observation:" + observation.id) {
-      Some(value) => value
-      None => ("", 0)
+  for storage_key in self.observation_ids {
+    match self.observations.get(storage_key) {
+      Some(observation) => {
+        let fields : Map[String, String] = Map([])
+        fields.set("tool", observation.tool)
+        fields.set("status", observation.status)
+        fields.set("summary", observation.summary)
+        // storage_key 是事件坐标（旧 compact base 为逻辑编号），
+        // event 位置按它查找；对外展示 id 用消解后的逻辑编号。
+        let position = match event_positions.get(storage_key) {
+          Some(p) => p
+          None => 0
+        }
+        hits.push({
+          kind: "observation",
+          id: observation.id,
+          text: observation.id +
+          ": " +
+          observation.tool +
+          " " +
+          observation.status +
+          " " +
+          observation.summary,
+          task_id: self.task_id,
+          event_id: storage_key,
+          position,
+          fields,
+        })
+      }
+      None => ()
     }
-    let (event_id, position) = source
-    hits.push({
-      kind: "observation",
-      id: observation.id,
-      text: observation.id +
-      ": " +
-      observation.tool +
-      " " +
-      observation.status +
-      " " +
-      observation.summary,
-      task_id: self.task_id,
-      event_id,
-      position,
-      fields,
-    })
   }
-  for artifact in self.artifact_views() {
-    let fields : Map[String, String] = Map([])
-    fields.set("name", artifact.name)
-    fields.set("uri", artifact.uri)
-    fields.set("contentHash", artifact.content_hash)
-    let source = match source_positions.get("artifact:" + artifact.id) {
-      Some(value) => value
-      None => ("", 0)
+  for storage_key in self.artifact_ids {
+    match self.artifacts.get(storage_key) {
+      Some(artifact) => {
+        let fields : Map[String, String] = Map([])
+        fields.set("name", artifact.name)
+        fields.set("uri", artifact.uri)
+        fields.set("contentHash", artifact.content_hash)
+        let position = match event_positions.get(storage_key) {
+          Some(p) => p
+          None => 0
+        }
+        hits.push({
+          kind: "artifact",
+          id: artifact.id,
+          text: artifact.id + ": " + artifact.name + " -> " + artifact.uri,
+          task_id: self.task_id,
+          event_id: storage_key,
+          position,
+          fields,
+        })
+      }
+      None => ()
     }
-    let (event_id, position) = source
-    hits.push({
-      kind: "artifact",
-      id: artifact.id,
-      text: artifact.id + ": " + artifact.name + " -> " + artifact.uri,
-      task_id: self.task_id,
-      event_id,
-      position,
-      fields,
-    })
   }
   for dependency in self.dependency_views() {
     let fields : Map[String, String] = Map([])
@@ -373,6 +382,7 @@ pub fn Box::recursive_dependencies(
       Some(value) => value
       None => continue
     }
+    let decision_display = decision.id
     let frontier : Array[(String, Int32)] = []
     for dependency in decision.depends_on {
       frontier.push((dependency, 1))
@@ -393,13 +403,13 @@ pub fn Box::recursive_dependencies(
         continue
       }
       visited.set(dependency, depth)
-      let key = start + "\u{1f}" + dependency
+      let key = decision_display + "\u{1f}" + dependency
       if !seen.contains(key) {
         seen.set(key, true)
-        hops.push({ from: start, to: dependency, depth, })
+        hops.push({ from: decision_display, to: dependency, depth, })
       }
       if depth < max_depth {
-        match self.decisions.get(dependency) {
+        match self.decision_by_id(dependency) {
           Some(next) =>
             for nested in next.depends_on {
               frontier.push((nested, depth + 1))

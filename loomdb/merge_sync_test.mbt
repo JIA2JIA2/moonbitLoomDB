@@ -467,3 +467,96 @@ test "merge_to_box same taskId is unchanged behavior" {
   let ctx = expect(merged.context("agent:observer", "issue-42"))
   assert_eq(ctx.status, "blocked")  // lamport 更高者胜
 }
+
+///|
+/// 多 Agent 分叉后各自从同一 Lamport 时钟起步，观测实体编号会重复。
+/// 回归：合并后两条观测都必须保留，失败观测不能被成功观测覆盖，
+/// 任务状态与 blockers 仍能反映失败。
+test "concurrent agent observations with same local id both survive merge" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let executor = expect(base.fork("issue-exec", agent_id="agent:executor"))
+  let planner = expect(base.fork("issue-plan", agent_id="agent:planner"))
+
+  let failed = expect(executor.add_observation("ci", "fail", "build failed"))
+  let passed = expect(planner.add_observation("ci", "pass", "build passed"))
+  let failed_id = match failed.kind {
+    ObservationAdded(id, _, _, _, _, _) => id
+    _ => abort("expected observation event")
+  }
+  let passed_id = match passed.kind {
+    ObservationAdded(id, _, _, _, _, _) => id
+    _ => abort("expected observation event")
+  }
+  // 前提：两个 Agent 独立生成的观测编号相同，正是碰撞场景。
+  assert_eq(failed_id, passed_id)
+
+  let merged = expect(@loomdb.merge_to_box(executor, planner))
+  let ctx = expect(merged.context("agent:observer", "issue-exec"))
+  assert_eq(ctx.observations.length(), 2)
+  let seen : Map[String, Bool] = Map([])
+  let mut fail_seen = false
+  let mut pass_seen = false
+  for observation in ctx.observations {
+    assert_false(seen.contains(observation.id))
+    seen.set(observation.id, true)
+    if observation.status == "fail" {
+      fail_seen = true
+    }
+    if observation.status == "pass" {
+      pass_seen = true
+    }
+  }
+  assert_true(fail_seen)
+  assert_true(pass_seen)
+  assert_eq(ctx.status, "blocked")
+  let blockers = expect(merged.blockers("issue-exec"))
+  assert_eq(blockers.length(), 1)
+  assert_eq(blockers[0].status, "fail")
+
+  // 合并方向反过来，失败观测同样不能被覆盖。
+  let reverse = expect(@loomdb.merge_to_box(planner, executor))
+  let reverse_ctx = expect(reverse.context("agent:observer", "issue-plan"))
+  assert_eq(reverse_ctx.observations.length(), 2)
+  assert_eq(reverse_ctx.status, "blocked")
+  assert_eq(expect(reverse.blockers("issue-plan")).length(), 1)
+
+  // compact 生成 base 后只保留后一条事件，重建时必须识别出 base 中
+  // 已消解的观测，既不能重复也不能把编号漂移回去。
+  let before_hash = merged.state_hash()
+  let _ = expect(merged.compact(at=failed.id))
+  assert_eq(merged.state_hash(), before_hash)
+  let restored = expect(@loomdb.import_box(merged.export_text(), "agent:copy"))
+  assert_eq(restored.state_hash(), before_hash)
+  let restored_ctx = expect(restored.context("agent:observer", "issue-exec"))
+  assert_eq(restored_ctx.observations.length(), 2)
+  assert_eq(restored_ctx.status, "blocked")
+  assert_eq(expect(restored.blockers("issue-exec")).length(), 1)
+  let packed = expect(
+    @loomdb.unpack_box(merged.pack().content, agent_id="agent:copy"),
+  )
+  assert_eq(packed.state_hash(), before_hash)
+  assert_eq(expect(packed.blockers("issue-exec")).length(), 1)
+}
+
+///|
+/// 观测编号冲突的消解必须与合并方向无关：同一任务、不同 Agent 各自写入
+/// 同号观测，无论谁先合并，最终 state_hash 与可见结果都应一致。
+test "merged observations converge regardless of merge direction" {
+  let executor = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let _ = expect(executor.add_observation("ci", "fail", "build failed"))
+  let _ = expect(planner.add_observation("ci", "pass", "build passed"))
+
+  let forward = expect(@loomdb.merge_to_box(executor, planner))
+  let backward = expect(@loomdb.merge_to_box(planner, executor))
+  assert_eq(forward.state_hash(), backward.state_hash())
+
+  for merged in [forward, backward] {
+    let ctx = expect(merged.context("agent:observer", "issue-shared"))
+    assert_eq(ctx.observations.length(), 2)
+    assert_eq(ctx.status, "blocked")
+    assert_eq(expect(merged.blockers("issue-shared")).length(), 1)
+  }
+}

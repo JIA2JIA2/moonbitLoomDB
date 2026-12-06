@@ -367,7 +367,9 @@ fn Box::export_base_text(self : Box) -> String {
           None => ""
         }
         output = output +
-          "bdecision|" +
+          "bdecision2|" +
+          escape_field(id) +
+          "|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.question) +
@@ -382,8 +384,8 @@ fn Box::export_base_text(self : Box) -> String {
           "\n"
         for dependency in value.depends_on {
           output = output +
-            "bdepend|" +
-            escape_field(value.id) +
+            "bdepend2|" +
+            escape_field(id) +
             "|" +
             escape_field(dependency) +
             "\n"
@@ -395,7 +397,11 @@ fn Box::export_base_text(self : Box) -> String {
   for id in base.observation_ids {
     match base.observations.get(id) {
       Some(value) => {
-        let mut line = "bobs|" +
+        // bobs2 携带内部存储键（事件坐标）+ 逻辑编号，compact base 往返
+        // 重放保留事件时才能识别同一条观测，避免重复或编号漂移。
+        let mut line = "bobs2|" +
+          escape_field(id) +
+          "|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.tool) +
@@ -418,7 +424,9 @@ fn Box::export_base_text(self : Box) -> String {
     match base.artifacts.get(id) {
       Some(value) =>
         output = output +
-          "bartifact|" +
+          "bartifact2|" +
+          escape_field(id) +
+          "|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.name) +
@@ -450,7 +458,9 @@ fn Box::export_base_text(self : Box) -> String {
     match base.actions.get(id) {
       Some(value) =>
         output = output +
-          "baction|" +
+          "baction2|" +
+          escape_field(id) +
+          "|" +
           escape_field(value.id) +
           "|" +
           escape_field(value.key) +
@@ -740,6 +750,55 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         value: unescape_field(tokens[3]),
         event_id: unescape_field(tokens[4]),
       })
+    } else if tokens[0] == "bdecision2" {
+      if tokens.length() != 8 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let storage_key = unescape_field(tokens[1])
+      if base.decisions.contains(storage_key) {
+        return Err(ImportFailed)
+      }
+      let supersedes = if tokens[6].is_empty() {
+        None
+      } else {
+        Some(unescape_field(tokens[6]))
+      }
+      let superseded_by = if tokens[7].is_empty() {
+        None
+      } else {
+        Some(unescape_field(tokens[7]))
+      }
+      base.decisions.set(storage_key, {
+        id: unescape_field(tokens[2]),
+        question: unescape_field(tokens[3]),
+        choice: unescape_field(tokens[4]),
+        rationale: unescape_field(tokens[5]),
+        supersedes,
+        superseded_by,
+        depends_on: [],
+      })
+      base.decision_ids.push(storage_key)
+    } else if tokens[0] == "bdepend2" {
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let storage_key = unescape_field(tokens[1])
+      let dependency = unescape_field(tokens[2])
+      let decision = match base.decisions.get(storage_key) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      if !decision.depends_on.contains(dependency) {
+        decision.depends_on.push(dependency)
+      }
     } else if tokens[0] == "bdecision" {
       if tokens.length() != 7 {
         return Err(ImportFailed)
@@ -789,6 +848,32 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       if !decision.depends_on.contains(dependency) {
         decision.depends_on.push(dependency)
       }
+    } else if tokens[0] == "bobs2" {
+      if tokens.length() < 7 || tokens.length() > 8 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let storage_key = unescape_field(tokens[1])
+      if base.observations.contains(storage_key) {
+        return Err(ImportFailed)
+      }
+      let output_ref = if tokens.length() == 8 && !tokens[7].is_blank() {
+        Some(unescape_field(tokens[7]))
+      } else {
+        None
+      }
+      base.observations.set(storage_key, {
+        id: unescape_field(tokens[2]),
+        tool: unescape_field(tokens[3]),
+        status: unescape_field(tokens[4]),
+        summary: unescape_field(tokens[5]),
+        task_id: unescape_field(tokens[6]),
+        output_ref,
+      })
+      base.observation_ids.push(storage_key)
     } else if tokens[0] == "bobs" {
       if tokens.length() < 6 || tokens.length() > 7 {
         return Err(ImportFailed)
@@ -815,6 +900,25 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         output_ref,
       })
       base.observation_ids.push(id)
+    } else if tokens[0] == "bartifact2" {
+      if tokens.length() != 6 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let storage_key = unescape_field(tokens[1])
+      if base.artifacts.contains(storage_key) {
+        return Err(ImportFailed)
+      }
+      base.artifacts.set(storage_key, {
+        id: unescape_field(tokens[2]),
+        name: unescape_field(tokens[3]),
+        uri: unescape_field(tokens[4]),
+        content_hash: unescape_field(tokens[5]),
+      })
+      base.artifact_ids.push(storage_key)
     } else if tokens[0] == "bartifact" {
       if tokens.length() != 5 {
         return Err(ImportFailed)
@@ -854,6 +958,45 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
         value: unescape_field(tokens[3]),
         enabled: tokens[4] == "1",
       })
+    } else if tokens[0] == "baction2" {
+      if tokens.length() != 14 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let storage_key = unescape_field(tokens[1])
+      if base.actions.contains(storage_key) {
+        return Err(ImportFailed)
+      }
+      let delay = match parse_int(tokens[8]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let maximum = match parse_int(tokens[9]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let attempts = match parse_int(tokens[10]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      base.actions.set(storage_key, {
+        id: unescape_field(tokens[2]),
+        key: unescape_field(tokens[3]),
+        description: unescape_field(tokens[4]),
+        priority: unescape_field(tokens[5]),
+        depends_on: action_depends(unescape_field(tokens[6])),
+        requires_approval: tokens[7] == "1",
+        retry_delay: delay,
+        retry_max: maximum,
+        attempts,
+        status: unescape_field(tokens[11]),
+        observation_id: unescape_field(tokens[12]),
+        plan_id: unescape_field(tokens[13]),
+      })
+      base.action_ids.push(storage_key)
     } else if tokens[0] == "baction" {
       if tokens.length() != 13 {
         return Err(ImportFailed)

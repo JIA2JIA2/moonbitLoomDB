@@ -12,10 +12,10 @@ fn decision_reaches(
     return false
   }
   visited.set(current, true)
-  match box.decisions.get(current) {
+  match box.decision_by_id(current) {
     Some(decision) => {
       for dependency in decision.depends_on {
-        if box.decisions.contains(dependency) &&
+        if box.decision_by_id(dependency) is Some(_) &&
           decision_reaches(box, dependency, target, visited) {
           return true
         }
@@ -35,7 +35,7 @@ fn decision_would_cycle(
   if decision_id == dependency {
     return true
   }
-  if !box.decisions.contains(dependency) {
+  if box.decision_by_id(dependency) is None {
     return false
   }
   decision_reaches(box, dependency, decision_id, Map([]))
@@ -52,7 +52,7 @@ fn decision_rationale(decision : DecisionState) -> String? {
 
 ///|
 fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
-  match self.decisions.get(dependency) {
+  match self.decision_by_id(dependency) {
     Some(decision) =>
       return {
         kind: "decision",
@@ -67,7 +67,7 @@ fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
   } else {
     dependency
   }
-  match self.observations.get(observation_id) {
+  match self.observation_by_id(observation_id) {
     Some(observation) =>
       return {
         kind: "observation",
@@ -77,7 +77,7 @@ fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
       }
     None => ()
   }
-  match self.artifacts.get(dependency) {
+  match self.artifact_by_id(dependency) {
     Some(artifact) =>
       return {
         kind: "artifact",
@@ -132,7 +132,7 @@ pub fn Box::why_decision(
   self : Box,
   decision_id : String,
 ) -> Result[DecisionExplanation, LoomError] {
-  let state = match self.decisions.get(decision_id) {
+  let state = match self.decision_by_id(decision_id) {
     Some(decision) => decision
     None => return Err(DecisionNotFound)
   }
@@ -165,7 +165,7 @@ pub fn Box::why_decision(
           previous_done = true
         } else {
           visited.set(previous_id, true)
-          match self.decisions.get(previous_id) {
+          match self.decision_by_id(previous_id) {
             Some(old) => {
               chain.push({
                 kind: "supersedes",
@@ -205,7 +205,7 @@ pub fn Box::why_decision(
           next_done = true
         } else {
           visited.set(next_id, true)
-          match self.decisions.get(next_id) {
+          match self.decision_by_id(next_id) {
             Some(newer) => {
               chain.push({
                 kind: "superseded_by",
@@ -292,7 +292,7 @@ pub fn Box::stale_decisions(self : Box) -> Array[StaleDecision] {
             let arr : Array[String] = []
             arr
           })
-          refs.push(other_id)
+          refs.push(other.id)
         }
       None => ()
     }
@@ -303,12 +303,16 @@ pub fn Box::stale_decisions(self : Box) -> Array[StaleDecision] {
       Some(decision) =>
         match decision.superseded_by {
           Some(replacement) => {
-            let referenced_by = match reverse_map.get(id) {
+            let referenced_by = match reverse_map.get(decision.id) {
               Some(refs) => refs.copy()
               None => []
             }
             if !referenced_by.is_empty() {
-              stale.push({ id, superseded_by: replacement, referenced_by, })
+              stale.push({
+                id: decision.id,
+                superseded_by: replacement,
+                referenced_by,
+              })
             }
           }
           None => ()
