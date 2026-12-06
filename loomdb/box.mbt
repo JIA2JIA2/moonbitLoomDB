@@ -1687,7 +1687,28 @@ pub fn Box::remove_dep(
 
 ///|
 pub fn Box::dependencies(self : Box) -> Array[String] {
-  let result = Array::from_iter(self.dependencies.keys())
+  let idx = self.build_reference_index()
+  let seen : Map[String, Bool] = Map([])
+  let result : Array[String] = []
+  for key in self.dependencies.keys() {
+    let display = resolve_typed_reference(
+      idx.observation_candidates,
+      idx.observation_display,
+      idx.decision_candidates,
+      idx.decision_display,
+      idx.artifact_candidates,
+      idx.artifact_display,
+      idx.action_candidates,
+      idx.action_display,
+      key,
+      "",
+    )
+    let value = if display == "" { key } else { display }
+    if !seen.contains(value) {
+      seen.set(value, true)
+      result.push(value)
+    }
+  }
   result.sort_by(fn(a, b) { a.compare(b) })
   result
 }
@@ -2421,39 +2442,113 @@ fn Box::rewrite_references(self : Box) -> Unit {
     }
   }
 
-  // 依赖集合中的实体引用同样需要指向现存编号。
-  let rewritten : Array[(String, String)] = []
-  for dependency in sorted_keys(self.dependencies) {
-    match self.dependencies.get(dependency) {
+}
+
+///|
+/// 各实体类型的编号候选索引：把外部引用编号解析为“当前存在的展示编号”。
+/// rewrite_references 与对外 dependencies()/dependency_views 复用同一构建逻辑。
+struct ReferenceIndex {
+  observation_candidates : Map[String, Array[String]]
+  observation_display : Map[String, String]
+  decision_candidates : Map[String, Array[String]]
+  decision_display : Map[String, String]
+  artifact_candidates : Map[String, Array[String]]
+  artifact_display : Map[String, String]
+  action_candidates : Map[String, Array[String]]
+  action_display : Map[String, String]
+}
+
+///|
+fn Box::build_reference_index(self : Box) -> ReferenceIndex {
+  let observation_candidates : Map[String, Array[String]] = Map([])
+  let observation_display : Map[String, String] = Map([])
+  let decision_candidates : Map[String, Array[String]] = Map([])
+  let decision_display : Map[String, String] = Map([])
+  let artifact_candidates : Map[String, Array[String]] = Map([])
+  let artifact_display : Map[String, String] = Map([])
+  let action_candidates : Map[String, Array[String]] = Map([])
+  let action_display : Map[String, String] = Map([])
+
+  for key in self.observation_ids {
+    match self.observations.get(key) {
       Some(value) =>
-        rewritten.push((
-          resolve_typed_reference(
-            observation_candidates,
-            observation_display,
-            decision_candidates,
-            decision_display,
-            artifact_candidates,
-            artifact_display,
-            action_candidates,
-            action_display,
-            dependency,
-            "",
-          ),
-          value.event_id,
-        ))
+        add_entity_candidate(
+          observation_candidates,
+          observation_display,
+          key,
+          value.id,
+          observation_origin(key),
+        )
       None => ()
     }
   }
-  self.dependencies.clear()
-  for item in rewritten {
-    let (dependency, event_id) = item
-    match self.dependencies.get(dependency) {
-      Some(existing) =>
-        if event_id.compare(existing.event_id) < 0 {
-          self.dependencies.set(dependency, { event_id: event_id })
-        }
-      None => self.dependencies.set(dependency, { event_id: event_id })
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          decision_candidates,
+          decision_display,
+          key,
+          value.id,
+          decision_origin(key),
+        )
+      None => ()
     }
+  }
+  for key in self.artifact_ids {
+    match self.artifacts.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          artifact_candidates,
+          artifact_display,
+          key,
+          value.id,
+          artifact_origin(key),
+        )
+      None => ()
+    }
+  }
+  // 内容哈希去重可能丢弃后到产物；为被丢弃事件的原始编号建立到现存
+  // 产物的别名，避免 output_ref / dependencies 等引用指向已不存在的产物编号。
+  for event in self.events {
+    match event.kind {
+      ArtifactAdded(_, _, _, content_hash) =>
+        match self.artifact_by_hash(content_hash) {
+          Some(artifact) =>
+            add_entity_candidate(
+              artifact_candidates,
+              artifact_display,
+              event.id,
+              artifact.id,
+              "artifact:a" + observation_storage_clock(event.id).to_string(),
+            )
+          None => ()
+        }
+      _ => ()
+    }
+  }
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(value) =>
+        add_entity_candidate(
+          action_candidates,
+          action_display,
+          key,
+          value.id,
+          action_origin(key),
+        )
+      None => ()
+    }
+  }
+  {
+    observation_candidates: observation_candidates,
+    observation_display: observation_display,
+    decision_candidates: decision_candidates,
+    decision_display: decision_display,
+    artifact_candidates: artifact_candidates,
+    artifact_display: artifact_display,
+    action_candidates: action_candidates,
+    action_display: action_display,
   }
 }
 

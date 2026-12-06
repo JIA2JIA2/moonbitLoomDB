@@ -159,14 +159,30 @@ fn compare_fact_confidence(a : FactView, b : FactView) -> Int32 {
 
 ///|
 fn Box::dependency_views(self : Box) -> Array[DependencyView] {
-  let dependencies = self.dependencies()
+  let idx = self.build_reference_index()
   let views : Array[DependencyView] = []
-  for dependency in dependencies {
-    match self.dependencies.get(dependency) {
-      Some(state) => views.push({ dependency, event_id: state.event_id, })
+  for key in self.dependencies.keys() {
+    match self.dependencies.get(key) {
+      Some(state) => {
+        let display = resolve_typed_reference(
+          idx.observation_candidates,
+          idx.observation_display,
+          idx.decision_candidates,
+          idx.decision_display,
+          idx.artifact_candidates,
+          idx.artifact_display,
+          idx.action_candidates,
+          idx.action_display,
+          key,
+          "",
+        )
+        let value = if display == "" { key } else { display }
+        views.push({ dependency: value, event_id: state.event_id })
+      }
       None => ()
     }
   }
+  views.sort_by(fn(a, b) { a.dependency.compare(b.dependency) })
   views
 }
 

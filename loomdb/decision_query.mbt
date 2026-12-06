@@ -106,7 +106,15 @@ fn Box::dependency_step(self : Box, dependency : String) -> ExplanationStep {
       }
     }
   }
-  if self.dependencies.contains(dependency) {
+  let mut is_task_dependency = self.dependencies.contains(dependency)
+  if !is_task_dependency {
+    for view in self.dependency_views() {
+      if view.dependency == dependency {
+        is_task_dependency = true
+      }
+    }
+  }
+  if is_task_dependency {
     return {
       kind: "dependency",
       id: dependency,
