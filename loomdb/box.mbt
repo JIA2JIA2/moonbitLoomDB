@@ -841,6 +841,37 @@ let key = self.decision_storage_key_for(decision_id, event.author)
       } else if category == "seal" {
         self.integrity_ledger = Some(value)
       }
+    DecisionRetracted(decision_id) => {
+      let key = self.decision_storage_key_for(decision_id, event.author)
+      if key != "" {
+        let _ = self.decisions.remove(key)
+        remove_id_from(self.decision_ids, key)
+      }
+    }
+    ObservationRetracted(observation_id) => {
+      let key = self.observation_storage_key_for(observation_id, event.author)
+      if key != "" {
+        let _ = self.observations.remove(key)
+        remove_id_from(self.observation_ids, key)
+      }
+    }
+    ArtifactRetracted(artifact_id) => {
+      let key = self.artifact_storage_key_for(artifact_id, event.author)
+      if key != "" {
+        let _ = self.artifacts.remove(key)
+        remove_id_from(self.artifact_ids, key)
+      }
+    }
+    TaskFieldCleared(task_id, field) =>
+      match self.tasks.get(task_id) {
+        Some(fields) => {
+          let _ = fields.remove(field)
+          if fields.is_empty() {
+            let _ = self.tasks.remove(task_id)
+          }
+        }
+        None => ()
+      }
   }
   // apply 完事件后自动维护 replayed_clock（append / incremental_apply / rebuild replay 全路径受益）
   if event.clock > self.replayed_clock {
@@ -1559,6 +1590,66 @@ pub fn Box::retract_fact(
 }
 
 ///|
+pub fn Box::retract_decision(
+  self : Box,
+  decision_id : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if decision_id.is_blank() {
+    return Err(EmptyValue)
+  }
+  Ok(self.append(DecisionRetracted(decision_id)))
+}
+
+///|
+pub fn Box::retract_observation(
+  self : Box,
+  observation_id : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if observation_id.is_blank() {
+    return Err(EmptyValue)
+  }
+  Ok(self.append(ObservationRetracted(observation_id)))
+}
+
+///|
+pub fn Box::retract_artifact(
+  self : Box,
+  artifact_id : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if artifact_id.is_blank() {
+    return Err(EmptyValue)
+  }
+  Ok(self.append(ArtifactRetracted(artifact_id)))
+}
+
+///|
+pub fn Box::clear_task_field(
+  self : Box,
+  task_id : String,
+  field : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if field.is_blank() {
+    return Err(EmptyField)
+  }
+  Ok(self.append(TaskFieldCleared(task_id, field)))
+}
+
+///|
 pub fn Box::add_dep(
   self : Box,
   task_id : String,
@@ -1726,7 +1817,7 @@ fn Box::decision_storage_key_for(
         Some(value) => value.id == decision_id
         None => false
       }
-      if (origin_match || display_match) &&
+      if (key == decision_id || origin_match || display_match) &&
         (pass == 1 || storage_key_author(key) == author) {
         if best == "" || compare_storage_key(key, best) < 0 {
           best = key
@@ -1778,6 +1869,36 @@ fn Box::artifact_storage_key(self : Box, artifact_id : String) -> String {
       if best == "" || compare_storage_key(key, best) < 0 {
         best = key
       }
+    }
+  }
+  best
+}
+
+///|
+fn Box::artifact_storage_key_for(
+  self : Box,
+  artifact_id : String,
+  author : String,
+) -> String {
+  let mut best = ""
+  for pass in 0..<2 {
+    for key in self.artifact_ids {
+      match self.artifacts.get(key) {
+        Some(value) => {
+          let matches = key == artifact_id ||
+            value.id == artifact_id ||
+            artifact_origin(key) == artifact_id
+          if matches && (pass == 1 || storage_key_author(key) == author) {
+            if best == "" || compare_storage_key(key, best) < 0 {
+              best = key
+            }
+          }
+        }
+        None => ()
+      }
+    }
+    if best != "" {
+      return best
     }
   }
   best
@@ -2337,6 +2458,48 @@ fn Box::rewrite_references(self : Box) -> Unit {
 }
 
 ///|
+fn remove_id_from(ids : Array[String], target : String) -> Unit {
+  let mut index = 0
+  while index < ids.length() {
+    if ids[index] == target {
+      let _ = ids.remove(index)
+      return
+    }
+    index = index + 1
+  }
+}
+
+///|
+fn Box::observation_storage_key_for(
+  self : Box,
+  observation_id : String,
+  author : String,
+) -> String {
+  let mut best = ""
+  for pass in 0..<2 {
+    for key in self.observation_ids {
+      match self.observations.get(key) {
+        Some(value) => {
+          let matches = key == observation_id ||
+            value.id == observation_id ||
+            observation_origin(key) == observation_id
+          if matches && (pass == 1 || storage_key_author(key) == author) {
+            if best == "" || compare_storage_key(key, best) < 0 {
+              best = key
+            }
+          }
+        }
+        None => ()
+      }
+    }
+    if best != "" {
+      return best
+    }
+  }
+  best
+}
+
+///|
 /// 按对外逻辑编号查找观测。内部存储键是事件坐标，不能直接用逻辑编号索引。
 fn Box::observation_by_id(
   self : Box,
@@ -2672,6 +2835,7 @@ pub fn rewrite_event_for_task(
 ) -> Event {
   let kind = match event.kind {
     TaskFieldSet(_, field, value) => TaskFieldSet(new_task_id, field, value)
+    TaskFieldCleared(_, field) => TaskFieldCleared(new_task_id, field)
     ObservationAdded(id, tool, status, summary, _, output_ref) =>
       ObservationAdded(id, tool, status, summary, new_task_id, output_ref)
     DependencyAdded(_, dependency) => DependencyAdded(new_task_id, dependency)

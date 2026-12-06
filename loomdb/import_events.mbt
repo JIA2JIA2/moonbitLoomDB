@@ -358,6 +358,34 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       _ => return Err(ImportFailed)
     }
     SecuritySet(category, target, detail, value)
+  } else if kind_name == "decision-retract" {
+    let decision_id = match text_field(fields, "decisionId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    DecisionRetracted(decision_id)
+  } else if kind_name == "obs-retract" {
+    let observation_id = match text_field(fields, "observationId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    ObservationRetracted(observation_id)
+  } else if kind_name == "artifact-retract" {
+    let artifact_id = match text_field(fields, "artifactId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    ArtifactRetracted(artifact_id)
+  } else if kind_name == "task-clear" {
+    let task_id = match text_field(fields, "taskId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let field = match text_field(fields, "field") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    TaskFieldCleared(task_id, field)
   } else {
     return Err(ImportFailed)
   }
@@ -374,6 +402,7 @@ fn infer_import_task_id(events : Array[Event]) -> Result[String, LoomError] {
   for event in events {
     let candidate : String? = match event.kind {
       TaskFieldSet(task_id, _, _) => Some(task_id)
+      TaskFieldCleared(task_id, _) => Some(task_id)
       ObservationAdded(_, _, _, _, task_id, _) => Some(task_id)
       DependencyAdded(task_id, _) => Some(task_id)
       DependencyRemoved(task_id, _) => Some(task_id)

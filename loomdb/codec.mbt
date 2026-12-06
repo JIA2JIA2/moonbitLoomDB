@@ -198,6 +198,11 @@ fn encode_kind(kind : EventKind) -> String {
       escape_field(detail) +
       "|" +
       escape_field(value)
+    DecisionRetracted(id) => "decision-retract|" + escape_field(id)
+    ObservationRetracted(id) => "obs-retract|" + escape_field(id)
+    ArtifactRetracted(id) => "artifact-retract|" + escape_field(id)
+    TaskFieldCleared(task_id, field) =>
+      "task-clear|" + escape_field(task_id) + "|" + escape_field(field)
   }
 }
 
@@ -872,6 +877,24 @@ pub fn event_json(event : Event) -> String {
       "\",\"value\":\"" +
       json_escape(value) +
       "\""
+    DecisionRetracted(id) =>
+      ",\"kind\":\"decision-retract\",\"decisionId\":\"" +
+      json_escape(id) +
+      "\""
+    ObservationRetracted(id) =>
+      ",\"kind\":\"obs-retract\",\"observationId\":\"" +
+      json_escape(id) +
+      "\""
+    ArtifactRetracted(id) =>
+      ",\"kind\":\"artifact-retract\",\"artifactId\":\"" +
+      json_escape(id) +
+      "\""
+    TaskFieldCleared(task_id, field) =>
+      ",\"kind\":\"task-clear\",\"taskId\":\"" +
+      json_escape(task_id) +
+      "\",\"field\":\"" +
+      json_escape(field) +
+      "\""
   }
   let payload = "{" + body[1:].to_owned() + "}"
   head +
@@ -901,6 +924,10 @@ fn event_type_name(kind : EventKind) -> String {
     ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
     MergeStrategySet(_, _) => "merge-strategy"
     SecuritySet(_, _, _, _) => "security"
+    DecisionRetracted(_) => "decision-retract"
+    ObservationRetracted(_) => "obs-retract"
+    ArtifactRetracted(_) => "artifact-retract"
+    TaskFieldCleared(_, _) => "task-clear"
   }
 }
 

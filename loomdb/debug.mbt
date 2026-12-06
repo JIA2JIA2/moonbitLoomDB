@@ -14,6 +14,10 @@ fn timeline_kind_name(kind : EventKind) -> String {
     ActionStateSet(_, _, _, _, _, _, _, _, _, _, _, _) => "action"
     MergeStrategySet(_, _) => "merge-strategy"
     SecuritySet(_, _, _, _) => "security"
+    DecisionRetracted(_) => "decision-retract"
+    ObservationRetracted(_) => "observation-retract"
+    ArtifactRetracted(_) => "artifact-retract"
+    TaskFieldCleared(_, _) => "field-clear"
   }
 }
 
@@ -54,6 +58,10 @@ fn timeline_summary(kind : EventKind) -> String {
       (if detail.is_blank() { "" } else { "/" + detail }) +
       "=" +
       value
+    DecisionRetracted(id) => "retract decision " + id
+    ObservationRetracted(id) => "retract observation " + id
+    ArtifactRetracted(id) => "retract artifact " + id
+    TaskFieldCleared(_, field) => "clear field " + field
   }
 }
 

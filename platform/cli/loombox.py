@@ -77,6 +77,16 @@ def command_write(args: argparse.Namespace) -> int:
         result = box.policy(args.key, args.value, enabled=not args.disabled, scope=args.scope)
     elif args.command == "permission":
         result = box.permission(args.agent_id, args.access)
+    elif args.command == "retract-fact":
+        result = box.retract_fact(args.subject, args.predicate)
+    elif args.command == "retract-observation":
+        result = box.retract_observation(args.id)
+    elif args.command == "retract-artifact":
+        result = box.retract_artifact(args.id)
+    elif args.command == "retract-decision":
+        result = box.retract_decision(args.id)
+    elif args.command == "clear-field":
+        result = box.clear_field(args.field)
     else:
         raise LoomError("E_INVALID_QUERY", args.command)
     if args.json:
@@ -201,6 +211,25 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == "permission":
             command.add_argument("agent_id")
             command.add_argument("access", choices=["read", "write", "none"])
+        command.set_defaults(func=command_write)
+
+    for name in (
+        "retract-fact",
+        "retract-observation",
+        "retract-artifact",
+        "retract-decision",
+        "clear-field",
+    ):
+        command = sub.add_parser(name)
+        command.add_argument("task")
+        command.add_argument("--agent", default=None)
+        if name == "retract-fact":
+            command.add_argument("subject")
+            command.add_argument("predicate")
+        elif name == "clear-field":
+            command.add_argument("field")
+        else:
+            command.add_argument("id")
         command.set_defaults(func=command_write)
 
     for name in ("events", "context", "why", "next", "timeline", "causal", "audit"):

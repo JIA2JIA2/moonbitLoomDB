@@ -212,6 +212,26 @@ export class LoomBox {
     return this._apply([{ op: "add_artifact", name, uri, contentHash }]);
   }
 
+  retractFact(subject, predicate) {
+    return this._apply([{ op: "retract_fact", subject, predicate }]);
+  }
+
+  retractObservation(observationId) {
+    return this._apply([{ op: "retract_observation", observationId }]);
+  }
+
+  retractArtifact(artifactId) {
+    return this._apply([{ op: "retract_artifact", artifactId }]);
+  }
+
+  retractDecision(decisionId) {
+    return this._apply([{ op: "retract_decision", decisionId }]);
+  }
+
+  clearField(field) {
+    return this._apply([{ op: "clear_task_field", field }]);
+  }
+
   policy(key, value, options = {}) {
     return this._apply([
       {

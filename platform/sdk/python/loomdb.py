@@ -465,6 +465,25 @@ class LoomBox:
             [{"op": "add_artifact", "name": name, "uri": uri, "contentHash": content_hash}]
         )
 
+    def retract_fact(self, subject: str, predicate: str) -> dict[str, Any]:
+        return self._apply(
+            [{"op": "retract_fact", "subject": subject, "predicate": predicate}]
+        )
+
+    def retract_observation(self, observation_id: str) -> dict[str, Any]:
+        return self._apply(
+            [{"op": "retract_observation", "observationId": observation_id}]
+        )
+
+    def retract_artifact(self, artifact_id: str) -> dict[str, Any]:
+        return self._apply([{"op": "retract_artifact", "artifactId": artifact_id}])
+
+    def retract_decision(self, decision_id: str) -> dict[str, Any]:
+        return self._apply([{"op": "retract_decision", "decisionId": decision_id}])
+
+    def clear_field(self, field: str) -> dict[str, Any]:
+        return self._apply([{"op": "clear_task_field", "field": field}])
+
     def policy(self, key: str, value: str, enabled: bool = True, scope: str = "box") -> dict[str, Any]:
         return self._apply(
             [{"op": "set_policy", "key": key, "value": value, "enabled": enabled, "scope": scope}]

@@ -336,6 +336,30 @@ fn apply_ops(
         Ok(_) => ()
         Err(error) => return Err(error)
       }
+    } else if op == "retract_observation" {
+      match
+        box.retract_observation(field_string(item, "observationId")) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    } else if op == "retract_artifact" {
+      match
+        box.retract_artifact(field_string(item, "artifactId")) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    } else if op == "retract_decision" {
+      match
+        box.retract_decision(field_string(item, "decisionId")) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
+    } else if op == "clear_task_field" {
+      match
+        box.clear_task_field(task_id, field_string(item, "field")) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
     } else if op == "increment" {
       let amount = field_int(item, "amount")
       let result = if amount > 0 {

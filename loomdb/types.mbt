@@ -26,6 +26,10 @@ pub(all) enum EventKind {
   )
   MergeStrategySet(String, String)
   SecuritySet(String, String, String, String)
+  DecisionRetracted(String)
+  ObservationRetracted(String)
+  ArtifactRetracted(String)
+  TaskFieldCleared(String, String)
 }
 
 ///|
