@@ -114,8 +114,11 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
 }
 
 ///|
-fn Box::persisted_action_views(self : Box, owner : String?) -> Array[Action] {
-  let actions : Array[Action] = []
+fn Box::persisted_action_views(
+  self : Box,
+  owner : String?,
+) -> Array[(String, Action)] {
+  let actions : Array[(String, Action)] = []
   for id in self.action_ids {
     match self.actions.get(id) {
       Some(state) => {
@@ -151,7 +154,7 @@ fn Box::persisted_action_views(self : Box, owner : String?) -> Array[Action] {
             reason = "awaiting approval"
           }
         }
-        actions.push({
+        actions.push((id, {
           id: state.id,
           description: state.description,
           reason,
@@ -162,7 +165,7 @@ fn Box::persisted_action_views(self : Box, owner : String?) -> Array[Action] {
           depends_on: state.depends_on.copy(),
           requires_approval: state.requires_approval,
           retry_plan: action_retry_plan(state),
-        })
+        }))
       }
       None => ()
     }
@@ -179,13 +182,20 @@ fn Box::action_views(self : Box, agent_id : String) -> Array[Action] {
   let result = self.derived_action_views(agent_id)
   let key_index : Map[String, Int32] = Map([])
   let id_index : Map[String, Int32] = Map([])
+  let dedup_keys : Array[String] = []
   for index in 0..<result.length() {
-    key_index.set(result[index].key, index)
+    let dedup_key = result[index].key + "\u{1f}"
+    key_index.set(dedup_key, index)
     id_index.set(result[index].id, index)
+    dedup_keys.push(dedup_key)
   }
-  for action in self.persisted_action_views(owner) {
+  for item in self.persisted_action_views(owner) {
+    let (storage_key, action) = item
+    // 同一 key 只有同一创建作者才视为重复：跨 Agent 的相同 key 必须共存，
+    // 但保留原有 plan_id / action key 的对外格式不变。
+    let dedup_key = action.key + "\u{1f}" + storage_key_author(storage_key)
     let mut target = -1
-    match key_index.get(action.key) {
+    match key_index.get(dedup_key) {
       Some(index) => target = index
       None => ()
     }
@@ -196,20 +206,23 @@ fn Box::action_views(self : Box, agent_id : String) -> Array[Action] {
       }
     }
     if target >= 0 {
-      let old_key = result[target].key
+      let old_dedup = dedup_keys[target]
       let old_id = result[target].id
       result[target] = action
-      if old_key != action.key {
-        key_index.remove(old_key)
-        key_index.set(action.key, target)
+      if old_dedup != dedup_key {
+        key_index.remove(old_dedup)
+        key_index.set(dedup_key, target)
+        dedup_keys[target] = dedup_key
       }
       if old_id != action.id {
         id_index.remove(old_id)
         id_index.set(action.id, target)
       }
     } else {
-      key_index.set(action.key, result.length())
-      id_index.set(action.id, result.length())
+      let index = result.length()
+      key_index.set(dedup_key, index)
+      id_index.set(action.id, index)
+      dedup_keys.push(dedup_key)
       result.push(action)
     }
   }
@@ -418,10 +431,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
   if goal.is_blank() {
     return Err(EmptyGoal)
   }
-  let plan_id = "plan:p" +
-    (self.clock + 1).to_string() +
-    "@" +
-    self.agent_id
+  let plan_id = "plan:p" + (self.clock + 1).to_string()
   let first_event = match
     self.add_action(
       "plan:" + plan_id + ":write-test",
