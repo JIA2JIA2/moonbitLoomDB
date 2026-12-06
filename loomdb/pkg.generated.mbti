@@ -6,11 +6,17 @@ pub fn create_box(String, template? : String, agent_id? : String) -> Result[Box,
 
 pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, LoomError]
 
+pub fn decode_events_jsonl(String) -> Result[Array[Event], LoomError]
+
+pub fn encode_event(Event) -> String
+
+pub fn event_json(Event) -> String
+
 pub fn import_box(String, String) -> Result[Box, LoomError]
 
 pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 
-pub fn import_events_jsonl(String, String, agent_id? : String, template? : String) -> Result[Box, LoomError]
+pub fn import_events_jsonl(String, String, agent_id? : String, template? : String, since_clock? : Int32) -> Result[Box, LoomError]
 
 pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
@@ -29,6 +35,8 @@ pub fn rewrite_event_for_task(Event, String, String) -> Event
 pub fn search_by_vector(Array[Double], Array[VectorEntry], limit? : Int32) -> Result[Array[VectorHit], LoomError]
 
 pub fn sign_event(Event, String) -> String
+
+pub fn snapshot_since_clock_jsonl(String, Int32?) -> String
 
 pub fn unpack_box(String, agent_id? : String) -> Result[Box, LoomError]
 
@@ -107,6 +115,10 @@ pub struct Box {
   mut search_index_id_index : Map[String, Int32]
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
+  mut state_hash_cache : String?
+  mut replayed_clock : Int32
+  mut replayed_count : Int32
+  mut canonical_cache : String?
 }
 pub fn Box::actions(Self) -> Array[Action]
 pub fn Box::add_action(Self, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
@@ -117,12 +129,14 @@ pub fn Box::add_observation(Self, String, String, String, task_id? : String, out
 pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::aggregate(Self, String) -> Result[Array[AggregateGroup], LoomError]
+pub fn Box::apply_events_incremental(Self, Array[Event]) -> Self
 pub fn Box::approve_action(Self, String) -> Result[Event, LoomError]
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Box::can_read(Self, String) -> Bool
 pub fn Box::can_write(Self, String) -> Bool
 pub fn Box::causal_graph(Self) -> Array[CausalEdge]
+pub fn Box::clear_task_field(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
 pub fn Box::complete_action(Self, String, ObservationInput) -> Result[Array[Event], LoomError]
@@ -160,7 +174,10 @@ pub fn Box::recursive_dependencies(Self, Int32) -> Result[Array[DependencyHop], 
 pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::replay(Self, Array[Event]) -> Result[Self, LoomError]
 pub fn Box::replay_step(Self, Int32) -> Result[Self, LoomError]
+pub fn Box::retract_artifact(Self, String) -> Result[Event, LoomError]
+pub fn Box::retract_decision(Self, String) -> Result[Event, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
+pub fn Box::retract_observation(Self, String) -> Result[Event, LoomError]
 pub fn Box::seal_integrity(Self) -> Result[Event, LoomError]
 pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
 pub fn Box::set_field_visibility(Self, String, String, Bool) -> Result[Event, LoomError]
@@ -348,6 +365,10 @@ pub(all) enum EventKind {
   ActionStateSet(String, String, String, String, String, Bool, Int32, Int32, Int32, String, String, String)
   MergeStrategySet(String, String)
   SecuritySet(String, String, String, String)
+  DecisionRetracted(String)
+  ObservationRetracted(String)
+  ArtifactRetracted(String)
+  TaskFieldCleared(String, String)
 }
 
 pub(all) struct EventPack {
@@ -482,6 +503,8 @@ pub(all) enum LoomError {
   InvalidAccess
   InvalidKey
   IntegrityFailed
+  BridgeRestarted
+  InvalidAgentId
 }
 pub fn LoomError::code(Self) -> String
 
@@ -540,6 +563,8 @@ pub(all) struct QueryOptions {
   limit : Int32?
   cursor : String?
 }
+
+type ReferenceIndex
 
 pub(all) struct RuleHit {
   rule : String

@@ -1,11 +1,21 @@
 // Generated using `moon info`, DON'T EDIT IT
 package "JIA2JIA2/loomdb/cmd/bridge"
 
+import {
+  "JIA2JIA2/loomdb/loomdb",
+}
+
 // Values
 
 // Errors
 
 // Types and methods
+pub struct BoxCache {
+  boxes : Map[String, @loomdb.Box]
+}
+pub fn BoxCache::get_or_load(Self, String, String, String, Bool) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError]
+pub fn BoxCache::new() -> Self
+pub fn BoxCache::set(Self, String, @loomdb.Box) -> Unit
 
 // Type aliases
 
