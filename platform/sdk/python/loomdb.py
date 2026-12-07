@@ -248,6 +248,22 @@ class FileStore:
     def save_events(self, task: str, events: str) -> None:
         self.events_path(task).write_text(events, encoding="utf-8")
 
+    # ── 完整快照（含 base）持久化 ───────────────────────────────
+
+    def snapshot_path(self, task: str) -> Path:
+        return self.task_dir(task) / "box.snapshot"
+
+    def has_snapshot(self, task: str) -> bool:
+        return self.snapshot_path(task).exists()
+
+    def snapshot(self, task: str) -> str:
+        return self.snapshot_path(task).read_text(encoding="utf-8")
+
+    def save_snapshot(self, task: str, snapshot: str | None) -> None:
+        if snapshot is None:
+            return
+        self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
+
     # ── checkpoint 管理 ──────────────────────────────────────────
 
     def has_checkpoint(self, task: str) -> bool:
@@ -378,9 +394,15 @@ class LoomBox:
         self._events_cache = None
         self._events_cache_mtime = 0.0
 
+    def _data(self) -> str:
+        """传给 bridge 的加载数据：优先完整快照（含 base），回退事件 JSONL。"""
+        if self.store.has_snapshot(self.task):
+            return self.store.snapshot(self.task)
+        return self.events()
+
     def state_hash(self) -> str:
         result = self.bridge.call(
-            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self.events()}
+            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._data()}
         )
         return result["stateHash"]
 
@@ -390,11 +412,12 @@ class LoomBox:
                 "op": "apply",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self.events(),
+                "data": self._data(),
                 "ops": ops,
             }
         )
         self.store.save_events(self.task, result["events"])
+        self.store.save_snapshot(self.task, result.get("snapshot"))
         # bridge 返回的 events 就是刚写磁盘的完整内容 → 回填缓存
         self._events_cache = result["events"]
         try:
@@ -503,7 +526,7 @@ class LoomBox:
             "op": "context",
             "taskId": self.task,
             "agentId": agent or self.agent,
-            "data": self.events(),
+            "data": self._data(),
         }
         if view:
             payload["view"] = view
@@ -515,17 +538,17 @@ class LoomBox:
 
     def why(self, field: str) -> dict[str, Any]:
         return self.bridge.call(
-            {"op": "why", "taskId": self.task, "agentId": self.agent, "data": self.events(), "field": field}
+            {"op": "why", "taskId": self.task, "agentId": self.agent, "data": self._data(), "field": field}
         )["why"]
 
     def next_actions(self, agent: str | None = None) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "next", "taskId": self.task, "agentId": agent or self.agent, "data": self.events()}
+            {"op": "next", "taskId": self.task, "agentId": agent or self.agent, "data": self._data()}
         )["actions"]
 
     def health(self) -> dict[str, Any]:
         return self.bridge.call(
-            {"op": "health", "taskId": self.task, "agentId": self.agent, "data": self.events()}
+            {"op": "health", "taskId": self.task, "agentId": self.agent, "data": self._data()}
         )["health"]
 
     def check(self) -> dict[str, Any]:
@@ -533,17 +556,17 @@ class LoomBox:
 
     def timeline(self) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "timeline", "taskId": self.task, "agentId": self.agent, "data": self.events()}
+            {"op": "timeline", "taskId": self.task, "agentId": self.agent, "data": self._data()}
         )["timeline"]
 
     def causal(self) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "causal", "taskId": self.task, "agentId": self.agent, "data": self.events()}
+            {"op": "causal", "taskId": self.task, "agentId": self.agent, "data": self._data()}
         )["edges"]
 
     def audit(self) -> str:
         return self.bridge.call(
-            {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self.events()}
+            {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._data()}
         )["audit"]
 
     def merge(self, other: "LoomBox") -> dict[str, Any]:
@@ -552,12 +575,13 @@ class LoomBox:
                 "op": "merge",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self.events(),
-                "otherData": other.events(),
+                "data": self._data(),
+                "otherData": other._data(),
                 "otherTaskId": other.task,
             }
         )
         self.store.save_events(self.task, result["events"])
+        self.store.save_snapshot(self.task, result.get("snapshot"))
         self._events_cache = result["events"]
         try:
             self._events_cache_mtime = self.events_path.stat().st_mtime
@@ -578,7 +602,7 @@ class LoomBox:
                 "op": "fork",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self.events(),
+                "data": self._data(),
                 "newTaskId": new_task_id,
             }
         )
@@ -591,6 +615,7 @@ class LoomBox:
             encoding="utf-8",
         )
         self.store.save_events(new_task_id, result["events"])
+        self.store.save_snapshot(new_task_id, result.get("snapshot"))
         # 返回新 LoomBox 实例（同一 store + bridge）
         forked = LoomBox(self.store, new_task_id, self.agent, self.bridge)
         fork_path = self.store.events_path(new_task_id)
@@ -615,7 +640,7 @@ class LoomBox:
                 "op": "snapshot",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self.events(),
+                "data": self._data(),
                 "reload": True,
                 **({"clock": clock} if clock is not None else {}),
             }
@@ -628,6 +653,7 @@ class LoomBox:
             checkpoint_events=result["checkpoint"],
             state_hash=result.get("stateHash"),
         )
+        self.store.save_snapshot(self.task, result.get("snapshot"))
         return {
             "clock": cp_clock,
             "stateHash": result.get("stateHash", ""),
@@ -653,7 +679,7 @@ class LoomBox:
                 "op": "restore_checkpoint",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self.events(),  # 传给 _prepare_request 做 bridge cache 同步
+                "data": self._data(),  # 传给 _prepare_request 做 bridge cache 同步
                 "reload": True,
                 "checkpoint": checkpoint_events,
                 "delta": delta,
@@ -661,6 +687,7 @@ class LoomBox:
         )
         # restore_checkpoint 返回完整 events → 覆盖写磁盘
         self.store.save_events(self.task, result["events"])
+        self.store.save_snapshot(self.task, result.get("snapshot"))
         self._events_cache = result["events"]
         try:
             self._events_cache_mtime = self.events_path.stat().st_mtime

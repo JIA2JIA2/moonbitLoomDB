@@ -112,6 +112,23 @@ class FileStore {
     writeFileSync(this.eventsPath(task), events, "utf8");
   }
 
+  snapshotPath(task) {
+    return join(this.taskDir(task), "box.snapshot");
+  }
+
+  hasSnapshot(task) {
+    return existsSync(this.snapshotPath(task));
+  }
+
+  snapshot(task) {
+    return readFileSync(this.snapshotPath(task), "utf8");
+  }
+
+  saveSnapshot(task, snapshot) {
+    if (snapshot === undefined || snapshot === null) return;
+    writeFileSync(this.snapshotPath(task), snapshot, "utf8");
+  }
+
   checkpointPath(task) {
     return join(this.taskDir(task), "checkpoint.json");
   }
@@ -220,15 +237,23 @@ export class LoomBox {
     return this.store.events(this.task);
   }
 
+  // 传给 bridge 的加载数据：优先完整快照（含 base），回退旧事件 JSONL。
+  _data() {
+    return this.store.hasSnapshot(this.task)
+      ? this.store.snapshot(this.task)
+      : this.events();
+  }
+
   _apply(ops) {
     const result = this.bridge.call({
       op: "apply",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
       ops,
     });
     this.store.saveEvents(this.task, result.events);
+    this.store.saveSnapshot(this.task, result.snapshot);
     return result;
   }
 
@@ -237,7 +262,7 @@ export class LoomBox {
       op: "events",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
     }).stateHash;
   }
 
@@ -309,7 +334,7 @@ export class LoomBox {
       op: "context",
       taskId: this.task,
       agentId: options.agent || this.agent,
-      data: this.events(),
+      data: this._data(),
     };
     if (options.view) payload.view = options.view;
     if (options.asOf) payload.asOf = options.asOf;
@@ -322,7 +347,7 @@ export class LoomBox {
       op: "why",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
       field,
     }).why;
   }
@@ -332,7 +357,7 @@ export class LoomBox {
       op: "next",
       taskId: this.task,
       agentId: options.agent || this.agent,
-      data: this.events(),
+      data: this._data(),
     }).actions;
   }
 
@@ -341,7 +366,7 @@ export class LoomBox {
       op: "health",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
     }).health;
   }
 
@@ -354,7 +379,7 @@ export class LoomBox {
       op: "timeline",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
     }).timeline;
   }
 
@@ -363,7 +388,7 @@ export class LoomBox {
       op: "causal",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
     }).edges;
   }
 
@@ -372,7 +397,7 @@ export class LoomBox {
       op: "audit",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
     }).audit;
   }
 
@@ -381,7 +406,7 @@ export class LoomBox {
       op: "snapshot",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
       reload: true,
     };
     if (clock !== undefined && clock !== null) payload.clock = clock;
@@ -416,7 +441,7 @@ export class LoomBox {
       op: "restore_checkpoint",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
       reload: true,
       checkpoint: checkpointEvents,
       delta,
@@ -436,10 +461,11 @@ export class LoomBox {
       op: "merge",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
-      otherData: other.events(),
+      data: this._data(),
+      otherData: other._data(),
     });
     this.store.saveEvents(this.task, result.events);
+    this.store.saveSnapshot(this.task, result.snapshot);
     return result;
   }
 
@@ -454,7 +480,7 @@ export class LoomBox {
       op: "fork",
       taskId: this.task,
       agentId: this.agent,
-      data: this.events(),
+      data: this._data(),
       newTaskId,
     });
     const dir = this.store.taskDir(newTaskId);
@@ -465,6 +491,7 @@ export class LoomBox {
       "utf8",
     );
     this.store.saveEvents(newTaskId, result.events);
+    this.store.saveSnapshot(newTaskId, result.snapshot);
     return new LoomBox(this.store, newTaskId, this.agent, this.bridge);
   }
 }

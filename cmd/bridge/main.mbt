@@ -193,6 +193,11 @@ fn load_box(
   data : String,
 ) -> Result[@loomdb.Box, @loomdb.LoomError] {
   if !data.is_blank() {
+    // 完整快照（LOOMDB1，含 base 段）优先按快照恢复，避免 compact 后丢 base；
+    // 兼容旧的事件 JSONL。
+    if data.has_prefix("LOOMDB1") {
+      return @loomdb.import_box(data, agent_id)
+    }
     return @loomdb.import_events_jsonl(data, task_id, agent_id~)
   }
   @loomdb.create_box(task_id, agent_id~)
@@ -603,6 +608,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       ok_response(cache_hit, [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
+        ("snapshot", jstr(box.export_text())),
       ]),
     )
   } else if op == "events" {
@@ -610,6 +616,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       ok_response(cache_hit, [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
+        ("snapshot", jstr(box.export_text())),
       ]),
     )
   } else if op == "context" {
@@ -685,6 +692,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
           ok_response(cache_hit, [
             ("stateHash", jstr(merged.state_hash())),
             ("events", jstr(merged.export_events_jsonl())),
+            ("snapshot", jstr(merged.export_text())),
           ]),
         )
       }
@@ -701,6 +709,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
             ("agentId", jstr(forked.agent_id)),
             ("stateHash", jstr(forked.state_hash())),
             ("events", jstr(forked.export_events_jsonl())),
+            ("snapshot", jstr(forked.export_text())),
           ]),
         )
       }
@@ -732,6 +741,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
         ("clock", jnum(cp_clock)),
         ("eventCount", jnum(all_events.length())),
         ("stateHash", jstr(box.state_hash())),
+        ("snapshot", jstr(box.export_text())),
       ]),
     )
   } else if op == "restore_checkpoint" {
@@ -739,6 +749,23 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     let checkpoint_data = field_string(input, "checkpoint")
     let delta_data = field_string(input, "delta")
     let agent = field_optional(input, "agentId").unwrap_or(agent_id)
+    // 完整快照恢复（含 base）；若提供则优先于 events 流 checkpoint+delta。
+    let snapshot_data = field_optional(input, "snapshot").unwrap_or("")
+    if !snapshot_data.is_blank() {
+      let snap_box = match @loomdb.import_box(snapshot_data, agent) {
+        Ok(b) => b
+        Err(error) => return Err(error)
+      }
+      cache.set(task_id, snap_box)
+      return Ok(
+        ok_response(cache_hit, [
+          ("stateHash", jstr(snap_box.state_hash())),
+          ("events", jstr(snap_box.export_events_jsonl())),
+          ("snapshot", jstr(snap_box.export_text())),
+          ("clock", jnum(snap_box.clock)),
+        ]),
+      )
+    }
     // import checkpoint → rebuild
     let cp_box = match @loomdb.import_events_jsonl(checkpoint_data, task_id, agent_id=agent) {
       Ok(b) => b
@@ -755,6 +782,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       ok_response(cache_hit, [
         ("stateHash", jstr(cp_box.state_hash())),
         ("events", jstr(cp_box.export_events_jsonl())),
+        ("snapshot", jstr(cp_box.export_text())),
         ("clock", jnum(cp_box.clock)),
       ]),
     )
