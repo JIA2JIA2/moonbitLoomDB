@@ -84,6 +84,41 @@ pub fn Box::timeline(self : Box) -> Array[TimelineEntry] {
 }
 
 ///|
+/// 按 agent 脱敏的 timeline：任务字段（TaskFieldSet）的值若对该 agent 不可见或被
+/// 标记为敏感，则摘要中打码为 ***，其余事件沿用原摘要。
+pub fn Box::timeline_for(self : Box, agent_id : String) -> Array[TimelineEntry] {
+  let (ordered, _, dropped) = self.build_event_index()
+  let entries : Array[TimelineEntry] = []
+  for index in 0..<ordered.length() {
+    let event = ordered[index]
+    let summary = match event.kind {
+      TaskFieldSet(_, field, value) =>
+        "set" +
+        " " +
+        field +
+        "=" +
+        (if !self.is_field_visible(field, agent_id) {
+          "***"
+        } else if self.is_sensitive_field(field) {
+          "***"
+        } else {
+          value
+        })
+      _ => timeline_summary(event.kind)
+    }
+    entries.push({
+      position: dropped + index + 1,
+      event_id: event.id,
+      clock: event.clock,
+      author: event.author,
+      kind: timeline_kind_name(event.kind),
+      summary,
+    })
+  }
+  entries
+}
+
+///|
 fn normalize_causal_node(box : Box, dependency : String) -> String {
   if box.observation_by_id(dependency) is Some(_) {
     dependency

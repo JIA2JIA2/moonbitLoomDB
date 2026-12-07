@@ -691,7 +691,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
   } else if op == "timeline" {
     Ok(
       ok_response(cache_hit, [
-        ("timeline", jarr(box.timeline().map(timeline_json))),
+        ("timeline", jarr(box.timeline_for(agent_id).map(timeline_json))),
       ]),
     )
   } else if op == "causal" {
