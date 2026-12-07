@@ -620,6 +620,7 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   let events : Array[Event] = []
   let mut max_clock = 0
   let mut base_state : BoxBase? = None
+  let seen_ids : Map[String, Unit] = Map([])
   for index in start..<lines.length() {
     let line = lines[index].to_owned()
     if line.is_blank() {
@@ -647,6 +648,10 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
       if !valid_event(event) {
         return Err(InvalidEvent)
       }
+      if seen_ids.contains(id) {
+        return Err(ImportFailed)
+      }
+      seen_ids.set(id, ())
       events.push(event)
       if clock > max_clock {
         max_clock = clock
