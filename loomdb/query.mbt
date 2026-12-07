@@ -432,7 +432,15 @@ pub fn Box::context(
       }
     None => ()
   }
-  let status = self.status_of(task_id)
+  let raw_status = self.status_of(task_id)
+  // status 同样遵守字段可见性 / 敏感字段，避免经 context 泄露被隐藏或敏感的状态。
+  let status = if !self.is_field_visible("status", agent_id) {
+    ""
+  } else if self.is_sensitive_field("status") {
+    "***"
+  } else {
+    raw_status
+  }
   let owner = if include_owner && self.is_field_visible("owner", agent_id) {
     match self.field_state(task_id, "owner") {
       Some(state) =>
@@ -468,7 +476,7 @@ pub fn Box::context(
     }
   }
   let reasons : Array[String] = []
-  if include_blocked && status == "blocked" {
+  if include_blocked && raw_status == "blocked" {
     for observation in all_observations {
       if failed_status(observation.status) {
         reasons.push(observation.summary)
