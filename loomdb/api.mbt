@@ -9,9 +9,9 @@ fn unescape_field(value : String) -> String {
 
 ///|
 fn split_tokens(line : String) -> Array[String] {
-  let raw = Array::from_iter(line.split("|"))
+  // 直接迭代 split 结果并复制，省掉 Array::from_iter 的中间 StringView 数组。
   let tokens : Array[String] = []
-  for token in raw {
+  for token in line.split("|") {
     tokens.push(token.to_owned())
   }
   tokens
@@ -606,7 +606,11 @@ pub fn Box::has_base(self : Box) -> Bool {
 }
 
 ///|
-pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
+pub fn import_box(
+  data : String,
+  agent_id : String,
+  rebuild? : Bool,
+) -> Result[Box, LoomError] {
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
   }
@@ -1140,7 +1144,10 @@ pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   }
   box.events = events
   box.clock = max_clock
-  box.rebuild()
+  // merge 场景只需 b 的事件与元信息，无需构建派生状态；rebuild=false 跳过归约。
+  if rebuild.unwrap_or(true) {
+    box.rebuild()
+  }
   Ok(box)
 }
 

@@ -220,6 +220,22 @@ fn load_box(
 }
 
 ///|
+/// merge 专用加载：other 侧只需事件与元信息，跳过完整 import 的派生状态重建。
+fn load_box_for_merge(
+  task_id : String,
+  agent_id : String,
+  data : String,
+) -> Result[@loomdb.Box, @loomdb.LoomError] {
+  if !data.is_blank() {
+    if data.has_prefix("LOOMDB1") {
+      return @loomdb.import_box(data, agent_id, rebuild=false)
+    }
+    return @loomdb.import_events_jsonl(data, task_id, agent_id~)
+  }
+  @loomdb.create_box(task_id, agent_id~)
+}
+
+///|
 pub fn BoxCache::get_or_load(
   self : BoxCache,
   task_id : String,
@@ -739,7 +755,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
   } else if op == "merge" {
     let other_data = field_string(input, "otherData")
     let other_task_id = field_optional(input, "otherTaskId")
-    let other = match load_box(other_task_id.unwrap_or(task_id), agent_id, other_data) {
+    let other = match load_box_for_merge(other_task_id.unwrap_or(task_id), agent_id, other_data) {
       Ok(value) => value
       Err(error) => return Err(error)
     }
