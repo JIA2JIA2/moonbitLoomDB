@@ -67,6 +67,9 @@ class Bridge:
     def _ensure_running(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
             return
+        # 新进程的 BoxCache 为空：本地缓存的 task 标记必须失效，否则会错误省略 data
+        # 导致 bridge 用空 box 覆盖真实状态。
+        self._cache_tasks.clear()
         # 先试一次性（传 argv JSON），不支持 stdin 协议时回退
         self._proc = subprocess.Popen(
             [str(self.path)],  # 无 argv → 走 stdin 模式（空命令行）
@@ -76,6 +79,14 @@ class Bridge:
             text=True,
             bufsize=1,  # line buffered
         )
+
+    def is_cached(self, task_id: str) -> bool:
+        """当前持久进程是否已缓存该 task 的 box（命中则可省略 data 传输）。"""
+        if not self._use_persistent or not task_id:
+            return False
+        if self._proc is None or self._proc.poll() is not None:
+            return False
+        return task_id in self._cache_tasks
 
     def close(self) -> None:
         if self._proc is not None:
@@ -410,9 +421,20 @@ class LoomBox:
             return self.store.snapshot(self.task)
         return self.events()
 
+    def _request_data(self) -> str:
+        """构造请求时的 data。
+
+        bridge 持久进程已缓存该 box（且非 reload）时直接返回空串：
+        bridge 的 cache hit 完全忽略 data，读取整份快照只是无谓的磁盘 IO。
+        cache miss / 非持久模式 / 进程重启后一律回退到真实数据。
+        """
+        if self.bridge.is_cached(self.task):
+            return ""
+        return self._data()
+
     def state_hash(self) -> str:
         result = self.bridge.call(
-            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._data()}
+            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )
         return result["stateHash"]
 
@@ -422,7 +444,7 @@ class LoomBox:
                 "op": "apply",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self._data(),
+                "data": self._request_data(),
                 "ops": ops,
             }
         )
@@ -544,7 +566,7 @@ class LoomBox:
             "op": "context",
             "taskId": self.task,
             "agentId": agent or self.agent,
-            "data": self._data(),
+            "data": self._request_data(),
         }
         if view:
             payload["view"] = view
@@ -556,17 +578,17 @@ class LoomBox:
 
     def why(self, field: str) -> dict[str, Any]:
         return self.bridge.call(
-            {"op": "why", "taskId": self.task, "agentId": self.agent, "data": self._data(), "field": field}
+            {"op": "why", "taskId": self.task, "agentId": self.agent, "data": self._request_data(), "field": field}
         )["why"]
 
     def next_actions(self, agent: str | None = None) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "next", "taskId": self.task, "agentId": agent or self.agent, "data": self._data()}
+            {"op": "next", "taskId": self.task, "agentId": agent or self.agent, "data": self._request_data()}
         )["actions"]
 
     def health(self) -> dict[str, Any]:
         return self.bridge.call(
-            {"op": "health", "taskId": self.task, "agentId": self.agent, "data": self._data()}
+            {"op": "health", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["health"]
 
     def check(self) -> dict[str, Any]:
@@ -574,17 +596,17 @@ class LoomBox:
 
     def timeline(self) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "timeline", "taskId": self.task, "agentId": self.agent, "data": self._data()}
+            {"op": "timeline", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["timeline"]
 
     def causal(self) -> list[dict[str, Any]]:
         return self.bridge.call(
-            {"op": "causal", "taskId": self.task, "agentId": self.agent, "data": self._data()}
+            {"op": "causal", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["edges"]
 
     def audit(self) -> str:
         return self.bridge.call(
-            {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._data()}
+            {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["audit"]
 
     def merge(self, other: "LoomBox") -> dict[str, Any]:
@@ -593,7 +615,7 @@ class LoomBox:
                 "op": "merge",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self._data(),
+                "data": self._request_data(),
                 "otherData": other._data(),
                 "otherTaskId": other.task,
             }
@@ -620,7 +642,7 @@ class LoomBox:
                 "op": "fork",
                 "taskId": self.task,
                 "agentId": self.agent,
-                "data": self._data(),
+                "data": self._request_data(),
                 "newTaskId": new_task_id,
             }
         )
