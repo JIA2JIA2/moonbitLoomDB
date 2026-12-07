@@ -678,9 +678,13 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Ok(_) => ()
       Err(error) => return Err(error)
     }
-    // 无 compact 基座时 snapshot 与完整事件等价，省略以减半响应体积与写盘；
-    // 有基座时必须返回 snapshot（基座状态无法由事件复原）。与 merge 一致。
-    let extra : Array[(String, @json.Json)] = if box.has_base() {
+    // snapshot(LOOMDB1) 与 events(JSONL) 等价的前提：无 compact 基座且无 template
+    // （export_text 含 template 行而 JSONL 不含，省略会丢 template）。否则必须返回。
+    let snapshot_needed : Bool = match box.template() {
+      Some(_) => true
+      None => box.has_base()
+    }
+    let extra : Array[(String, @json.Json)] = if snapshot_needed {
       [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
@@ -774,9 +778,13 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     match @loomdb.merge_to_box(box, other) {
       Ok(merged) => {
         cache.set(task_id, merged)
-        // 无 compact 基座时 snapshot 与完整事件等价，省略以减半响应体积；
-        // 有基座时才必须返回 snapshot（基座状态无法由事件复原）。
-        let extra : Array[(String, @json.Json)] = if merged.has_base() {
+        // snapshot(LOOMDB1) 与 events(JSONL) 等价的前提：无 compact 基座且无 template
+        // （export_text 含 template 行而 JSONL 不含，省略会丢 template）。否则必须返回。
+        let snapshot_needed : Bool = match merged.template() {
+          Some(_) => true
+          None => merged.has_base()
+        }
+        let extra : Array[(String, @json.Json)] = if snapshot_needed {
           [
             ("stateHash", jstr(merged.state_hash())),
             ("events", jstr(merged.export_events_jsonl())),
