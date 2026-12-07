@@ -1137,6 +1137,9 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if !a.can_write(a.agent_id) {
+    return Err(PermissionDenied)
+  }
   if a.base is Some(_) {
     return Err(CompactedSource)
   }

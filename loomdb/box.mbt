@@ -3059,6 +3059,9 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if !a.can_write(a.agent_id) {
+    return Err(PermissionDenied)
+  }
   if a.base is Some(_) {
     return Err(CompactedSource)
   }
@@ -3132,6 +3135,9 @@ pub fn Box::fork(
   if new_task_id == self.task_id {
     return Err(TaskMismatch)
   }
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
   // 默认 agent_id 加 task_id 后缀 —— 这是关键设计：
   // fork 出来的 box agent 不同，各自 edit 产生的 {agent}#{clock} 天然隔离，
   // merge 时不会被 event.id dedup 吞掉（不需要破坏 valid_event 的 id == author#clock 约束）
@@ -3143,6 +3149,14 @@ pub fn Box::fork(
     return Err(InvalidAgentId)
   }
   let forked = new_box(new_task_id, agent)
+  // 继承源盒权限，并把新 agent 的权限对齐为源 agent 的当前权限，避免 fork 默认提权。
+  for perm_agent in self.permissions.keys() {
+    match self.permissions.get(perm_agent) {
+      Some(value) => forked.permissions.set(perm_agent, value)
+      None => ()
+    }
+  }
+  forked.permissions.set(agent, self.permission(self.agent_id))
   forked.template = self.template
   forked.slots = self.slots.copy()
   forked.clock = self.clock
