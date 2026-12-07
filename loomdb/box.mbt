@@ -1606,6 +1606,8 @@ pub fn Box::set_now(self : Box, date : String) -> Result[Unit, LoomError] {
     return Err(InvalidDate)
   }
   self.now = date
+  // now 改变会影响事实时效过滤/搜索索引 → 失效相关缓存，避免返回按旧 now 构建的结果。
+  self.invalidate_caches()
   Ok(())
 }
 
