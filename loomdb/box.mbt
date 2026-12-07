@@ -1390,14 +1390,29 @@ pub fn Box::stored_event_count(self : Box) -> Int32 {
 /// checkpoint.restore() 得到 prefix box.clock = N，然后 new_events 全 clock > N。
 /// O(delta) 增量更新，不重新 rebuild 所有事件。
 pub fn Box::apply_events_incremental(self : Box, new_events : Array[Event]) -> Box {
-  for event in new_events {
-    if event.clock > self.clock { self.clock = event.clock }
-    self.events.push(event)
-    self.apply_one_event(event)
-    self.incremental_update_caches(event)
+  let baseline = self.clock
+  let known : Map[String, Unit] = Map([])
+  for event in self.events {
+    known.set(event.id, ())
   }
-  // 增量恢复可能引入跨 Agent 的同号观测，需要统一规范化并刷新缓存。
+  for event in new_events {
+    // 只接受合法、未被应用过、且晚于当前基线的增量事件（delta 契约）。
+    if valid_event(event) && !known.contains(event.id) && event.clock > baseline {
+      known.set(event.id, ())
+      if event.clock > self.clock {
+        self.clock = event.clock
+      }
+      self.events.push(event)
+      self.apply_one_event(event)
+      self.incremental_update_caches(event)
+    }
+  }
+  // 与全量 rebuild 末尾对齐：编号规范化、排序与引用重写，保证 state_hash 等价。
   self.normalize_observation_ids()
+  self.decision_ids.sort_by(compare_storage_key)
+  self.artifact_ids.sort_by(compare_storage_key)
+  self.action_ids.sort_by(compare_storage_key)
+  self.rewrite_references()
   self.invalidate_caches()
   self
 }
