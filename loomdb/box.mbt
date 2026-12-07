@@ -145,6 +145,8 @@ pub struct Box {
   artifact_origin_index : Map[String, Array[String]]
   artifact_display_index : Map[String, Array[String]]
   artifact_hash_index : Map[String, Array[String]]
+  action_origin_index : Map[String, Array[String]]
+  action_display_index : Map[String, Array[String]]
 }
 
 ///|
@@ -232,6 +234,8 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     artifact_origin_index: Map([]),
     artifact_display_index: Map([]),
     artifact_hash_index: Map([]),
+    action_origin_index: Map([]),
+    action_display_index: Map([]),
   }
 }
 
@@ -652,6 +656,15 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
       None => ()
     }
   }
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(value) => {
+        index_add_key(self.action_origin_index, action_origin(key), key)
+        index_add_key(self.action_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -971,20 +984,25 @@ let key = self.decision_storage_key_for(decision_id, event.author)
       if !self.actions.contains(storage_key) {
         self.action_ids.push(storage_key)
       }
+      let candidates : Map[String, Bool] = Map([])
+      index_gather(self.action_origin_index, id, candidates)
+      index_gather(self.action_display_index, id, candidates)
       let mut collision = false
-      for other in self.action_ids {
+      for other in candidates.keys() {
         if other != storage_key {
-          let same_origin = action_origin(other) == id
-          let same_display = match self.actions.get(other) {
-            Some(value) => value.id == id
-            None => false
-          }
-          if same_origin || same_display {
-            collision = true
-          }
+          collision = true
         }
       }
       let display = if collision { action_fallback(storage_key) } else { id }
+      match self.actions.get(storage_key) {
+        Some(previous) => {
+          index_remove_key(self.action_display_index, previous.id, storage_key)
+          index_remove_key(
+            self.action_origin_index, action_origin(storage_key), storage_key,
+          )
+        }
+        None => ()
+      }
       self.actions.set(storage_key, {
         id: display,
         key,
@@ -999,19 +1017,20 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         observation_id,
         plan_id,
       })
+      index_add_key(
+        self.action_origin_index, action_origin(storage_key), storage_key,
+      )
+      index_add_key(self.action_display_index, display, storage_key)
       if collision {
-        for other in self.action_ids {
-          let same_origin = action_origin(other) == id
-          let same_display = match self.actions.get(other) {
-            Some(value) => value.id == id
-            None => false
-          }
-          if same_origin || same_display {
+        for other in candidates.keys() {
+          if other != storage_key {
             match self.actions.get(other) {
-              Some(value) =>
-                if value.id != action_fallback(other) {
+              Some(value) => {
+                let fallback = action_fallback(other)
+                if value.id != fallback {
+                  index_remove_key(self.action_display_index, value.id, other)
                   self.actions.set(other, {
-                    id: action_fallback(other),
+                    id: fallback,
                     key: value.key,
                     description: value.description,
                     priority: value.priority,
@@ -1024,7 +1043,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
                     observation_id: value.observation_id,
                     plan_id: value.plan_id,
                   })
+                  index_add_key(self.action_display_index, fallback, other)
                 }
+              }
               None => ()
             }
           }
@@ -2193,28 +2214,10 @@ fn Box::action_storage_key_for(
   action_id : String,
   author : String,
 ) -> String {
-  let mut best = ""
-  // 先按作者匹配（同一 Agent 的更新事件应命中自己创建的实体），
-  // 找不到再退化到全局最小键（跨 Agent 更新）。
-  for pass in 0..<2 {
-    for key in self.action_ids {
-      match self.actions.get(key) {
-        Some(value) => {
-          let matches = action_origin(key) == action_id || value.id == action_id
-          if matches && (pass == 1 || storage_key_author(key) == author) {
-            if best == "" || compare_storage_key(key, best) < 0 {
-              best = key
-            }
-          }
-        }
-        None => ()
-      }
-    }
-    if best != "" {
-      return best
-    }
-  }
-  best
+  let candidates : Map[String, Bool] = Map([])
+  index_gather(self.action_origin_index, action_id, candidates)
+  index_gather(self.action_display_index, action_id, candidates)
+  best_storage_key(candidates, author)
 }
 
 ///|
