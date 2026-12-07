@@ -164,6 +164,7 @@ pub fn Box::why_decision(
   chain.push({ kind: "decision", id: state.id, text, rationale, })
   let visited : Map[String, Bool] = Map([])
   visited.set(state.id, true)
+  let mut cursor = state.id
   let mut previous = state.supersedes
   let mut previous_done = false
   while !previous_done {
@@ -178,7 +179,7 @@ pub fn Box::why_decision(
               chain.push({
                 kind: "supersedes",
                 id: previous_id,
-                text: state.id +
+                text: cursor +
                 " supersedes " +
                 previous_id +
                 " (" +
@@ -188,6 +189,7 @@ pub fn Box::why_decision(
                 ")",
                 rationale: decision_rationale(old),
               })
+              cursor = old.id
               previous = old.supersedes
             }
             None => {
@@ -204,6 +206,7 @@ pub fn Box::why_decision(
       None => previous_done = true
     }
   }
+  let mut cursor2 = state.id
   let mut next = state.superseded_by
   let mut next_done = false
   while !next_done {
@@ -218,7 +221,7 @@ pub fn Box::why_decision(
               chain.push({
                 kind: "superseded_by",
                 id: next_id,
-                text: state.id +
+                text: cursor2 +
                 " superseded by " +
                 next_id +
                 " (" +
@@ -228,6 +231,7 @@ pub fn Box::why_decision(
                 ")",
                 rationale: decision_rationale(newer),
               })
+              cursor2 = newer.id
               next = newer.superseded_by
             }
             None => {
