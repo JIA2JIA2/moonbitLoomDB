@@ -959,9 +959,14 @@ fn event_refs_json(kind : EventKind) -> String {
 ///|
 pub fn Box::export_events_jsonl(self : Box) -> String {
   let ordered = sorted_events(self.events)
-  let mut output = ""
+  let parts : Array[String] = []
   for event in ordered {
-    output = output + event_json(event) + "\n"
+    parts.push(event_json(event))
   }
-  output
+  if parts.is_empty() {
+    ""
+  } else {
+    // join 一次性拼接，避免 output = output + 的 O(n²) 累积分配。
+    parts.join("\n") + "\n"
+  }
 }

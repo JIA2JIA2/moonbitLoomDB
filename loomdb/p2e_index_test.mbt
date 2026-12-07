@@ -78,3 +78,35 @@ test "entity indexes drop retracted entities" {
   let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
   assert_eq(restored.state_hash(), before_hash)
 }
+
+///|
+/// P2-e：产物 content_hash 索引必须随 retract 移除，删后同 hash 再写应重新计入。
+test "artifact hash index stays consistent across retract" {
+  let box = expect(@loomdb.create_box("p2e-art-hash", agent_id="agent:a"))
+  let first = expect(box.add_artifact("a1", "a1.txt", "sha256:h1"))
+  let first_id = match first.kind {
+    ArtifactAdded(id, _, _, _) => id
+    _ => abort("expected artifact event")
+  }
+  let _ = expect(box.add_artifact("a2", "a2.txt", "sha256:h2"))
+  // 同 hash 去重：不新增实体。
+  let _ = expect(box.add_artifact("a1-dup", "a1-dup.txt", "sha256:h1"))
+  let context = expect(box.context("agent:a", "p2e-art-hash"))
+  assert_eq(context.artifacts.length(), 2)
+
+  let _ = expect(box.retract_artifact(first_id))
+  let after = expect(box.context("agent:a", "p2e-art-hash"))
+  assert_eq(after.artifacts.length(), 1)
+
+  // 已删实体的 hash 不应再遮蔽同 hash 的新产物。
+  let _ = expect(box.add_artifact("a3", "a3.txt", "sha256:h1"))
+  let final_context = expect(box.context("agent:a", "p2e-art-hash"))
+  assert_eq(final_context.artifacts.length(), 2)
+  let before_hash = box.state_hash()
+  let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
+  let restored_context = expect(
+    restored.context("agent:copy", "p2e-art-hash"),
+  )
+  assert_eq(restored_context.artifacts.length(), 2)
+  assert_eq(restored.state_hash(), before_hash)
+}

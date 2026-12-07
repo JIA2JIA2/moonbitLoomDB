@@ -144,6 +144,7 @@ pub struct Box {
   observation_display_index : Map[String, Array[String]]
   artifact_origin_index : Map[String, Array[String]]
   artifact_display_index : Map[String, Array[String]]
+  artifact_hash_index : Map[String, Array[String]]
 }
 
 ///|
@@ -230,6 +231,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     observation_display_index: Map([]),
     artifact_origin_index: Map([]),
     artifact_display_index: Map([]),
+    artifact_hash_index: Map([]),
   }
 }
 
@@ -645,6 +647,7 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
       Some(value) => {
         index_add_key(self.artifact_origin_index, artifact_origin(key), key)
         index_add_key(self.artifact_display_index, value.id, key)
+        index_add_key(self.artifact_hash_index, value.content_hash, key)
       }
       None => ()
     }
@@ -883,8 +886,12 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         }
         let display = if collision { artifact_fallback(key) } else { id }
         match self.artifacts.get(key) {
-          Some(previous) =>
+          Some(previous) => {
             index_remove_key(self.artifact_display_index, previous.id, key)
+            index_remove_key(
+              self.artifact_hash_index, previous.content_hash, key,
+            )
+          }
           None => ()
         }
         self.artifacts.set(key, {
@@ -895,6 +902,7 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         })
         index_add_key(self.artifact_origin_index, origin, key)
         index_add_key(self.artifact_display_index, display, key)
+        index_add_key(self.artifact_hash_index, content_hash, key)
         if collision {
           match self.artifact_origin_index.get(origin) {
             Some(keys) => for other in keys {
@@ -1076,6 +1084,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
               self.artifact_origin_index, artifact_origin(key), key,
             )
             index_remove_key(self.artifact_display_index, value.id, key)
+            index_remove_key(
+              self.artifact_hash_index, value.content_hash, key,
+            )
           }
           None => ()
         }
@@ -1535,7 +1546,9 @@ fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
 }
 
 ///|
-fn Box::copy_box(self : Box) -> Box {
+/// 合并专用浅拷贝：只复制原始事件与元信息，不重建派生状态。
+/// 调用方紧接着 merge_events() 会全量 rebuild，提前 rebuild 是冗余开销。
+fn Box::copy_box_for_merge(self : Box) -> Box {
   let copy = new_box(self.task_id, self.agent_id)
   copy.template = self.template
   copy.slots = self.slots.copy()
@@ -1546,7 +1559,6 @@ fn Box::copy_box(self : Box) -> Box {
   }
   copy.now = self.now
   copy.clock = self.clock
-  copy.rebuild()
   copy
 }
 
@@ -3036,16 +3048,14 @@ pub fn Box::add_observations(
 
 ///|
 fn Box::artifact_by_hash(self : Box, content_hash : String) -> ArtifactState? {
-  for id in self.artifact_ids {
-    match self.artifacts.get(id) {
-      Some(value) =>
-        if value.content_hash == content_hash {
-          return Some(value)
-        }
-      None => ()
-    }
+  let candidates : Map[String, Bool] = Map([])
+  index_gather(self.artifact_hash_index, content_hash, candidates)
+  let key = best_storage_key(candidates, "")
+  if key == "" {
+    None
+  } else {
+    self.artifacts.get(key)
   }
-  None
 }
 
 ///|
@@ -3247,7 +3257,7 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if b.base is Some(_) {
     return Err(CompactedSource)
   }
-  let merged = a.copy_box()
+  let merged = a.copy_box_for_merge()
   let events_to_merge = if a.task_id != b.task_id {
     // 跨 taskId 合并：改写 b 事件里的 task kind 字段归 a
     b.events.map(fn(e) {

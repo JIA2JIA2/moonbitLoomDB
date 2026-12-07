@@ -1146,7 +1146,7 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   if b.base is Some(_) {
     return Err(CompactedSource)
   }
-  let merged = a.copy_box()
+  let merged = a.copy_box_for_merge()
   let events_to_merge = if a.task_id != b.task_id {
     b.events.map(fn(e) {
       // 只改 kind 里的 task 字段，event.id 不动

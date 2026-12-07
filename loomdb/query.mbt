@@ -715,46 +715,48 @@ fn render_blocked_line(reason : String) -> String {
 
 ///|
 pub fn ContextPack::render(self : ContextPack) -> String {
-  let mut output = "agent|" + self.agent_id + "\n"
-  output = output + "task|" + self.task_id + "\n"
-  output = output + "as_of|" + self.as_of + "\n"
-  output = output + "sort|" + self.sort + "\n"
-  output = output + "template|" + render_optional(self.template) + "\n"
-  output = output + "status|" + self.status + "\n"
-  output = output + "owner|" + render_optional(self.owner) + "\n"
-  output = output + "priority|" + render_optional(self.priority) + "\n"
+  // 先收集片段再一次性 join，避免 output = output + 的 O(n²) 累积分配。
+  let parts : Array[String] = []
+  parts.push("agent|" + self.agent_id + "\n")
+  parts.push("task|" + self.task_id + "\n")
+  parts.push("as_of|" + self.as_of + "\n")
+  parts.push("sort|" + self.sort + "\n")
+  parts.push("template|" + render_optional(self.template) + "\n")
+  parts.push("status|" + self.status + "\n")
+  parts.push("owner|" + render_optional(self.owner) + "\n")
+  parts.push("priority|" + render_optional(self.priority) + "\n")
   for slot in self.slots {
-    output = output + render_slot_line(slot)
+    parts.push(render_slot_line(slot))
   }
   for field in self.fields {
-    output = output + render_field_line(field)
+    parts.push(render_field_line(field))
   }
   for fact in self.facts {
-    output = output + render_fact_line(fact)
+    parts.push(render_fact_line(fact))
   }
   for dependency in self.dependencies {
-    output = output + render_dependency_line(dependency)
+    parts.push(render_dependency_line(dependency))
   }
   for decision in self.decisions {
-    output = output + render_decision_line(decision)
+    parts.push(render_decision_line(decision))
   }
   match self.current_decision {
-    Some(decision) => output = output + "current|" + decision.id + "\n"
+    Some(decision) => parts.push("current|" + decision.id + "\n")
     None => ()
   }
   for observation in self.observations {
-    output = output + render_observation_line(observation)
+    parts.push(render_observation_line(observation))
   }
   for artifact in self.artifacts {
-    output = output + render_artifact_line(artifact)
+    parts.push(render_artifact_line(artifact))
   }
   for policy in self.policies {
-    output = output + render_policy_line(policy)
+    parts.push(render_policy_line(policy))
   }
   for reason in self.blocked_reasons {
-    output = output + render_blocked_line(reason)
+    parts.push(render_blocked_line(reason))
   }
-  output
+  parts.join("")
 }
 
 ///|

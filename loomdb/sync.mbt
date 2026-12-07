@@ -280,7 +280,7 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
   let events_to_merge = if a.task_id != b.task_id {
     b.events.map(fn(e) { rewrite_event_for_task(e, "", a.task_id) })
   } else { b.events }
-  let merged = a.copy_box()
+  let merged = a.copy_box_for_merge()
   match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)
