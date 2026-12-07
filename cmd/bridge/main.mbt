@@ -746,13 +746,21 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     match @loomdb.merge_to_box(box, other) {
       Ok(merged) => {
         cache.set(task_id, merged)
-        Ok(
-          ok_response(cache_hit, [
+        // 无 compact 基座时 snapshot 与完整事件等价，省略以减半响应体积；
+        // 有基座时才必须返回 snapshot（基座状态无法由事件复原）。
+        let extra : Array[(String, @json.Json)] = if merged.has_base() {
+          [
             ("stateHash", jstr(merged.state_hash())),
             ("events", jstr(merged.export_events_jsonl())),
             ("snapshot", jstr(merged.export_text())),
-          ]),
-        )
+          ]
+        } else {
+          [
+            ("stateHash", jstr(merged.state_hash())),
+            ("events", jstr(merged.export_events_jsonl())),
+          ]
+        }
+        Ok(ok_response(cache_hit, extra))
       }
       Err(error) => Err(error)
     }

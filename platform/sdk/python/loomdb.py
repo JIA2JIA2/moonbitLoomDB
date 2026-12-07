@@ -296,6 +296,12 @@ class FileStore:
 
     def save_snapshot(self, task: str, snapshot: str | None) -> None:
         if snapshot is None:
+            # 无 compact 基座时 bridge 省略 snapshot；删除可能陈旧的旧文件，
+            # 避免 _data() 误用过期快照（后续回退到 events.jsonl）。
+            try:
+                self.snapshot_path(task).unlink()
+            except FileNotFoundError:
+                pass
             return
         self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
 

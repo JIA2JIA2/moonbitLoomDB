@@ -110,3 +110,16 @@ test "artifact hash index stays consistent across retract" {
   assert_eq(restored_context.artifacts.length(), 2)
   assert_eq(restored.state_hash(), before_hash)
 }
+
+///|
+/// has_base 在 compact 前后正确反映是否存在归约基座（bridge merge 响应据此
+/// 决定是否需要返回 snapshot）。
+test "has_base reflects compaction state" {
+  let box = expect(@loomdb.create_box("p2e-base", agent_id="agent:a"))
+  let _ = expect(box.set_task("p2e-base", "status", "done"))
+  let _ = expect(box.put_fact("repo", "k", "v"))
+  assert_false(box.has_base())
+  let report = expect(box.compact())
+  assert_true(report.removed > 0)
+  assert_true(box.has_base())
+}

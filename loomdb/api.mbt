@@ -599,6 +599,13 @@ pub fn Box::snapshot(self : Box) -> String {
 }
 
 ///|
+/// 是否存在 compact 基座。有基座时快照含不可由事件复原的归约状态，
+/// 必须持久化 snapshot；无基座时 snapshot 与完整事件等价，可省略以省传输。
+pub fn Box::has_base(self : Box) -> Bool {
+  self.base is Some(_)
+}
+
+///|
 pub fn import_box(data : String, agent_id : String) -> Result[Box, LoomError] {
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
