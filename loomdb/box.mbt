@@ -1336,8 +1336,9 @@ fn Box::rebuild(self : Box) -> Unit {
   self.rewrite_references()
   self.replayed_clock = max_clock
   self.replayed_count = current_count
-  // rebuild 完成后 state 全齐，预计算并缓存 state_hash
-  let _final_hash = self.state_hash()
+  // 不在此预计算 state_hash：rebuild 开头已 invalidate_caches 清空 state_hash_cache，
+  // 首次查询时惰性计算并缓存即可。多数读路径（context/why/timeline/health）不读 hash，
+  // 预计算会白白构建 canonical 大字符串 + sha256，拖慢冷启动。
 }
 
 ///|
