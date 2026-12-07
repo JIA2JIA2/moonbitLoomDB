@@ -5,7 +5,10 @@ fn action_depends_csv(depends : Array[String]) -> String {
     if index > 0 {
       output = output + ","
     }
-    output = output + depends[index]
+    output = output +
+      depends[index]
+      .replace_all(old="%", new="%25")
+      .replace_all(old=",", new="%2C")
   }
   output
 }

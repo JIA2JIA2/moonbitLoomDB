@@ -514,8 +514,11 @@ fn BoxBase::fork(
 fn action_depends(csv : String) -> Array[String] {
   let result : Array[String] = []
   for part in csv.split(",") {
-    let value = part.to_owned()
-    if !value.is_blank() {
+    if !part.is_blank() {
+      let value = part
+        .to_owned()
+        .replace_all(old="%2C", new=",")
+        .replace_all(old="%25", new="%")
       result.push(value)
     }
   }
