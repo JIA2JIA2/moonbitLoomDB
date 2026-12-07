@@ -142,26 +142,40 @@ class Bridge:
 
     def _prepare_request(
         self, payload: dict[str, Any], force_data: bool = False
-    ) -> tuple[str, str | None]:
-        """拆分 payload：返回 (payload_json_line, events_text_or_None)。
-        空 events 视为不需要 data；已知 task_id 在 bridge cache 里且非 reload → 不传 data。"""
+    ) -> tuple[str, list[str]]:
+        """拆分 payload：返回 (payload_json_line, data_segments)。
+
+        - 空 events 不传；已知 task 在 bridge cache 且非 reload → 不传 data
+        - otherData 作为独立 stdin 段传输，避免大字符串嵌入 JSON 行被二次转义
+        """
         payload = dict(payload)  # 不修改调用方入参（回退 one-shot 时仍需原始 data）
         task_id = payload.get("taskId", "")
         reload_flag = bool(payload.get("reload"))
+        segments: list[str] = []
+
         data = payload.pop("data", None)
         has_events = bool(data and data.strip())  # 空字符串也视为无 data
         send_data = (
             force_data
             or reload_flag
-            or (has_events and task_id not in self._cache_tasks)
-            or (task_id not in self._cache_tasks)  # 第一次 call：必须让 bridge import（即使空 events）
+            or (task_id not in self._cache_tasks)  # 首次 call / cache miss：必须传
         )
-        # 但如果 send_data=True 但 has_events=False（空 events），也不传——bridge 空 events 会触发 BridgeRestarted
-        # 第一次 call + 空 events 是 create 场景 → bridge 调 create_box 不需要 events
         send_data = send_data and has_events
         if send_data:
             payload["data"] = self.DATA_VIA_STDIN
-        return json.dumps(payload, separators=(",", ":")), (data if send_data else None)
+            segments.append(data)
+
+        other = payload.pop("otherData", None)
+        if other and other.strip():
+            payload["otherData"] = self.DATA_VIA_STDIN
+            segments.append(other)
+
+        return json.dumps(payload, separators=(",", ":")), segments
+
+    @staticmethod
+    def _encode_segments(segments: list[str]) -> str:
+        """把各数据段编码为 request 行之后的 stdin 负载（每段以独立 __END__ 结束）。"""
+        return "".join(seg + "\n__END__\n" for seg in segments)
 
     def _call_persistent(
         self, payload: dict[str, Any], force_data: bool = False
@@ -170,11 +184,11 @@ class Bridge:
             self._ensure_running()
             assert self._proc is not None
             assert self._proc.stdin is not None and self._proc.stdout is not None
-            request, events = self._prepare_request(payload, force_data)
-            if events is not None:
-                self._proc.stdin.write(request + "\n" + events + "\n__END__\n")
-            else:
-                self._proc.stdin.write(request + "\n")
+            request, segments = self._prepare_request(payload, force_data)
+            body = request + "\n"
+            if segments:
+                body += self._encode_segments(segments)
+            self._proc.stdin.write(body)
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
             if not line:
@@ -189,8 +203,8 @@ class Bridge:
         return result
 
     def _call_one_shot(self, payload: dict[str, Any]) -> dict[str, Any]:
-        request, events = self._prepare_request(payload)
-        input_text = (events + "\n__END__\n") if events is not None else None
+        request, segments = self._prepare_request(payload)
+        input_text = self._encode_segments(segments) if segments else None
         proc = subprocess.run(
             [str(self.path), request],
             input=input_text,

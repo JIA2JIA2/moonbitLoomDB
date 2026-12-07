@@ -2,18 +2,17 @@
 const DATA_VIA_STDIN : String = "@@stdin"
 
 ///|
-/// 从 stdin 读取 events JSONL，直到遇到独立一行 "__END__"。
-/// 返回拼接好的 events 字符串（不含 "__END__" 分隔行）。
-/// 若 EOF 提前结束则返回已读部分（兼容纯 EOF 无分隔符场景）。
+/// 从 stdin 读取一段数据（events JSONL 或 otherData 快照），直到独立一行
+/// "__END__"。只剥离行尾换行，保留行内容（otherData 的字段值可能含首尾空格）。
 async fn read_events_from_stdin() -> String {
   let lines : Array[String] = []
   while true {
     let maybe_line = @stdio.stdin.text.read_until("\n")
     match maybe_line {
       Some(line) => {
-        let trimmed = line.trim_end(chars="\r").trim().to_owned()
-        if trimmed == "__END__" { break }
-        lines.push(trimmed)
+        let body = line.trim_end(chars="\r\n").to_owned()
+        if body == "__END__" { break }
+        lines.push(body)
       }
       None => break
     }
@@ -22,27 +21,44 @@ async fn read_events_from_stdin() -> String {
 }
 
 ///|
-/// 解析 payload JSON，若 data == "@@stdin" 则从 stdin 拉 events 并替换 data 字段。
-/// 返回可用的 input（data 字段已替换为真实 events JSONL）。
+/// 解析 payload JSON：data / otherData 为 "@@stdin" 时按发送顺序从 stdin 拉取
+/// 对应数据段并替换。约定 data 段在前、otherData 段在后（与 SDK 写入顺序一致）。
 async fn resolve_payload(input : @json.Json) -> @json.Json {
   let data = field_string(input, "data")
-  if data == DATA_VIA_STDIN {
-    let events = read_events_from_stdin()
-    // 重建 JSON：把 data 字段换成真实 events
-    let map : Map[String, @json.Json] = Map([])
-    match input {
-      Object(fields) => {
-        for (k, v) in fields {
-          let v2 = if k == "data" { jstr(events) } else { v }
-          map.set(k, v2)
-        }
-      }
-      _ => ()
-    }
-    @json.Json::object(map)
-  } else {
-    input
+  let other_data = field_string(input, "otherData")
+  let data_via_stdin = data == DATA_VIA_STDIN
+  let other_via_stdin = other_data == DATA_VIA_STDIN
+  if !data_via_stdin && !other_via_stdin {
+    return input
   }
+  let resolved_data = if data_via_stdin {
+    read_events_from_stdin()
+  } else {
+    data
+  }
+  let resolved_other = if other_via_stdin {
+    read_events_from_stdin()
+  } else {
+    other_data
+  }
+  // 重建 JSON：把 data / otherData 字段换成真实数据
+  let map : Map[String, @json.Json] = Map([])
+  match input {
+    Object(fields) => {
+      for (k, v) in fields {
+        let replaced = if k == "data" && data_via_stdin {
+          jstr(resolved_data)
+        } else if k == "otherData" && other_via_stdin {
+          jstr(resolved_other)
+        } else {
+          v
+        }
+        map.set(k, replaced)
+      }
+    }
+    _ => ()
+  }
+  @json.Json::object(map)
 }
 
 ///|
