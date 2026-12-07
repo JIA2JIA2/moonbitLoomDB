@@ -1326,6 +1326,9 @@ fn Box::rebuild(self : Box) -> Unit {
     }
   }
 
+  // 将按 compare_event 排好序的事件写回 self.events：后续 export / sorted_events
+  // 直接走 O(n) 已排序快速路径，避免对同一批事件再次全量排序。
+  self.events = sorted_for_check
   self.normalize_observation_ids()
   self.decision_ids.sort_by(compare_storage_key)
   self.artifact_ids.sort_by(compare_storage_key)
