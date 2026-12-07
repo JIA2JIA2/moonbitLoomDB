@@ -153,6 +153,7 @@ pub fn Box::verify_events(self : Box, events : Array[Event]) -> IntegrityReport 
   }
   let positions : Map[String, Int32] = Map([])
   let by_id : Map[String, Event] = Map([])
+  let dropped_int = dropped.to_int()
   for index in 0..<ordered.length() {
     positions.set(ordered[index].id, dropped + index + 1)
     by_id.set(ordered[index].id, ordered[index])
@@ -162,6 +163,10 @@ pub fn Box::verify_events(self : Box, events : Array[Event]) -> IntegrityReport 
   for index in 0..<lines.length() {
     let line = lines[index].trim()
     if line.is_empty() {
+      continue
+    }
+    // 前缀事件已 compact 进 base，无法再逐条校验（其哈希不可得），跳过而非判篡改。
+    if index + 1 <= dropped_int {
       continue
     }
     let parts = Array::from_iter(line.split("|"))
