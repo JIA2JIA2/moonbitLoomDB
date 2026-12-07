@@ -169,6 +169,18 @@ fn valid_agent_id(agent : String) -> Bool {
 }
 
 ///|
+/// 是否含内部保留分隔符 U+001F（用于 subject/predicate/field/scope/key 复合键拼接）。
+/// 含该字符会导致复合键碰撞或导出分片错位，写入时应拒绝。
+fn contains_unit_separator(value : String) -> Bool {
+  for ch in value {
+    if ch.to_int() == 0x1F {
+      return true
+    }
+  }
+  false
+}
+
+///|
 fn new_box(task_id : String, agent_id : String) -> Box {
   {
     task_id,
@@ -1522,6 +1534,9 @@ pub fn Box::put_fact(
   if object.is_blank() {
     return Err(EmptyObject)
   }
+  if contains_unit_separator(subject) || contains_unit_separator(predicate) {
+    return Err(InvalidKey)
+  }
   let from = match valid_from {
     Some(value) =>
       if value.is_blank() {
@@ -1758,6 +1773,9 @@ pub fn Box::set_task(
   }
   if field.is_blank() {
     return Err(EmptyField)
+  }
+  if contains_unit_separator(field) {
+    return Err(InvalidKey)
   }
   if value.is_blank() {
     return Err(EmptyValue)
@@ -2895,6 +2913,9 @@ pub fn Box::set_policy(
   }
   if value.is_blank() {
     return Err(EmptyPolicyValue)
+  }
+  if contains_unit_separator(key) || contains_unit_separator(effective_scope) {
+    return Err(InvalidKey)
   }
   Ok(self.append(PolicySet(effective_scope, key, value, enabled)))
 }

@@ -48,6 +48,9 @@ pub fn Box::set_field_visibility(
   if field.is_blank() {
     return Err(EmptyField)
   }
+  if contains_unit_separator(field) {
+    return Err(InvalidKey)
+  }
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
   }
@@ -78,6 +81,9 @@ pub fn Box::set_sensitive(
   }
   if field.is_blank() {
     return Err(EmptyField)
+  }
+  if contains_unit_separator(field) {
+    return Err(InvalidKey)
   }
   Ok(
     self.append(
