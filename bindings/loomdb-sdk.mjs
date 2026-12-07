@@ -70,6 +70,9 @@ class FileStore {
   }
 
   taskDir(task) {
+    if (!task || task === "." || task === "..") {
+      throw new LoomError("E_INVALID_ARGUMENT", `invalid task name: ${task}`);
+    }
     return join(this.root, quoteTask(task));
   }
 
@@ -456,13 +459,13 @@ export class LoomBox {
   }
 
   merge(other) {
-    if (other.task !== this.task) throw new LoomError("E_TASK_MISMATCH");
     const result = this.bridge.call({
       op: "merge",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
       otherData: other._data(),
+      otherTaskId: other.task,
     });
     this.store.saveEvents(this.task, result.events);
     this.store.saveSnapshot(this.task, result.snapshot);

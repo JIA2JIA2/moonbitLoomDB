@@ -216,6 +216,8 @@ class FileStore:
         self.root = Path(root) if root is not None else default_root()
 
     def task_dir(self, task: str) -> Path:
+        if not task or task in (".", ".."):
+            raise LoomError("E_INVALID_ARGUMENT", f"invalid task name: {task}")
         return self.root / urllib.parse.quote(task, safe="")
 
     def events_path(self, task: str) -> Path:
