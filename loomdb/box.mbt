@@ -3012,6 +3012,9 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if a.base is Some(_) {
+    return Err(CompactedSource)
+  }
   if b.base is Some(_) {
     return Err(CompactedSource)
   }

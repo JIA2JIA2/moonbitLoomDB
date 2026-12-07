@@ -1132,6 +1132,9 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
+  if a.base is Some(_) {
+    return Err(CompactedSource)
+  }
   if b.base is Some(_) {
     return Err(CompactedSource)
   }
