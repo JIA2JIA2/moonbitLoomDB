@@ -878,6 +878,137 @@ pub fn Box::why_for(
 }
 
 ///|
+fn explanation_step_key(step : ExplanationStep) -> String {
+  step.kind + "\u{1f}" + step.id
+}
+
+///|
+fn push_explanation_step(
+  chain : Array[ExplanationStep],
+  seen : Map[String, Bool],
+  step : ExplanationStep,
+) -> Unit {
+  let key = explanation_step_key(step)
+  if !seen.contains(key) {
+    seen.set(key, true)
+    chain.push(step)
+  }
+}
+
+///|
+fn decision_explanation_step(decision : DecisionState) -> ExplanationStep {
+  let rationale = decision_rationale(decision)
+  let mut text = match rationale {
+    Some(value) =>
+      decision.question + " -> " + decision.choice + " (reason: " + value + ")"
+    None => decision.question + " -> " + decision.choice
+  }
+  if !decision.depends_on.is_empty() {
+    text = text + " (depends on: "
+    for index in 0..<decision.depends_on.length() {
+      if index > 0 {
+        text = text + ", "
+      }
+      text = text + decision.depends_on[index]
+    }
+    text = text + ")"
+  }
+  { kind: "decision", id: decision.id, text, rationale, }
+}
+
+///|
+/// 从目标决策出发，沿 depends_on 反向收集因果子图：决策本身、直接依赖边及
+/// 依赖实体；对决策型依赖递归展开，visited 防止环导致重复/无限递归。
+fn Box::append_decision_causality(
+  self : Box,
+  decision_id : String,
+  chain : Array[ExplanationStep],
+  seen : Map[String, Bool],
+  visited : Map[String, Bool],
+) -> Unit {
+  if visited.contains(decision_id) {
+    return
+  }
+  visited.set(decision_id, true)
+  match self.decision_by_id(decision_id) {
+    Some(decision) => {
+      push_explanation_step(chain, seen, decision_explanation_step(decision))
+      for dependency in decision.depends_on {
+        push_explanation_step(chain, seen, {
+          kind: "dependency",
+          id: dependency,
+          text: decision.id + " -> " + dependency,
+          rationale: None,
+        })
+        push_explanation_step(chain, seen, self.dependency_step(dependency))
+        if self.decision_by_id(dependency) is Some(_) {
+          self.append_decision_causality(dependency, chain, seen, visited)
+        }
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+/// 沿决策的 supersedes 链补充旧决策，让因果子图保留历史依据。
+fn Box::append_superseded_causality(
+  self : Box,
+  decision : DecisionView,
+  chain : Array[ExplanationStep],
+  seen : Map[String, Bool],
+  visited : Map[String, Bool],
+) -> Unit {
+  let mut cursor = decision.id
+  let mut previous = decision.supersedes
+  let mut done = false
+  while !done {
+    match previous {
+      Some(previous_id) =>
+        if visited.contains(previous_id) {
+          done = true
+        } else {
+          match self.decision_by_id(previous_id) {
+            Some(old) => {
+              push_explanation_step(chain, seen, {
+                kind: "supersedes",
+                id: previous_id,
+                text: cursor +
+                " supersedes " +
+                previous_id +
+                " (" +
+                old.question +
+                " -> " +
+                old.choice +
+                ")",
+                rationale: decision_rationale(old),
+              })
+              self.append_decision_causality(
+                previous_id, chain, seen, visited,
+              )
+              cursor = old.id
+              previous = old.supersedes
+            }
+            None => {
+              push_explanation_step(chain, seen, {
+                kind: "missing",
+                id: previous_id,
+                text: "missing superseded decision: " + previous_id,
+                rationale: None,
+              })
+              done = true
+            }
+          }
+        }
+      None => done = true
+    }
+  }
+}
+
+///|
+/// 从目标字段的当前写入出发构建因果子图，而不是罗列全部决策与观测：
+/// status=blocked 时纳入当前决策（explains）、其依赖闭包、supersedes 历史，
+/// 以及导致阻塞的失败观测（blocks）；其它字段只给出最终写入事件。
 pub fn Box::why(
   self : Box,
   task_id : String,
@@ -891,59 +1022,53 @@ pub fn Box::why(
     None => return Err(FieldNotFound)
   }
   let chain : Array[ExplanationStep] = []
-  for id in self.decision_ids {
-    match self.decisions.get(id) {
+  let seen : Map[String, Bool] = Map([])
+  let visited : Map[String, Bool] = Map([])
+  if field == "status" && state.value == "blocked" {
+    match self.current_decision() {
       Some(decision) => {
-        let rationale = if decision.rationale.is_blank() {
-          None
-        } else {
-          Some(decision.rationale)
-        }
-        let mut text = match rationale {
-          Some(value) =>
-            decision.question +
-            " -> " +
-            decision.choice +
-            " (reason: " +
-            value +
-            ")"
-          None => decision.question + " -> " + decision.choice
-        }
-        if !decision.depends_on.is_empty() {
-          text = text + " (depends on: "
-          for index in 0..<decision.depends_on.length() {
-            if index > 0 {
-              text = text + ", "
-            }
-            text = text + decision.depends_on[index]
+        self.append_decision_causality(
+          decision.id, chain, seen, visited,
+        )
+        self.append_superseded_causality(
+          decision, chain, seen, visited,
+        )
+        for id in self.observation_ids {
+          match self.observations.get(id) {
+            Some(observation) =>
+              if observation.task_id == task_id &&
+                failed_status(observation.status) {
+                push_explanation_step(chain, seen, {
+                  kind: "observation",
+                  id: observation.id,
+                  text: observation_text(
+                    observation.summary, observation.output_ref,
+                  ),
+                  rationale: None,
+                })
+              }
+            None => ()
           }
-          text = text + ")"
-        }
-        chain.push({ kind: "decision", id: decision.id, text, rationale, })
-        for dependency in decision.depends_on {
-          chain.push({
-            kind: "dependency",
-            id: dependency,
-            text: decision.id + " -> " + dependency,
-            rationale: None,
-          })
         }
       }
-      None => ()
-    }
-  }
-  for id in self.observation_ids {
-    match self.observations.get(id) {
-      Some(observation) =>
-        if observation.task_id == task_id {
-          chain.push({
-            kind: "observation",
-            id: observation.id,
-            text: observation_text(observation.summary, observation.output_ref),
-            rationale: None,
-          })
+      None =>
+        // 没有决策可追溯时，列出全部任务观测作为候选证据（旧行为回退）。
+        for id in self.observation_ids {
+          match self.observations.get(id) {
+            Some(observation) =>
+              if observation.task_id == task_id {
+                push_explanation_step(chain, seen, {
+                  kind: "observation",
+                  id: observation.id,
+                  text: observation_text(
+                    observation.summary, observation.output_ref,
+                  ),
+                  rationale: None,
+                })
+              }
+            None => ()
+          }
         }
-      None => ()
     }
   }
   match self.find_event(state.event_id) {
