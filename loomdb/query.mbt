@@ -832,6 +832,22 @@ pub fn Box::why_fact(
 }
 
 ///|
+///|
+/// 按 agent 的 why：字段对该 agent 不可见或被标记敏感时拒绝（FieldNotFound），
+/// 避免经解释链接口泄露受限字段原值。
+pub fn Box::why_for(
+  self : Box,
+  agent_id : String,
+  task_id : String,
+  field : String,
+) -> Result[Explanation, LoomError] {
+  if !self.is_field_visible(field, agent_id) || self.is_sensitive_field(field) {
+    return Err(FieldNotFound)
+  }
+  self.why(task_id, field)
+}
+
+///|
 pub fn Box::why(
   self : Box,
   task_id : String,

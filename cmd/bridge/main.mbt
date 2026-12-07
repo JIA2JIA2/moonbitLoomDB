@@ -611,6 +611,11 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       if !box.can_write(agent_id) {
         return Err(@loomdb.PermissionDenied)
       }
+    } else if op == "audit" {
+      // 审计导出含原始值，作为特权视图要求写权限。
+      if !box.can_write(agent_id) {
+        return Err(@loomdb.PermissionDenied)
+      }
     } else if !box.can_read(agent_id) {
       return Err(@loomdb.PermissionDenied)
     }
@@ -654,7 +659,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     }
   } else if op == "why" {
     let field = field_string(input, "field")
-    match box.why(task_id, field) {
+    match box.why_for(agent_id, task_id, field) {
       Ok(explanation) =>
         Ok(ok_response(cache_hit, [("why", explanation_json(explanation))]))
       Err(@loomdb.FieldNotFound) => {
