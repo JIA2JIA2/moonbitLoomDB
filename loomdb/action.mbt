@@ -68,6 +68,7 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
       depends_on: [],
       requires_approval: false,
       retry_plan: [],
+      storage_key: "",
     })
     let suggest = match self.policy_for(task_id, "action") {
       Some(policy) => policy.enabled && policy.value == "suggest_fix_on_failure"
@@ -90,6 +91,7 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
         depends_on: [],
         requires_approval: false,
         retry_plan: [],
+      storage_key: "",
       })
     }
   } else if status == "open" {
@@ -108,6 +110,7 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
       depends_on: [],
       requires_approval: false,
       retry_plan: [],
+      storage_key: "",
     })
   }
   actions
@@ -165,6 +168,7 @@ fn Box::persisted_action_views(
           depends_on: state.depends_on.copy(),
           requires_approval: state.requires_approval,
           retry_plan: action_retry_plan(state),
+          storage_key: id,
         }))
       }
       None => ()
@@ -442,6 +446,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let first_storage = first_event.id
   let first_id = match first_event.kind {
     ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
     _ => return Err(InvalidEvent)
@@ -457,6 +462,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let second_storage = second_event.id
   let second_id = match second_event.kind {
     ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
     _ => return Err(InvalidEvent)
@@ -472,6 +478,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
     Ok(value) => value
     Err(error) => return Err(error)
   }
+  let third_storage = third_event.id
   let third_id = match third_event.kind {
     ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
     _ => return Err(InvalidEvent)
@@ -497,6 +504,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
       priority: "P0",
       status: "pending",
       depends_on: [],
+      storage_key: first_storage,
     },
     {
       action_id: second_display,
@@ -504,6 +512,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
       priority: "P0",
       status: "blocked",
       depends_on: [first_display],
+      storage_key: second_storage,
     },
     {
       action_id: third_display,
@@ -511,6 +520,7 @@ pub fn Box::plan(self : Box, goal : String) -> Result[PlanView, LoomError] {
       priority: "P0",
       status: "blocked",
       depends_on: [second_display],
+      storage_key: third_storage,
     },
   ]
   Ok({ id: plan_id, goal, nodes, })

@@ -403,6 +403,7 @@ pub(all) struct Action {
   depends_on : Array[String]
   requires_approval : Bool
   retry_plan : Array[String]
+  storage_key : String
 }
 
 ///|
@@ -412,6 +413,7 @@ pub(all) struct PlanNode {
   priority : String
   status : String
   depends_on : Array[String]
+  storage_key : String
 }
 
 ///|
