@@ -332,6 +332,16 @@ export class LoomBox {
     return this._apply([{ op: "set_permission", agent, access }]);
   }
 
+  sensitive(field, sensitive = true) {
+    return this._apply([{ op: "set_sensitive", field, sensitive: !!sensitive }]);
+  }
+
+  visibility(field, agent, visible = true) {
+    return this._apply([
+      { op: "set_field_visibility", field, agent, visible: !!visible },
+    ]);
+  }
+
   context(options = {}) {
     const payload = {
       op: "context",

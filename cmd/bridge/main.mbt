@@ -341,6 +341,16 @@ fn apply_ops(
         Ok(_) => ()
         Err(error) => return Err(error)
       }
+    } else if op == "set_field_visibility" {
+      match
+        box.set_field_visibility(
+          field_string(item, "field"),
+          field_string(item, "agent"),
+          field_bool(item, "visible"),
+        ) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
     } else if op == "retract_observation" {
       match
         box.retract_observation(field_string(item, "observationId")) {

@@ -525,6 +525,14 @@ class LoomBox:
     def permission(self, agent: str, access: str) -> dict[str, Any]:
         return self._apply([{"op": "set_permission", "agent": agent, "access": access}])
 
+    def sensitive(self, field: str, sensitive: bool = True) -> dict[str, Any]:
+        return self._apply([{"op": "set_sensitive", "field": field, "sensitive": bool(sensitive)}])
+
+    def visibility(self, field: str, agent: str, visible: bool = True) -> dict[str, Any]:
+        return self._apply(
+            [{"op": "set_field_visibility", "field": field, "agent": agent, "visible": bool(visible)}]
+        )
+
     def context(
         self,
         agent: str | None = None,
