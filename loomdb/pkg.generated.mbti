@@ -120,6 +120,7 @@ pub struct Box {
   mut replayed_clock : Int32
   mut replayed_count : Int32
   mut canonical_cache : String?
+  mut reference_index_cache : ReferenceIndex?
 }
 pub fn Box::actions(Self) -> Array[Action]
 pub fn Box::add_action(Self, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
@@ -572,6 +573,8 @@ pub(all) struct QueryOptions {
   limit : Int32?
   cursor : String?
 }
+
+type ReferenceIndex
 
 pub(all) struct RuleHit {
   rule : String

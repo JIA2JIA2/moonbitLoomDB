@@ -135,6 +135,8 @@ pub struct Box {
   mut replayed_count : Int32
   /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
   mut canonical_cache : String?
+  /// 引用索引缓存：dependencies()/dependency_views()/dangling 复用，状态变更时清空。
+  mut reference_index_cache : ReferenceIndex?
 }
 
 ///|
@@ -202,6 +204,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     replayed_clock: 0,
     replayed_count: 0,
     canonical_cache: None,
+    reference_index_cache: None,
   }
 }
 
@@ -1090,6 +1093,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.cache_version = self.cache_version + 1
   self.state_hash_cache = None
   self.canonical_cache = None
+  self.reference_index_cache = None
 }
 
 ///|
@@ -1112,6 +1116,7 @@ fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
   // state_hash + canonical 增量更新失效
   self.state_hash_cache = None
   self.canonical_cache = None
+  self.reference_index_cache = None
   // event_index_cache: O(1) push 到有序数组（append 事件 Lamport 必然最大）
   match self.event_index_cache {
     Some((ordered, positions, dropped)) => {
@@ -2405,7 +2410,7 @@ fn Box::rewrite_references(self : Box) -> Unit {
 ///|
 /// 各实体类型的编号候选索引：把外部引用编号解析为“当前存在的展示编号”。
 /// rewrite_references 与对外 dependencies()/dependency_views 复用同一构建逻辑。
-priv struct ReferenceIndex {
+struct ReferenceIndex {
   observation_candidates : Map[String, Array[String]]
   observation_display : Map[String, String]
   decision_candidates : Map[String, Array[String]]
@@ -2417,7 +2422,20 @@ priv struct ReferenceIndex {
 }
 
 ///|
+/// 引用索引带缓存：命中返回已构建结果；状态变更（append/rebuild/invalidate）时清空。
 fn Box::build_reference_index(self : Box) -> ReferenceIndex {
+  match self.reference_index_cache {
+    Some(idx) => idx
+    None => {
+      let idx = self.compute_reference_index()
+      self.reference_index_cache = Some(idx)
+      idx
+    }
+  }
+}
+
+///|
+fn Box::compute_reference_index(self : Box) -> ReferenceIndex {
   let observation_candidates : Map[String, Array[String]] = Map([])
   let observation_display : Map[String, String] = Map([])
   let decision_candidates : Map[String, Array[String]] = Map([])
