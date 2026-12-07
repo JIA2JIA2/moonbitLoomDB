@@ -693,6 +693,10 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
         ("snapshot", jstr(box.export_text())),
       ]),
     )
+  } else if op == "state_hash" {
+    // 轻量只读 op：调用方只要 stateHash 时避免导出整份 events/snapshot。
+    // box.state_hash() 命中缓存后为 O(1)，无需全量序列化。
+    Ok(ok_response(cache_hit, [("stateHash", jstr(box.state_hash()))]))
   } else if op == "context" {
     let as_of = field_optional(input, "asOf")
     let view = field_optional(input, "view")

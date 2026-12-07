@@ -454,7 +454,7 @@ class LoomBox:
 
     def state_hash(self) -> str:
         result = self.bridge.call(
-            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
+            {"op": "state_hash", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )
         return result["stateHash"]
 
