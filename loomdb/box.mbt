@@ -2983,19 +2983,27 @@ fn Box::merge_events(
       return Err(InvalidEvent)
     }
   }
-  let known : Map[String, Unit] = Map([])
+  // 以 event.id 去重；同 id 且内容一致视为重复（幂等），
+  // 同 id 但内容不同视为冲突（否则会静默丢失不同来源的事件），返回错误。
+  let known : Map[String, Event] = Map([])
   for event in self.events {
-    known.set(event.id, ())
+    known.set(event.id, event)
   }
   let mut added = 0
   let mut duplicates = 0
   for event in incoming {
-    if known.contains(event.id) {
-      duplicates = duplicates + 1
-    } else {
-      known.set(event.id, ())
-      self.events.push(event)
-      added = added + 1
+    match known.get(event.id) {
+      Some(existing) =>
+        if encode_event(existing) != encode_event(event) {
+          return Err(InvalidEvent)
+        } else {
+          duplicates = duplicates + 1
+        }
+      None => {
+        known.set(event.id, event)
+        self.events.push(event)
+        added = added + 1
+      }
     }
   }
   for event in incoming {
