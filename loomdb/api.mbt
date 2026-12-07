@@ -294,17 +294,20 @@ fn Box::export_base_text(self : Box) -> String {
     Some(value) => value
     None => return ""
   }
-  let mut output = "base|" +
+  let parts : Array[String] = []
+  parts.push(
+    "base|" +
     base.events_dropped.to_string() +
     "|" +
     base.clock.to_string() +
     "|" +
     escape_field(base.last_event_id) +
-    "\n"
+    "\n",
+  )
   for key in sorted_keys(base.facts) {
     match base.facts.get(key) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bfact|" +
           escape_field(key) +
           "|" +
@@ -333,19 +336,21 @@ fn Box::export_base_text(self : Box) -> String {
             Some(score) => score.to_string()
             None => ""
           }) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   for dependency in sorted_keys(base.dependencies) {
     match base.dependencies.get(dependency) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bdep|" +
           escape_field(dependency) +
           "|" +
           escape_field(value.event_id) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
@@ -355,7 +360,7 @@ fn Box::export_base_text(self : Box) -> String {
         for field in sorted_keys(fields) {
           match fields.get(field) {
             Some(value) =>
-              output = output +
+              parts.push(
                 "bfield|" +
                 escape_field(task_id) +
                 "|" +
@@ -364,7 +369,8 @@ fn Box::export_base_text(self : Box) -> String {
                 escape_field(value.value) +
                 "|" +
                 escape_field(value.event_id) +
-                "\n"
+                "\n",
+              )
             None => ()
           }
         }
@@ -382,7 +388,7 @@ fn Box::export_base_text(self : Box) -> String {
           Some(text) => escape_field(text)
           None => ""
         }
-        output = output +
+        parts.push(
           "bdecision2|" +
           escape_field(id) +
           "|" +
@@ -397,14 +403,16 @@ fn Box::export_base_text(self : Box) -> String {
           supersedes +
           "|" +
           superseded_by +
-          "\n"
+          "\n",
+        )
         for dependency in value.depends_on {
-          output = output +
+          parts.push(
             "bdepend2|" +
             escape_field(id) +
             "|" +
             escape_field(dependency) +
-            "\n"
+            "\n",
+          )
         }
       }
       None => ()
@@ -431,7 +439,7 @@ fn Box::export_base_text(self : Box) -> String {
           Some(output_ref) => line = line + "|" + escape_field(output_ref)
           None => ()
         }
-        output = output + line + "\n"
+        parts.push(line + "\n")
       }
       None => ()
     }
@@ -439,7 +447,7 @@ fn Box::export_base_text(self : Box) -> String {
   for id in base.artifact_ids {
     match base.artifacts.get(id) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bartifact2|" +
           escape_field(id) +
           "|" +
@@ -450,14 +458,15 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.uri) +
           "|" +
           escape_field(value.content_hash) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   for storage_key in sorted_keys(base.policies) {
     match base.policies.get(storage_key) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bpolicy|" +
           escape_field(value.scope) +
           "|" +
@@ -466,14 +475,15 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.value) +
           "|" +
           (if value.enabled { "1" } else { "0" }) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   for id in sorted_keys(base.actions) {
     match base.actions.get(id) {
       Some(value) =>
-        output = output +
+        parts.push(
           "baction2|" +
           escape_field(id) +
           "|" +
@@ -500,47 +510,47 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.observation_id) +
           "|" +
           escape_field(value.plan_id) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   for field in sorted_keys(base.merge_strategies) {
     match base.merge_strategies.get(field) {
       Some(value) =>
-        output = output +
-          "bmstrategy|" +
-          escape_field(field) +
-          "|" +
-          escape_field(value) +
-          "\n"
+        parts.push(
+          "bmstrategy|" + escape_field(field) + "|" + escape_field(value) + "\n",
+        )
       None => ()
     }
   }
   for agent in sorted_keys(base.permissions) {
     match base.permissions.get(agent) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bsecurity|permission|" +
           escape_field(agent) +
           "||" +
           escape_field(value) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   for key in sorted_keys(base.field_visibility) {
-    let parts = Array::from_iter(key.split("\u{1f}"))
-    if parts.length() == 2 {
+    let parts_key = Array::from_iter(key.split("\u{1f}"))
+    if parts_key.length() == 2 {
       match base.field_visibility.get(key) {
         Some(value) =>
-          output = output +
+          parts.push(
             "bsecurity|visibility|" +
-            escape_field(parts[0].to_owned()) +
+            escape_field(parts_key[0].to_owned()) +
             "|" +
-            escape_field(parts[1].to_owned()) +
+            escape_field(parts_key[1].to_owned()) +
             "|" +
             (if value { "1" } else { "0" }) +
-            "\n"
+            "\n",
+          )
         None => ()
       }
     }
@@ -548,36 +558,39 @@ fn Box::export_base_text(self : Box) -> String {
   for field in sorted_keys(base.sensitive_fields) {
     match base.sensitive_fields.get(field) {
       Some(value) =>
-        output = output +
+        parts.push(
           "bsecurity|sensitive|" +
           escape_field(field) +
           "||" +
           (if value { "1" } else { "0" }) +
-          "\n"
+          "\n",
+        )
       None => ()
     }
   }
   match base.integrity_ledger {
     Some(ledger) =>
-      output = output + "bsecurity|seal|||" + escape_field(ledger) + "\n"
+      parts.push("bsecurity|seal|||" + escape_field(ledger) + "\n")
     None => ()
   }
-  output
+  parts.join("")
 }
 
 ///|
 pub fn Box::export_text(self : Box) -> String {
   let ordered = sorted_events(self.events)
-  let mut output = "LOOMDB1\ntask|" + escape_field(self.task_id) + "\n"
+  let parts : Array[String] = []
+  parts.push("LOOMDB1\n")
+  parts.push("task|" + escape_field(self.task_id) + "\n")
   match self.template {
-    Some(name) => output = output + "template|" + escape_field(name) + "\n"
+    Some(name) => parts.push("template|" + escape_field(name) + "\n")
     None => ()
   }
-  output = output + self.export_base_text()
+  parts.push(self.export_base_text())
   for event in ordered {
-    output = output + "event|" + encode_event(event) + "\n"
+    parts.push("event|" + encode_event(event) + "\n")
   }
-  output
+  parts.join("")
 }
 
 ///|

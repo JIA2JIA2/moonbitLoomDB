@@ -300,16 +300,14 @@ pub fn verify_event(event : Event, signature : String, secret : String) -> Bool 
 ///|
 pub fn pack_events(events : Array[Event]) -> EventPack {
   let ordered = sorted_events(events)
-  let mut content = ""
-  let mut original = ""
-  for index in 0..<ordered.length() {
-    if index > 0 {
-      content = content + "\n"
-      original = original + "\n"
-    }
-    content = content + encode_event(ordered[index])
-    original = original + event_json(ordered[index])
+  let content_parts : Array[String] = []
+  let original_parts : Array[String] = []
+  for event in ordered {
+    content_parts.push(encode_event(event))
+    original_parts.push(event_json(event))
   }
+  let content = content_parts.join("\n")
+  let original = original_parts.join("\n")
   {
     content,
     hash: "sha256:" + sha256_hex(content),

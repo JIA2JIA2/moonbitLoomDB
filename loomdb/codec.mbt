@@ -668,26 +668,28 @@ fn hex_digit(value : Int32) -> Char {
 
 ///|
 fn json_escape(value : String) -> String {
-  let mut output = ""
+  // 收集片段后一次 join，避免逐字符 output = output + 的 O(len²) 复制。
+  let parts : Array[String] = []
   for char in value {
     match char {
-      '"' => output = output + "\\\""
-      '\\' => output = output + "\\\\"
-      '\n' => output = output + "\\n"
-      '\r' => output = output + "\\r"
-      '\t' => output = output + "\\t"
+      '"' => parts.push("\\\"")
+      '\\' => parts.push("\\\\")
+      '\n' => parts.push("\\n")
+      '\r' => parts.push("\\r")
+      '\t' => parts.push("\\t")
       _ =>
         if char.to_int() < 0x20 {
-          output = output +
+          parts.push(
             "\\u00" +
             hex_digit(char.to_int() >> 4).to_string() +
-            hex_digit(char.to_int() & 0xF).to_string()
+            hex_digit(char.to_int() & 0xF).to_string(),
+          )
         } else {
-          output = output + char.to_string()
+          parts.push(char.to_string())
         }
     }
   }
-  output
+  parts.join("")
 }
 
 ///|
