@@ -573,8 +573,6 @@ pub(all) struct QueryOptions {
   cursor : String?
 }
 
-type ReferenceIndex
-
 pub(all) struct RuleHit {
   rule : String
   matched : Bool

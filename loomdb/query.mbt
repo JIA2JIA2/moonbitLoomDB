@@ -159,6 +159,9 @@ fn compare_fact_confidence(a : FactView, b : FactView) -> Int32 {
 
 ///|
 fn Box::dependency_views(self : Box) -> Array[DependencyView] {
+  if self.dependencies.is_empty() {
+    return []
+  }
   let idx = self.build_reference_index()
   let views : Array[DependencyView] = []
   for key in self.dependencies.keys() {

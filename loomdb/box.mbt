@@ -1687,6 +1687,9 @@ pub fn Box::remove_dep(
 
 ///|
 pub fn Box::dependencies(self : Box) -> Array[String] {
+  if self.dependencies.is_empty() {
+    return []
+  }
   let idx = self.build_reference_index()
   let seen : Map[String, Bool] = Map([])
   let result : Array[String] = []
@@ -2269,86 +2272,7 @@ fn resolve_typed_reference(
 /// 编号碰撞消解后，重写所有跨实体引用为当前存在的对外编号。
 /// 源实体创建作者优先匹配，避免同一 Agent 内的引用被错误指向其他 Agent。
 fn Box::rewrite_references(self : Box) -> Unit {
-  let observation_candidates : Map[String, Array[String]] = Map([])
-  let observation_display : Map[String, String] = Map([])
-  let decision_candidates : Map[String, Array[String]] = Map([])
-  let decision_display : Map[String, String] = Map([])
-  let artifact_candidates : Map[String, Array[String]] = Map([])
-  let artifact_display : Map[String, String] = Map([])
-  let action_candidates : Map[String, Array[String]] = Map([])
-  let action_display : Map[String, String] = Map([])
-
-  for key in self.observation_ids {
-    match self.observations.get(key) {
-      Some(value) =>
-        add_entity_candidate(
-          observation_candidates,
-          observation_display,
-          key,
-          value.id,
-          observation_origin(key),
-        )
-      None => ()
-    }
-  }
-  for key in self.decision_ids {
-    match self.decisions.get(key) {
-      Some(value) =>
-        add_entity_candidate(
-          decision_candidates,
-          decision_display,
-          key,
-          value.id,
-          decision_origin(key),
-        )
-      None => ()
-    }
-  }
-  for key in self.artifact_ids {
-    match self.artifacts.get(key) {
-      Some(value) =>
-        add_entity_candidate(
-          artifact_candidates,
-          artifact_display,
-          key,
-          value.id,
-          artifact_origin(key),
-        )
-      None => ()
-    }
-  }
-  // 内容哈希去重可能丢弃后到产物；为被丢弃事件的原始编号建立到现存
-  // 产物的别名，避免 output_ref 等引用指向已不存在的产物编号。
-  for event in self.events {
-    match event.kind {
-      ArtifactAdded(_, _, _, content_hash) =>
-        match self.artifact_by_hash(content_hash) {
-          Some(artifact) =>
-            add_entity_candidate(
-              artifact_candidates,
-              artifact_display,
-              event.id,
-              artifact.id,
-              "artifact:a" + observation_storage_clock(event.id).to_string(),
-            )
-          None => ()
-        }
-      _ => ()
-    }
-  }
-  for key in self.action_ids {
-    match self.actions.get(key) {
-      Some(value) =>
-        add_entity_candidate(
-          action_candidates,
-          action_display,
-          key,
-          value.id,
-          action_origin(key),
-        )
-      None => ()
-    }
-  }
+  let idx = self.build_reference_index()
 
   for key in self.decision_ids {
     match self.decisions.get(key) {
@@ -2358,14 +2282,14 @@ fn Box::rewrite_references(self : Box) -> Unit {
         for dependency in value.depends_on {
           depends.push(
             resolve_typed_reference(
-              observation_candidates,
-              observation_display,
-              decision_candidates,
-              decision_display,
-              artifact_candidates,
-              artifact_display,
-              action_candidates,
-              action_display,
+              idx.observation_candidates,
+              idx.observation_display,
+              idx.decision_candidates,
+              idx.decision_display,
+              idx.artifact_candidates,
+              idx.artifact_display,
+              idx.action_candidates,
+              idx.action_display,
               dependency,
               author,
             ),
@@ -2374,7 +2298,7 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let supersedes = match value.supersedes {
           Some(raw) => {
             let display = resolve_entity_candidate(
-              decision_candidates, decision_display, raw, author,
+              idx.decision_candidates, idx.decision_display, raw, author,
             )
             Some(if display == "" { raw } else { display })
           }
@@ -2383,7 +2307,7 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let superseded_by = match value.superseded_by {
           Some(raw) => {
             let display = resolve_entity_candidate(
-              decision_candidates, decision_display, raw, author,
+              idx.decision_candidates, idx.decision_display, raw, author,
             )
             Some(if display == "" { raw } else { display })
           }
@@ -2410,7 +2334,7 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let depends : Array[String] = []
         for dependency in value.depends_on {
           let display = resolve_entity_candidate(
-            action_candidates, action_display, dependency, author,
+            idx.action_candidates, idx.action_display, dependency, author,
           )
           depends.push(if display == "" { dependency } else { display })
         }
@@ -2418,8 +2342,8 @@ fn Box::rewrite_references(self : Box) -> Unit {
           value.observation_id
         } else {
           let display = resolve_entity_candidate(
-            observation_candidates,
-            observation_display,
+            idx.observation_candidates,
+            idx.observation_display,
             value.observation_id,
             author,
           )
@@ -2452,8 +2376,8 @@ fn Box::rewrite_references(self : Box) -> Unit {
             if reference.has_prefix("artifact:") {
               let raw = reference[9:].to_owned()
               let display = resolve_entity_candidate(
-                artifact_candidates,
-                artifact_display,
+                idx.artifact_candidates,
+                idx.artifact_display,
                 raw,
                 storage_key_author(key),
               )
@@ -2481,7 +2405,7 @@ fn Box::rewrite_references(self : Box) -> Unit {
 ///|
 /// 各实体类型的编号候选索引：把外部引用编号解析为“当前存在的展示编号”。
 /// rewrite_references 与对外 dependencies()/dependency_views 复用同一构建逻辑。
-struct ReferenceIndex {
+priv struct ReferenceIndex {
   observation_candidates : Map[String, Array[String]]
   observation_display : Map[String, String]
   decision_candidates : Map[String, Array[String]]
