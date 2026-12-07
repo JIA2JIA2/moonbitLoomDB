@@ -798,6 +798,11 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
         Ok(b) => b
         Err(error) => return Err(error)
       }
+      let expected = field_optional(input, "expectedStateHash").unwrap_or("")
+      if !snap_box.verify_integrity().ok ||
+        (!expected.is_blank() && snap_box.state_hash() != expected) {
+        return Err(@loomdb.IntegrityFailed)
+      }
       cache.set(task_id, snap_box)
       return Ok(
         ok_response(cache_hit, [
@@ -819,6 +824,11 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Err(_) => []
     }
     let _ = cp_box.apply_events_incremental(delta_events)
+    let expected = field_optional(input, "expectedStateHash").unwrap_or("")
+    if !cp_box.verify_integrity().ok ||
+      (!expected.is_blank() && cp_box.state_hash() != expected) {
+      return Err(@loomdb.IntegrityFailed)
+    }
     cache.set(task_id, cp_box)
     Ok(
       ok_response(cache_hit, [
