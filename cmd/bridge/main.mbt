@@ -678,13 +678,21 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Ok(_) => ()
       Err(error) => return Err(error)
     }
-    Ok(
-      ok_response(cache_hit, [
+    // 无 compact 基座时 snapshot 与完整事件等价，省略以减半响应体积与写盘；
+    // 有基座时必须返回 snapshot（基座状态无法由事件复原）。与 merge 一致。
+    let extra : Array[(String, @json.Json)] = if box.has_base() {
+      [
         ("stateHash", jstr(box.state_hash())),
         ("events", jstr(box.export_events_jsonl())),
         ("snapshot", jstr(box.export_text())),
-      ]),
-    )
+      ]
+    } else {
+      [
+        ("stateHash", jstr(box.state_hash())),
+        ("events", jstr(box.export_events_jsonl())),
+      ]
+    }
+    Ok(ok_response(cache_hit, extra))
   } else if op == "events" {
     Ok(
       ok_response(cache_hit, [
