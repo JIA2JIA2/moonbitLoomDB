@@ -620,6 +620,19 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       return Err(@loomdb.PermissionDenied)
     }
   }
+  // 事件作者归属：写操作以“请求 agent”身份执行。若缓存盒的 agent 与请求 agent 不同，
+  // 以请求 agent 重建（保留历史事件作者），使新事件 author = 请求 agent。
+  let box = if is_write && box.agent_id != agent_id {
+    match @loomdb.import_box(box.export_text(), agent_id) {
+      Ok(rebuilt) => {
+        cache.set(task_id, rebuilt)
+        rebuilt
+      }
+      Err(_) => box
+    }
+  } else {
+    box
+  }
   if op == "apply" {
     let ops = match input {
       Object(map) =>
