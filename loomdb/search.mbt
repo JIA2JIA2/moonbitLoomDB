@@ -204,7 +204,7 @@ fn Box::cursor_position(
   cursor : String,
 ) -> Result[Int32, LoomError] {
   if cursor.is_blank() {
-    return Ok(0)
+    return Ok(-1)
   }
   match parse_snapshot_at(cursor) {
     Some(value) => Ok(value)
@@ -259,7 +259,7 @@ pub fn Box::query(
         Ok(position) => position
         Err(error) => return Err(error)
       }
-    None => 0
+    None => -1
   }
   let hits : Array[SearchHit] = []
   let mut taken = 0
@@ -357,7 +357,7 @@ pub fn Box::stream_search(
         Ok(result) => result
         Err(error) => return Err(error)
       }
-    None => 0
+    None => -1
   }
   for hit in hits {
     if hit.position > position {
