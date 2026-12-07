@@ -224,6 +224,19 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 4]),
       ),
     )
+  } else if tag == "decision-retract" && tokens.length() >= offset + 2 {
+    Some(DecisionRetracted(unescape_field(tokens[offset + 1])))
+  } else if tag == "obs-retract" && tokens.length() >= offset + 2 {
+    Some(ObservationRetracted(unescape_field(tokens[offset + 1])))
+  } else if tag == "artifact-retract" && tokens.length() >= offset + 2 {
+    Some(ArtifactRetracted(unescape_field(tokens[offset + 1])))
+  } else if tag == "task-clear" && tokens.length() >= offset + 3 {
+    Some(
+      TaskFieldCleared(
+        unescape_field(tokens[offset + 1]),
+        unescape_field(tokens[offset + 2]),
+      ),
+    )
   } else {
     None
   }
