@@ -1469,15 +1469,25 @@ fn valid_date(value : String) -> Bool {
     Some(digit) => digit
     None => return false
   }
+  let mut year = 0
   for index in [0, 1, 2, 3] {
     match digit_at(value, index) {
-      Some(_) => ()
+      Some(digit) => year = year * 10 + digit
       None => return false
     }
   }
   let month = month_high * 10 + month_low
   let day = day_high * 10 + day_low
-  month >= 1 && month <= 12 && day >= 1 && day <= 31
+  if month < 1 || month > 12 {
+    return false
+  }
+  let leap = (year % 400 == 0) || (year % 4 == 0 && year % 100 != 0)
+  let days = match month {
+    2 => if leap { 29 } else { 28 }
+    4 | 6 | 9 | 11 => 30
+    _ => 31
+  }
+  day >= 1 && day <= days
 }
 
 ///|
