@@ -137,6 +137,13 @@ pub struct Box {
   mut canonical_cache : String?
   /// 引用索引缓存：dependencies()/dependency_views()/dangling 复用，状态变更时清空。
   mut reference_index_cache : ReferenceIndex?
+  /// 碰撞消解辅助索引：origin/display → 存储键集合，避免 apply/查询线性扫描。
+  decision_origin_index : Map[String, Array[String]]
+  decision_display_index : Map[String, Array[String]]
+  observation_origin_index : Map[String, Array[String]]
+  observation_display_index : Map[String, Array[String]]
+  artifact_origin_index : Map[String, Array[String]]
+  artifact_display_index : Map[String, Array[String]]
 }
 
 ///|
@@ -217,6 +224,12 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     replayed_count: 0,
     canonical_cache: None,
     reference_index_cache: None,
+    decision_origin_index: Map([]),
+    decision_display_index: Map([]),
+    observation_origin_index: Map([]),
+    observation_display_index: Map([]),
+    artifact_origin_index: Map([]),
+    artifact_display_index: Map([]),
   }
 }
 
@@ -538,6 +551,107 @@ fn action_depends(csv : String) -> Array[String] {
 }
 
 ///|
+fn index_add_key(
+  index : Map[String, Array[String]],
+  name : String,
+  key : String,
+) -> Unit {
+  let keys = index.get_or_init(name, fn() {
+    let empty : Array[String] = []
+    empty
+  })
+  if !keys.contains(key) {
+    keys.push(key)
+  }
+}
+
+///|
+fn index_remove_key(
+  index : Map[String, Array[String]],
+  name : String,
+  key : String,
+) -> Unit {
+  match index.get(name) {
+    Some(keys) => {
+      remove_id_from(keys, key)
+      if keys.is_empty() {
+        let _ = index.remove(name)
+      }
+    }
+    None => ()
+  }
+}
+
+///|
+fn index_gather(
+  index : Map[String, Array[String]],
+  name : String,
+  into : Map[String, Bool],
+) -> Unit {
+  match index.get(name) {
+    Some(keys) => for key in keys { into.set(key, true) }
+    None => ()
+  }
+}
+
+///|
+/// 在候选存储键中按原语义选键：先按作者匹配，找不到再全局取最小键。
+fn best_storage_key(candidates : Map[String, Bool], author : String) -> String {
+  let mut best = ""
+  for pass in 0..<2 {
+    for key in candidates.keys() {
+      if pass == 1 || storage_key_author(key) == author {
+        if best == "" || compare_storage_key(key, best) < 0 {
+          best = key
+        }
+      }
+    }
+    if best != "" {
+      return best
+    }
+  }
+  best
+}
+
+///|
+/// 从索引重建：清空后按现有实体逐一注册（用于全量 rebuild / 观测编号规范化）。
+fn Box::rebuild_entity_indexes(self : Box) -> Unit {
+  self.decision_origin_index.clear()
+  self.decision_display_index.clear()
+  self.observation_origin_index.clear()
+  self.observation_display_index.clear()
+  self.artifact_origin_index.clear()
+  self.artifact_display_index.clear()
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(value) => {
+        index_add_key(self.decision_origin_index, decision_origin(key), key)
+        index_add_key(self.decision_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) => {
+        index_add_key(self.observation_origin_index, observation_origin(key), key)
+        index_add_key(self.observation_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+  for key in self.artifact_ids {
+    match self.artifacts.get(key) {
+      Some(value) => {
+        index_add_key(self.artifact_origin_index, artifact_origin(key), key)
+        index_add_key(self.artifact_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+}
+
+///|
 ///|
 fn Box::apply_one_event(self : Box, event : Event) -> Unit {
   match event.kind {
@@ -605,17 +719,25 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       if !self.decisions.contains(key) {
         self.decision_ids.push(key)
       }
+      let origin = decision_origin(key)
       let mut collision = false
-      for other in self.decision_ids {
-        if other != key &&
-          decision_origin(other) == id {
-          collision = true
+      match self.decision_origin_index.get(origin) {
+        Some(keys) => for other in keys {
+          if other != key {
+            collision = true
+          }
         }
+        None => ()
       }
       let display = if collision {
         decision_fallback(key)
       } else {
         id
+      }
+      match self.decisions.get(key) {
+        Some(previous) =>
+          index_remove_key(self.decision_display_index, previous.id, key)
+        None => ()
       }
       self.decisions.set(key, {
         id: display,
@@ -626,25 +748,38 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         superseded_by: None,
         depends_on: [],
       })
+      index_add_key(self.decision_origin_index, origin, key)
+      index_add_key(self.decision_display_index, display, key)
       if collision {
-        for other in self.decision_ids {
-          if other != key && decision_origin(other) == id {
-            match self.decisions.get(other) {
-              Some(value) =>
-                if value.id != decision_fallback(other) {
-                  self.decisions.set(other, {
-                    id: decision_fallback(other),
-                    question: value.question,
-                    choice: value.choice,
-                    rationale: value.rationale,
-                    supersedes: value.supersedes,
-                    superseded_by: value.superseded_by,
-                    depends_on: value.depends_on.copy(),
-                  })
+        match self.decision_origin_index.get(origin) {
+          Some(keys) => for other in keys {
+            if other != key {
+              match self.decisions.get(other) {
+                Some(value) => {
+                  let fallback = decision_fallback(other)
+                  if value.id != fallback {
+                    index_remove_key(
+                      self.decision_display_index, value.id, other,
+                    )
+                    self.decisions.set(other, {
+                      id: fallback,
+                      question: value.question,
+                      choice: value.choice,
+                      rationale: value.rationale,
+                      supersedes: value.supersedes,
+                      superseded_by: value.superseded_by,
+                      depends_on: value.depends_on.copy(),
+                    })
+                    index_add_key(
+                      self.decision_display_index, fallback, other,
+                    )
+                  }
                 }
-              None => ()
+                None => ()
+              }
             }
           }
+          None => ()
         }
       }
       match supersedes {
@@ -689,17 +824,30 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         event.id
       }
       let mut used_by_other = false
-      for existing_key in self.observation_ids {
-        if existing_key != storage_key {
-          match self.observations.get(existing_key) {
-            Some(existing) => if existing.id == id { used_by_other = true }
-            None => ()
+      match self.observation_display_index.get(id) {
+        Some(keys) => for other in keys {
+          if other != storage_key {
+            used_by_other = true
           }
         }
+        None => ()
       }
       let logical_id = if used_by_other { fallback_key } else { id }
       if !self.observations.contains(storage_key) {
         self.observation_ids.push(storage_key)
+      }
+      match self.observations.get(storage_key) {
+        Some(previous) => {
+          index_remove_key(
+            self.observation_display_index, previous.id, storage_key,
+          )
+          index_remove_key(
+            self.observation_origin_index,
+            observation_origin(storage_key),
+            storage_key,
+          )
+        }
+        None => ()
       }
       self.observations.set(storage_key, {
         id: logical_id,
@@ -709,6 +857,12 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         task_id,
         output_ref,
       })
+      index_add_key(
+        self.observation_origin_index,
+        observation_origin(storage_key),
+        storage_key,
+      )
+      index_add_key(self.observation_display_index, logical_id, storage_key)
     }
     ArtifactAdded(id, name, uri, content_hash) => {
       if self.artifact_by_hash(content_hash) is None {
@@ -717,35 +871,57 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         if !self.artifacts.contains(key) {
           self.artifact_ids.push(key)
         }
+        let origin = artifact_origin(key)
         let mut collision = false
-        for other in self.artifact_ids {
-          if other != key && artifact_origin(other) == id {
-            collision = true
+        match self.artifact_origin_index.get(origin) {
+          Some(keys) => for other in keys {
+            if other != key {
+              collision = true
+            }
           }
+          None => ()
         }
         let display = if collision { artifact_fallback(key) } else { id }
+        match self.artifacts.get(key) {
+          Some(previous) =>
+            index_remove_key(self.artifact_display_index, previous.id, key)
+          None => ()
+        }
         self.artifacts.set(key, {
           id: display,
           name,
           uri,
           content_hash,
         })
+        index_add_key(self.artifact_origin_index, origin, key)
+        index_add_key(self.artifact_display_index, display, key)
         if collision {
-          for other in self.artifact_ids {
-            if other != key && artifact_origin(other) == id {
-              match self.artifacts.get(other) {
-                Some(value) =>
-                  if value.id != artifact_fallback(other) {
-                    self.artifacts.set(other, {
-                      id: artifact_fallback(other),
-                      name: value.name,
-                      uri: value.uri,
-                      content_hash: value.content_hash,
-                    })
+          match self.artifact_origin_index.get(origin) {
+            Some(keys) => for other in keys {
+              if other != key {
+                match self.artifacts.get(other) {
+                  Some(value) => {
+                    let fallback = artifact_fallback(other)
+                    if value.id != fallback {
+                      index_remove_key(
+                        self.artifact_display_index, value.id, other,
+                      )
+                      self.artifacts.set(other, {
+                        id: fallback,
+                        name: value.name,
+                        uri: value.uri,
+                        content_hash: value.content_hash,
+                      })
+                      index_add_key(
+                        self.artifact_display_index, fallback, other,
+                      )
+                    }
                   }
-                None => ()
+                  None => ()
+                }
               }
             }
+            None => ()
           }
         }
       }
@@ -862,6 +1038,15 @@ let key = self.decision_storage_key_for(decision_id, event.author)
     DecisionRetracted(decision_id) => {
       let key = self.decision_storage_key_for(decision_id, event.author)
       if key != "" {
+        match self.decisions.get(key) {
+          Some(value) => {
+            index_remove_key(
+              self.decision_origin_index, decision_origin(key), key,
+            )
+            index_remove_key(self.decision_display_index, value.id, key)
+          }
+          None => ()
+        }
         let _ = self.decisions.remove(key)
         remove_id_from(self.decision_ids, key)
       }
@@ -869,6 +1054,15 @@ let key = self.decision_storage_key_for(decision_id, event.author)
     ObservationRetracted(observation_id) => {
       let key = self.observation_storage_key_for(observation_id, event.author)
       if key != "" {
+        match self.observations.get(key) {
+          Some(value) => {
+            index_remove_key(
+              self.observation_origin_index, observation_origin(key), key,
+            )
+            index_remove_key(self.observation_display_index, value.id, key)
+          }
+          None => ()
+        }
         let _ = self.observations.remove(key)
         remove_id_from(self.observation_ids, key)
       }
@@ -876,6 +1070,15 @@ let key = self.decision_storage_key_for(decision_id, event.author)
     ArtifactRetracted(artifact_id) => {
       let key = self.artifact_storage_key_for(artifact_id, event.author)
       if key != "" {
+        match self.artifacts.get(key) {
+          Some(value) => {
+            index_remove_key(
+              self.artifact_origin_index, artifact_origin(key), key,
+            )
+            index_remove_key(self.artifact_display_index, value.id, key)
+          }
+          None => ()
+        }
         let _ = self.artifacts.remove(key)
         remove_id_from(self.artifact_ids, key)
       }
@@ -1075,6 +1278,8 @@ fn Box::rebuild(self : Box) -> Unit {
       }
       None => ()
     }
+    // base 已复制到当前状态，先据其重建碰撞索引，再 replay 剩余事件。
+    self.rebuild_entity_indexes()
     let ordered = sorted_for_check
     for event in ordered {
       self.apply_one_event(event)
@@ -1890,26 +2095,13 @@ fn Box::decision_storage_key_for(
   decision_id : String,
   author : String,
 ) -> String {
-  let mut best = ""
-  for pass in 0..<2 {
-    for key in self.decision_ids {
-      let origin_match = decision_origin(key) == decision_id
-      let display_match = match self.decisions.get(key) {
-        Some(value) => value.id == decision_id
-        None => false
-      }
-      if (key == decision_id || origin_match || display_match) &&
-        (pass == 1 || storage_key_author(key) == author) {
-        if best == "" || compare_storage_key(key, best) < 0 {
-          best = key
-        }
-      }
-    }
-    if best != "" {
-      return best
-    }
+  let candidates : Map[String, Bool] = Map([])
+  if self.decisions.contains(decision_id) {
+    candidates.set(decision_id, true)
   }
-  best
+  index_gather(self.decision_origin_index, decision_id, candidates)
+  index_gather(self.decision_display_index, decision_id, candidates)
+  best_storage_key(candidates, author)
 }
 
 ///|
@@ -1939,20 +2131,13 @@ fn artifact_fallback(key : String) -> String {
 
 ///|
 fn Box::artifact_storage_key(self : Box, artifact_id : String) -> String {
-  let mut best = ""
-  for key in self.artifact_ids {
-    let origin_match = artifact_origin(key) == artifact_id
-    let display_match = match self.artifacts.get(key) {
-      Some(value) => value.id == artifact_id
-      None => false
-    }
-    if origin_match || display_match {
-      if best == "" || compare_storage_key(key, best) < 0 {
-        best = key
-      }
-    }
+  let candidates : Map[String, Bool] = Map([])
+  if self.artifacts.contains(artifact_id) {
+    candidates.set(artifact_id, true)
   }
-  best
+  index_gather(self.artifact_origin_index, artifact_id, candidates)
+  index_gather(self.artifact_display_index, artifact_id, candidates)
+  best_storage_key(candidates, "")
 }
 
 ///|
@@ -1961,28 +2146,13 @@ fn Box::artifact_storage_key_for(
   artifact_id : String,
   author : String,
 ) -> String {
-  let mut best = ""
-  for pass in 0..<2 {
-    for key in self.artifact_ids {
-      match self.artifacts.get(key) {
-        Some(value) => {
-          let matches = key == artifact_id ||
-            value.id == artifact_id ||
-            artifact_origin(key) == artifact_id
-          if matches && (pass == 1 || storage_key_author(key) == author) {
-            if best == "" || compare_storage_key(key, best) < 0 {
-              best = key
-            }
-          }
-        }
-        None => ()
-      }
-    }
-    if best != "" {
-      return best
-    }
+  let candidates : Map[String, Bool] = Map([])
+  if self.artifacts.contains(artifact_id) {
+    candidates.set(artifact_id, true)
   }
-  best
+  index_gather(self.artifact_origin_index, artifact_id, candidates)
+  index_gather(self.artifact_display_index, artifact_id, candidates)
+  best_storage_key(candidates, author)
 }
 
 ///|
@@ -2157,6 +2327,18 @@ fn Box::normalize_observation_ids(self : Box) -> Unit {
     }
   }
   self.observation_ids.sort_by(compare_storage_key)
+  // 规范化会改写 display 编号，观测索引必须随之重建。
+  self.observation_origin_index.clear()
+  self.observation_display_index.clear()
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) => {
+        index_add_key(self.observation_origin_index, observation_origin(key), key)
+        index_add_key(self.observation_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
 }
 
 ///|
@@ -2733,45 +2915,30 @@ fn Box::observation_storage_key_for(
   observation_id : String,
   author : String,
 ) -> String {
-  let mut best = ""
-  for pass in 0..<2 {
-    for key in self.observation_ids {
-      match self.observations.get(key) {
-        Some(value) => {
-          let matches = key == observation_id ||
-            value.id == observation_id ||
-            observation_origin(key) == observation_id
-          if matches && (pass == 1 || storage_key_author(key) == author) {
-            if best == "" || compare_storage_key(key, best) < 0 {
-              best = key
-            }
-          }
-        }
-        None => ()
-      }
-    }
-    if best != "" {
-      return best
-    }
+  let candidates : Map[String, Bool] = Map([])
+  if self.observations.contains(observation_id) {
+    candidates.set(observation_id, true)
   }
-  best
+  index_gather(self.observation_origin_index, observation_id, candidates)
+  index_gather(self.observation_display_index, observation_id, candidates)
+  best_storage_key(candidates, author)
 }
 
 ///|
-/// 按对外逻辑编号查找观测。内部存储键是事件坐标，不能直接用逻辑编号索引。
+/// 按对外逻辑编号查找观测。内部存储键是事件坐标，不能直接用逻辑编号索引；
+/// 先经 display 索引定位存储键，再取实体，避免线性扫描全部观测。
 fn Box::observation_by_id(
   self : Box,
   observation_id : String,
 ) -> ObservationState? {
-  for key in self.observation_ids {
-    match self.observations.get(key) {
-      Some(value) => if value.id == observation_id {
-        return Some(value)
-      }
-      None => ()
-    }
+  let candidates : Map[String, Bool] = Map([])
+  index_gather(self.observation_display_index, observation_id, candidates)
+  let key = best_storage_key(candidates, "")
+  if key == "" {
+    None
+  } else {
+    self.observations.get(key)
   }
-  None
 }
 
 ///|

@@ -596,6 +596,124 @@ fn render_optional(value : String?) -> String {
 }
 
 ///|
+/// 逐行渲染函数：render() 与 trim() 的增量字符计数共用同一格式，
+/// 避免重复实现导致预算判断与实际输出不一致。
+fn render_slot_line(slot : BoxSlot) -> String {
+  "slot|" + slot.kind + "|" + slot.name + "\n"
+}
+
+///|
+fn render_field_line(field : FieldView) -> String {
+  "field|" +
+  field.field +
+  "|" +
+  field.value +
+  "|" +
+  field.event_id +
+  "\n"
+}
+
+///|
+fn render_fact_line(fact : FactView) -> String {
+  "fact|" +
+  fact.subject +
+  "|" +
+  fact.predicate +
+  "|" +
+  fact.object +
+  "|" +
+  fact.event_id +
+  "|" +
+  render_optional(fact.valid_from) +
+  "|" +
+  render_optional(fact.valid_to) +
+  "|" +
+  render_optional(fact.source) +
+  "|" +
+  render_optional(fact.confidence_display) +
+  "\n"
+}
+
+///|
+fn render_dependency_line(dependency : DependencyView) -> String {
+  "dependency|" + dependency.dependency + "|" + dependency.event_id + "\n"
+}
+
+///|
+fn render_decision_line(decision : DecisionView) -> String {
+  let mut dependencies = ""
+  for index in 0..<decision.depends_on.length() {
+    if index > 0 {
+      dependencies = dependencies + ","
+    }
+    dependencies = dependencies + decision.depends_on[index]
+  }
+  "decision|" +
+  decision.id +
+  "|" +
+  decision.question +
+  "|" +
+  decision.choice +
+  "|" +
+  decision.rationale +
+  "|" +
+  render_optional(decision.supersedes) +
+  "|" +
+  render_optional(decision.superseded_by) +
+  "|" +
+  dependencies +
+  "\n"
+}
+
+///|
+fn render_observation_line(observation : ObservationView) -> String {
+  "observation|" +
+  observation.id +
+  "|" +
+  observation.tool +
+  "|" +
+  observation.status +
+  "|" +
+  observation.summary +
+  "|" +
+  observation.task_id +
+  "|" +
+  render_optional(observation.output_ref) +
+  "\n"
+}
+
+///|
+fn render_artifact_line(artifact : ArtifactView) -> String {
+  "artifact|" +
+  artifact.id +
+  "|" +
+  artifact.name +
+  "|" +
+  artifact.uri +
+  "|" +
+  artifact.content_hash +
+  "\n"
+}
+
+///|
+fn render_policy_line(policy : PolicyView) -> String {
+  "policy|" +
+  policy.scope +
+  "|" +
+  policy.key +
+  "|" +
+  policy.value +
+  "|" +
+  (if policy.enabled { "1" } else { "0" }) +
+  "\n"
+}
+
+///|
+fn render_blocked_line(reason : String) -> String {
+  "blocked|" + reason + "\n"
+}
+
+///|
 pub fn ContextPack::render(self : ContextPack) -> String {
   let mut output = "agent|" + self.agent_id + "\n"
   output = output + "task|" + self.task_id + "\n"
@@ -606,117 +724,35 @@ pub fn ContextPack::render(self : ContextPack) -> String {
   output = output + "owner|" + render_optional(self.owner) + "\n"
   output = output + "priority|" + render_optional(self.priority) + "\n"
   for slot in self.slots {
-    output = output + "slot|" + slot.kind + "|" + slot.name + "\n"
+    output = output + render_slot_line(slot)
   }
   for field in self.fields {
-    output = output +
-      "field|" +
-      field.field +
-      "|" +
-      field.value +
-      "|" +
-      field.event_id +
-      "\n"
+    output = output + render_field_line(field)
   }
   for fact in self.facts {
-    output = output +
-      "fact|" +
-      fact.subject +
-      "|" +
-      fact.predicate +
-      "|" +
-      fact.object +
-      "|" +
-      fact.event_id +
-      "|" +
-      render_optional(fact.valid_from) +
-      "|" +
-      render_optional(fact.valid_to) +
-      "|" +
-      render_optional(fact.source) +
-      "|" +
-      render_optional(fact.confidence_display) +
-      "\n"
+    output = output + render_fact_line(fact)
   }
   for dependency in self.dependencies {
-    output = output +
-      "dependency|" +
-      dependency.dependency +
-      "|" +
-      dependency.event_id +
-      "\n"
+    output = output + render_dependency_line(dependency)
   }
   for decision in self.decisions {
-    let mut dependencies = ""
-    for index in 0..<decision.depends_on.length() {
-      if index > 0 {
-        dependencies = dependencies + ","
-      }
-      dependencies = dependencies + decision.depends_on[index]
-    }
-    output = output +
-      "decision|" +
-      decision.id +
-      "|" +
-      decision.question +
-      "|" +
-      decision.choice +
-      "|" +
-      decision.rationale +
-      "|" +
-      render_optional(decision.supersedes) +
-      "|" +
-      render_optional(decision.superseded_by) +
-      "|" +
-      dependencies +
-      "\n"
+    output = output + render_decision_line(decision)
   }
   match self.current_decision {
     Some(decision) => output = output + "current|" + decision.id + "\n"
     None => ()
   }
   for observation in self.observations {
-    output = output +
-      "observation|" +
-      observation.id +
-      "|" +
-      observation.tool +
-      "|" +
-      observation.status +
-      "|" +
-      observation.summary +
-      "|" +
-      observation.task_id +
-      "|" +
-      render_optional(observation.output_ref) +
-      "\n"
+    output = output + render_observation_line(observation)
   }
   for artifact in self.artifacts {
-    output = output +
-      "artifact|" +
-      artifact.id +
-      "|" +
-      artifact.name +
-      "|" +
-      artifact.uri +
-      "|" +
-      artifact.content_hash +
-      "\n"
+    output = output + render_artifact_line(artifact)
   }
   for policy in self.policies {
-    output = output +
-      "policy|" +
-      policy.scope +
-      "|" +
-      policy.key +
-      "|" +
-      policy.value +
-      "|" +
-      (if policy.enabled { "1" } else { "0" }) +
-      "\n"
+    output = output + render_policy_line(policy)
   }
   for reason in self.blocked_reasons {
-    output = output + "blocked|" + reason + "\n"
+    output = output + render_blocked_line(reason)
   }
   output
 }
@@ -735,18 +771,26 @@ fn ContextPack::item_count(self : ContextPack) -> Int32 {
 }
 
 ///|
-fn ContextPack::drop_lowest_priority(self : ContextPack) -> Bool {
+/// 删除最低优先级的一项，返回其渲染字符数（含换行）；0 表示已无可删项。
+/// 与 render 共用行渲染函数，trim 可据此增量维护总字符数，避免每轮全量渲染。
+fn ContextPack::drop_lowest_priority(self : ContextPack) -> Int32 {
   if !self.policies.is_empty() {
+    let last = self.policies.length() - 1
+    let removed = self.policies[last]
     let _ = self.policies.pop()
-    return true
+    return render_policy_line(removed).length()
   }
   if !self.artifacts.is_empty() {
+    let last = self.artifacts.length() - 1
+    let removed = self.artifacts[last]
     let _ = self.artifacts.pop()
-    return true
+    return render_artifact_line(removed).length()
   }
   if !self.dependencies.is_empty() {
+    let last = self.dependencies.length() - 1
+    let removed = self.dependencies[last]
     let _ = self.dependencies.pop()
-    return true
+    return render_dependency_line(removed).length()
   }
   if !self.decisions.is_empty() {
     // 保护 current_decision：优先裁掉非当前决策，避免 current 指向已被移出列表的决策。
@@ -769,13 +813,16 @@ fn ContextPack::drop_lowest_priority(self : ContextPack) -> Bool {
       }
     }
     if target >= 0 {
+      let removed = self.decisions[target]
       let _ = self.decisions.remove(target)
-      return true
+      return render_decision_line(removed).length()
     }
   }
   if !self.facts.is_empty() {
+    let last = self.facts.length() - 1
+    let removed = self.facts[last]
     let _ = self.facts.pop()
-    return true
+    return render_fact_line(removed).length()
   }
   if !self.observations.is_empty() {
     let mut index = self.observations.length() - 1
@@ -789,29 +836,40 @@ fn ContextPack::drop_lowest_priority(self : ContextPack) -> Bool {
       }
     }
     if target >= 0 {
+      let removed = self.observations[target]
       let _ = self.observations.remove(target)
-    } else {
-      let _ = self.observations.pop()
+      return render_observation_line(removed).length()
     }
-    return true
+    let last = self.observations.length() - 1
+    let removed = self.observations[last]
+    let _ = self.observations.pop()
+    return render_observation_line(removed).length()
   }
   if !self.fields.is_empty() {
+    let last = self.fields.length() - 1
+    let removed = self.fields[last]
     let _ = self.fields.pop()
-    return true
+    return render_field_line(removed).length()
   }
   if !self.blocked_reasons.is_empty() {
+    let last = self.blocked_reasons.length() - 1
+    let removed = self.blocked_reasons[last]
     let _ = self.blocked_reasons.pop()
-    return true
+    return render_blocked_line(removed).length()
   }
   if !self.slots.is_empty() {
+    let last = self.slots.length() - 1
+    let removed = self.slots[last]
     let _ = self.slots.pop()
-    return true
+    return render_slot_line(removed).length()
   }
-  false
+  0
 }
 
 ///|
 fn ContextPack::trim(self : ContextPack, budget : ContextBudget) -> ContextPack {
+  // 初始渲染一次得到基准长度，之后每删一项减去该项的行长，避免 O(n²) 重复渲染。
+  let mut char_count = self.render().length()
   let mut keep_trimming = true
   while keep_trimming {
     let over_items = match budget.max_items {
@@ -819,13 +877,18 @@ fn ContextPack::trim(self : ContextPack, budget : ContextBudget) -> ContextPack 
       None => false
     }
     let over_chars = match budget.max_chars {
-      Some(limit) => self.render().length() > limit
+      Some(limit) => char_count > limit
       None => false
     }
     if !over_items && !over_chars {
       keep_trimming = false
-    } else if !self.drop_lowest_priority() {
-      keep_trimming = false
+    } else {
+      let removed = self.drop_lowest_priority()
+      if removed <= 0 {
+        keep_trimming = false
+      } else {
+        char_count = char_count - removed
+      }
     }
   }
   self
