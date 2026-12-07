@@ -115,6 +115,13 @@ class Bridge:
                 result = self._call_persistent(payload)
                 self._update_cache_state(task_id, result)
                 return result
+            except LoomError as error:
+                # 仅“桥接级”故障才回退 one-shot；应用级错误（权限/校验等）直接抛出，
+                # 避免回退重发导致丢 data 或重复 apply。
+                if error.code not in ("E_BRIDGE_FAILED", "E_BRIDGE_RESTARTED"):
+                    raise
+                self.close()
+                self._use_persistent = False
             except Exception:  # noqa: BLE001
                 self.close()
                 self._use_persistent = False
@@ -127,6 +134,7 @@ class Bridge:
     ) -> tuple[str, str | None]:
         """拆分 payload：返回 (payload_json_line, events_text_or_None)。
         空 events 视为不需要 data；已知 task_id 在 bridge cache 里且非 reload → 不传 data。"""
+        payload = dict(payload)  # 不修改调用方入参（回退 one-shot 时仍需原始 data）
         task_id = payload.get("taskId", "")
         reload_flag = bool(payload.get("reload"))
         data = payload.pop("data", None)
