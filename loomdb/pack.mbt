@@ -21,18 +21,21 @@ fn pack_file_name(task_id : String) -> String {
 ///|
 fn pack_text(box : Box) -> String {
   let file_name = pack_file_name(box.task_id)
-  let mut output = "LOOMBOX1\n" + "file|" + escape_field(file_name) + "\n"
-  output = output + "task|" + escape_field(box.task_id) + "\n"
+  // 收集片段后一次 join，避免逐事件 output = output + 的 O(n²) 累积分配。
+  let parts : Array[String] = []
+  parts.push("LOOMBOX1\n")
+  parts.push("file|" + escape_field(file_name) + "\n")
+  parts.push("task|" + escape_field(box.task_id) + "\n")
   match box.template {
-    Some(name) => output = output + "template|" + escape_field(name) + "\n"
+    Some(name) => parts.push("template|" + escape_field(name) + "\n")
     None => ()
   }
-  output = output + "state|" + escape_field(box.state_hash()) + "\n"
-  output = output + "snapshot|" + escape_field(box.export_text()) + "\n"
+  parts.push("state|" + escape_field(box.state_hash()) + "\n")
+  parts.push("snapshot|" + escape_field(box.export_text()) + "\n")
   for event in sorted_events(box.events) {
-    output = output + "event|" + event_json(event) + "\n"
+    parts.push("event|" + event_json(event) + "\n")
   }
-  output
+  parts.join("")
 }
 
 ///|
