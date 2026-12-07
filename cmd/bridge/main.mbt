@@ -591,6 +591,20 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     Ok((b, h)) => (b, h)
     Err(error) => return Err(error)
   }
+  // 统一鉴权：按“请求 agent”判定，而非缓存 box 的 agent_id。
+  let is_write = op == "apply" ||
+    op == "merge" ||
+    op == "fork" ||
+    op == "restore_checkpoint"
+  if op != "ping" {
+    if is_write {
+      if !box.can_write(agent_id) {
+        return Err(@loomdb.PermissionDenied)
+      }
+    } else if !box.can_read(agent_id) {
+      return Err(@loomdb.PermissionDenied)
+    }
+  }
   if op == "apply" {
     let ops = match input {
       Object(map) =>
