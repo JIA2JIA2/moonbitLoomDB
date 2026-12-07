@@ -572,7 +572,16 @@ pub fn Box::context(
       if invalid_items || invalid_chars {
         return Err(InvalidBudget)
       }
-      Ok(pack.trim(limit))
+      let trimmed = pack.trim(limit)
+      // 硬地板：裁剪后仍超出 max_chars（固定头部不可再删）应报错而非静默超预算。
+      let over_chars = match limit.max_chars {
+        Some(value) => trimmed.render().length() > value
+        None => false
+      }
+      if over_chars {
+        return Err(InvalidBudget)
+      }
+      Ok(trimmed)
     }
     None => Ok(pack)
   }
@@ -740,8 +749,29 @@ fn ContextPack::drop_lowest_priority(self : ContextPack) -> Bool {
     return true
   }
   if !self.decisions.is_empty() {
-    let _ = self.decisions.pop()
-    return true
+    // 保护 current_decision：优先裁掉非当前决策，避免 current 指向已被移出列表的决策。
+    let current_id = match self.current_decision {
+      Some(decision) => Some(decision.id)
+      None => None
+    }
+    let mut index = self.decisions.length() - 1
+    let mut target = -1
+    while index >= 0 {
+      let is_current = match current_id {
+        Some(id) => self.decisions[index].id == id
+        None => false
+      }
+      if !is_current {
+        target = index
+        index = -1
+      } else {
+        index = index - 1
+      }
+    }
+    if target >= 0 {
+      let _ = self.decisions.remove(target)
+      return true
+    }
   }
   if !self.facts.is_empty() {
     let _ = self.facts.pop()
