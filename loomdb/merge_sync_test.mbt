@@ -282,9 +282,9 @@ test "merge_to_box cross taskId rewrites all task kind events into target" {
 
   // --- context 层验证：rewrite 后 B 的 task field 出现在 A 的 context 里 ---
   let ctx = expect(merged.context("agent:observer", "issue-a"))
-  assert_eq(ctx.status, "blocked")       // B 的更高 clock 胜出
+  assert_eq(ctx.status, "blocked") // B 的更高 clock 胜出
   assert_eq(ctx.owner, Some("agent:executor"))
-  assert_eq(ctx.facts.length(), 2)        // base.pnpm + a.vue
+  assert_eq(ctx.facts.length(), 2) // base.pnpm + a.vue
   // observation 应该出现（rewrite 后 observation 里的 task_id 已归 issue-a）
   assert_eq(ctx.observations.length(), 1)
   assert_eq(ctx.observations[0].tool, "build")
@@ -299,8 +299,8 @@ test "merge_to_box cross taskId leaves fact and decision and artifact untouched"
   let _ = expect(a.add_decision("q1", "choice-a", "why-a"))
 
   let b = expect(@loomdb.create_box("task-b", agent_id="agent:b"))
-  let _ = expect(b.put_fact("repo", "buildTool", "npm"))  // 冲突
-  let _ = expect(b.put_fact("repo", "framework", "react"))  // 新增
+  let _ = expect(b.put_fact("repo", "buildTool", "npm")) // 冲突
+  let _ = expect(b.put_fact("repo", "framework", "react")) // 新增
   let _ = expect(b.add_decision("q2", "choice-b", "why-b"))
   let _ = expect(b.add_artifact("doc", "docs/README.md", "sha256:abc"))
 
@@ -344,13 +344,13 @@ test "merge_boxes cross taskId returns valid MergeReport" {
   let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
   let _ = expect(base.put_fact("repo", "buildTool", "pnpm"))
   let a = expect(base.fork("issue-a", agent_id="agent:a"))
-  let _ = expect(a.put_fact("repo", "framework", "vue"))   // 新事件
+  let _ = expect(a.put_fact("repo", "framework", "vue")) // 新事件
   let b = expect(base.fork("issue-b", agent_id="agent:b"))
-  let _ = expect(b.set_task("issue-b", "status", "blocked"))  // 新事件（task kind）
+  let _ = expect(b.set_task("issue-b", "status", "blocked")) // 新事件（task kind）
 
   let report = expect(@loomdb.merge_boxes(a, b))
   assert_true(report.added > 0)
-  assert_eq(report.duplicates, base.event_count())  // base.events 全在 b 里，被视为重复
+  assert_eq(report.duplicates, base.event_count()) // base.events 全在 b 里，被视为重复
   assert_true(report.state_hash.has_prefix("sha256:"))
 }
 
@@ -365,11 +365,11 @@ test "merge_three_way cross taskId works after fork" {
   let _ = expect(a.set_task("issue-a", "priority", "P0"))
 
   let b = expect(base.fork("issue-b", agent_id="agent:b"))
-  let _ = expect(b.set_task("issue-b", "status", "blocked"))  // 冲突（b 的 clock 更高）
-  let _ = expect(b.put_fact("repo", "buildTool", "pnpm"))      // 新增事实
+  let _ = expect(b.set_task("issue-b", "status", "blocked")) // 冲突（b 的 clock 更高）
+  let _ = expect(b.put_fact("repo", "buildTool", "pnpm")) // 新增事实
 
   let merged = expect(@loomdb.merge_three_way(base, a, b))
-  assert_eq(merged.task_id(), "issue-a")  // a 是 first box → a.task_id 归结果
+  assert_eq(merged.task_id(), "issue-a") // a 是 first box → a.task_id 归结果
 
   // 全量 rewrite 验证
   for event in merged.events() {
@@ -388,7 +388,7 @@ test "merge_three_way cross taskId works after fork" {
 
   // context 层验证
   let ctx = expect(merged.context("agent:observer", "issue-a"))
-  assert_eq(ctx.status, "blocked")  // b 赢（lamport 更高）
+  assert_eq(ctx.status, "blocked") // b 赢（lamport 更高）
   // a 的 priority 和 base 的 status 都应该保留
   let mut found_priority = false
   for field in ctx.fields {
@@ -465,7 +465,7 @@ test "merge_to_box same taskId is unchanged behavior" {
   let merged = expect(@loomdb.merge_to_box(a, b))
   assert_eq(merged.task_id(), "issue-42")
   let ctx = expect(merged.context("agent:observer", "issue-42"))
-  assert_eq(ctx.status, "blocked")  // lamport 更高者胜
+  assert_eq(ctx.status, "blocked") // lamport 更高者胜
 }
 
 ///|
@@ -545,7 +545,9 @@ test "merged observations converge regardless of merge direction" {
   let executor = expect(
     @loomdb.create_box("issue-shared", agent_id="agent:executor"),
   )
-  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let planner = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(executor.add_observation("ci", "fail", "build failed"))
   let _ = expect(planner.add_observation("ci", "pass", "build passed"))
 

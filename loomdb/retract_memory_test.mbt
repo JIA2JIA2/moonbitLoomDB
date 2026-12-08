@@ -46,7 +46,9 @@ test "retract observations artifacts decisions and clear task fields" {
 
 ///|
 test "retracted memories survive export and import" {
-  let box = expect(@loomdb.create_box("retract-export", agent_id="agent:planner"))
+  let box = expect(
+    @loomdb.create_box("retract-export", agent_id="agent:planner"),
+  )
   let _ = expect(box.put_fact("repo", "tool", "pnpm"))
   let observation = expect(box.add_observation("pytest", "pass", "ok"))
   let observation_id = match observation.kind {

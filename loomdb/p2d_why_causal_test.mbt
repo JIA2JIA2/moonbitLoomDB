@@ -14,9 +14,7 @@ test "why builds causal subgraph from current decision and dependencies" {
     DecisionAdded(id, _, _, _, _) => id
     _ => abort("expected decision event")
   }
-  let evidence = expect(
-    box.add_observation("pnpm test", "pass", "green"),
-  )
+  let evidence = expect(box.add_observation("pnpm test", "pass", "green"))
   let evidence_id = match evidence.kind {
     ObservationAdded(id, _, _, _, _, _) => id
     _ => abort("expected observation event")

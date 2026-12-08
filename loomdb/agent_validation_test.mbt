@@ -11,12 +11,12 @@ test "create rejects invalid agent ids" {
 ///|
 test "import rejects invalid agent id" {
   let invalid = @loomdb.import_events_jsonl(
-    "", "agent-import", agent_id="bad agent",
+    "",
+    "agent-import",
+    agent_id="bad agent",
   ).unwrap_err()
   assert_eq(invalid.code(), "E_INVALID_AGENT_ID")
-  let empty = @loomdb.import_events_jsonl(
-    "", "agent-import", agent_id="",
-  ).unwrap_err()
+  let empty = @loomdb.import_events_jsonl("", "agent-import", agent_id="").unwrap_err()
   assert_eq(empty.code(), "E_EMPTY_AGENT_ID")
   let box = expect(
     @loomdb.import_events_jsonl("", "agent-import", agent_id="agent:copy"),

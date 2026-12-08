@@ -11,7 +11,9 @@ async fn read_events_from_stdin() -> String {
     match maybe_line {
       Some(line) => {
         let body = line.trim_end(chars="\r\n").to_owned()
-        if body == "__END__" { break }
+        if body == "__END__" {
+          break
+        }
         lines.push(body)
       }
       None => break
@@ -44,7 +46,7 @@ async fn resolve_payload(input : @json.Json) -> @json.Json {
   // 重建 JSON：把 data / otherData 字段换成真实数据
   let map : Map[String, @json.Json] = Map([])
   match input {
-    Object(fields) => {
+    Object(fields) =>
       for (k, v) in fields {
         let replaced = if k == "data" && data_via_stdin {
           jstr(resolved_data)
@@ -55,7 +57,6 @@ async fn resolve_payload(input : @json.Json) -> @json.Json {
         }
         map.set(k, replaced)
       }
-    }
     _ => ()
   }
   @json.Json::object(map)
@@ -63,15 +64,22 @@ async fn resolve_payload(input : @json.Json) -> @json.Json {
 
 ///|
 /// 构造成功响应，统一带 ok + cacheHit 字段，其余字段由调用方追加。
-fn ok_response(cache_hit : Bool, extra : Array[(String, @json.Json)]) -> @json.Json {
+fn ok_response(
+  cache_hit : Bool,
+  extra : Array[(String, @json.Json)],
+) -> @json.Json {
   let pairs : Array[(String, @json.Json)] = [
     ("ok", jbool(true)),
     ("cacheHit", jbool(cache_hit)),
   ]
   // 手动追加 extra 到 pairs（Array.concat 不存在）
   let map : Map[String, @json.Json] = Map([])
-  for (k, v) in pairs { map.set(k, v) }
-  for (k, v) in extra { map.set(k, v) }
+  for (k, v) in pairs {
+    map.set(k, v)
+  }
+  for (k, v) in extra {
+    map.set(k, v)
+  }
   @json.Json::object(map)
 }
 
@@ -193,13 +201,14 @@ fn error_json(code : String) -> String {
 //   - 外部强制刷新：payload 带 reload=true 时从 data 重建并覆盖缓存
 // ──────────────────────────────────────────────────────────────
 
+///|
 pub struct BoxCache {
   boxes : Map[String, @loomdb.Box]
 }
 
 ///|
 pub fn BoxCache::new() -> BoxCache {
-  { boxes: Map([]) }
+  { boxes: Map([]), }
 }
 
 ///|
@@ -259,7 +268,11 @@ pub fn BoxCache::get_or_load(
 }
 
 ///|
-pub fn BoxCache::set(self : BoxCache, task_id : String, box : @loomdb.Box) -> Unit {
+pub fn BoxCache::set(
+  self : BoxCache,
+  task_id : String,
+  box : @loomdb.Box,
+) -> Unit {
   self.boxes.set(task_id, box)
 }
 
@@ -384,26 +397,22 @@ fn apply_ops(
         Err(error) => return Err(error)
       }
     } else if op == "retract_observation" {
-      match
-        box.retract_observation(field_string(item, "observationId")) {
+      match box.retract_observation(field_string(item, "observationId")) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
     } else if op == "retract_artifact" {
-      match
-        box.retract_artifact(field_string(item, "artifactId")) {
+      match box.retract_artifact(field_string(item, "artifactId")) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
     } else if op == "retract_decision" {
-      match
-        box.retract_decision(field_string(item, "decisionId")) {
+      match box.retract_decision(field_string(item, "decisionId")) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
     } else if op == "clear_task_field" {
-      match
-        box.clear_task_field(task_id, field_string(item, "field")) {
+      match box.clear_task_field(task_id, field_string(item, "field")) {
         Ok(_) => ()
         Err(error) => return Err(error)
       }
@@ -623,13 +632,17 @@ fn edge_json(edge : @loomdb.CausalEdge) -> @json.Json {
 }
 
 ///|
-fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
+fn run(
+  cache : BoxCache,
+  input : @json.Json,
+) -> Result[@json.Json, @loomdb.LoomError] {
   let op = field_string(input, "op")
   let task_id = field_string(input, "taskId")
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")
   let reload = field_bool(input, "reload")
-  let (box, cache_hit) = match cache.get_or_load(task_id, agent_id, data, reload) {
+  let (box, cache_hit) = match
+    cache.get_or_load(task_id, agent_id, data, reload) {
     Ok((b, h)) => (b, h)
     Err(error) => return Err(error)
   }
@@ -677,7 +690,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     // 协议 v2：调用方声明 protocolVersion>=2 时只回传本次新增事件（appendedEvents），
     // 由 SDK 追加写本地 events.jsonl，避免每次写都全量重导 O(N²)（旧客户端仍拿全量 events）。
     let proto : Int32 = field_int(input, "protocolVersion")
-    let before : Int = box.stored_event_count().to_int()
+    let before : Int32 = box.stored_event_count().to_int()
     match apply_ops(box, task_id, ops) {
       Ok(_) => ()
       Err(error) => return Err(error)
@@ -721,8 +734,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     let view = field_optional(input, "view")
     let sort = field_optional(input, "sort")
     match box.context(agent_id, task_id, as_of?, view?, sort?) {
-      Ok(pack) =>
-        Ok(ok_response(cache_hit, [("context", context_json(pack))]))
+      Ok(pack) => Ok(ok_response(cache_hit, [("context", context_json(pack))]))
       Err(error) => Err(error)
     }
   } else if op == "why" {
@@ -753,9 +765,7 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     match box.next(agent_id, task_id) {
       Ok(actions) =>
         Ok(
-          ok_response(cache_hit, [
-            ("actions", jarr(actions.map(action_json))),
-          ]),
+          ok_response(cache_hit, [("actions", jarr(actions.map(action_json)))]),
         )
       Err(error) => Err(error)
     }
@@ -778,7 +788,8 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
   } else if op == "merge" {
     let other_data = field_string(input, "otherData")
     let other_task_id = field_optional(input, "otherTaskId")
-    let other = match load_box_for_merge(other_task_id.unwrap_or(task_id), agent_id, other_data) {
+    let other = match
+      load_box_for_merge(other_task_id.unwrap_or(task_id), agent_id, other_data) {
       Ok(value) => value
       Err(error) => return Err(error)
     }
@@ -840,8 +851,11 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     let cp_lines : Array[String] = []
     let delta_lines : Array[String] = []
     for e in all_events {
-      if e.clock <= cp_clock { cp_lines.push(@loomdb.event_json(e)) }
-      else { delta_lines.push(@loomdb.event_json(e)) }
+      if e.clock <= cp_clock {
+        cp_lines.push(@loomdb.event_json(e))
+      } else {
+        delta_lines.push(@loomdb.event_json(e))
+      }
     }
     Ok(
       ok_response(cache_hit, [
@@ -881,7 +895,8 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       )
     }
     // import checkpoint → rebuild
-    let cp_box = match @loomdb.import_events_jsonl(checkpoint_data, task_id, agent_id=agent) {
+    let cp_box = match
+      @loomdb.import_events_jsonl(checkpoint_data, task_id, agent_id=agent) {
       Ok(b) => b
       Err(error) => return Err(error)
     }
@@ -942,8 +957,8 @@ async fn main {
   //   我们不想让它永远挂着。做法：在收到第一条有效 request 之前，EOF 次数超过阈值就退出。
   let mut eof_count = 0
   let mut slept_forever = false
-  let mut served_any = false    // 是否成功处理过至少一条 request
-  let max_idle_eof = 5          // 前 5 次 EOF（≈5s）还没收到任何请求就退出
+  let mut served_any = false // 是否成功处理过至少一条 request
+  let max_idle_eof = 5 // 前 5 次 EOF（≈5s）还没收到任何请求就退出
   while true {
     let maybe_line = @stdio.stdin.text.read_until("\n")
     match maybe_line {

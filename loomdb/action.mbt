@@ -94,7 +94,7 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
         depends_on: [],
         requires_approval: false,
         retry_plan: [],
-      storage_key: "",
+        storage_key: "",
       })
     }
   } else if status == "open" {
@@ -160,19 +160,24 @@ fn Box::persisted_action_views(
             reason = "awaiting approval"
           }
         }
-        actions.push((id, {
-          id: state.id,
-          description: state.description,
-          reason,
-          assignee: owner,
-          key: state.key,
-          priority: state.priority,
-          status,
-          depends_on: state.depends_on.copy(),
-          requires_approval: state.requires_approval,
-          retry_plan: action_retry_plan(state),
-          storage_key: id,
-        }))
+        actions.push(
+          (
+            id,
+            {
+              id: state.id,
+              description: state.description,
+              reason,
+              assignee: owner,
+              key: state.key,
+              priority: state.priority,
+              status,
+              depends_on: state.depends_on.copy(),
+              requires_approval: state.requires_approval,
+              retry_plan: action_retry_plan(state),
+              storage_key: id,
+            },
+          ),
+        )
       }
       None => ()
     }

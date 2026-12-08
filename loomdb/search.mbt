@@ -219,7 +219,9 @@ fn Box::cursor_position(
 }
 
 ///|
-fn Box::build_event_index(self : Box) -> (Array[Event], Map[String, Int32], Int32) {
+fn Box::build_event_index(
+  self : Box,
+) -> (Array[Event], Map[String, Int32], Int32) {
   match self.event_index_cache {
     Some(cached) => cached
     None => {

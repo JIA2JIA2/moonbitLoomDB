@@ -42,10 +42,15 @@ fn sorted_events(events : Array[Event]) -> Array[Event] {
   while i < copy.length() {
     match compare_event(copy[i - 1], copy[i]) {
       x if x <= 0 => i = i + 1
-      _ => { sorted = false; i = copy.length() }
+      _ => {
+        sorted = false
+        i = copy.length()
+      }
     }
   }
-  if sorted { return copy }
+  if sorted {
+    return copy
+  }
   copy.sort_by(compare_event)
   copy
 }
@@ -378,10 +383,15 @@ fn[V] sorted_keys(map : Map[String, V]) -> Array[String] {
   while i < keys.length() {
     match keys[i - 1].compare(keys[i]) {
       x if x <= 0 => i = i + 1
-      _ => { sorted = false; i = keys.length() }
+      _ => {
+        sorted = false
+        i = keys.length()
+      }
     }
   }
-  if sorted { return keys }
+  if sorted {
+    return keys
+  }
   keys.sort_by(fn(a, b) { a.compare(b) })
   keys
 }
@@ -389,22 +399,25 @@ fn[V] sorted_keys(map : Map[String, V]) -> Array[String] {
 ///|
 /// canonical() 的 builder：collect 所有片段 → 一次性 join。
 /// 替代 repeated `output = output +`（O(n²) 累积分配）。
-fn canonical_builder(task_id : String, facts : Map[String, FactState],
-                      dependencies : Map[String, DependencyState],
-                      tasks : Map[String, Map[String, FieldState]],
-                      decision_ids : Array[String],
-                      decisions : Map[String, DecisionState],
-                      observation_ids : Array[String],
-                      observations : Map[String, ObservationState],
-                      artifact_ids : Array[String],
-                      artifacts : Map[String, ArtifactState],
-                      policies : Map[String, PolicyState],
-                      actions : Map[String, ActionState],
-                      merge_strategies : Map[String, String],
-                      permissions : Map[String, String],
-                      field_visibility : Map[String, Bool],
-                      sensitive_fields : Map[String, Bool],
-                      integrity_ledger : String?) -> String {
+fn canonical_builder(
+  task_id : String,
+  facts : Map[String, FactState],
+  dependencies : Map[String, DependencyState],
+  tasks : Map[String, Map[String, FieldState]],
+  decision_ids : Array[String],
+  decisions : Map[String, DecisionState],
+  observation_ids : Array[String],
+  observations : Map[String, ObservationState],
+  artifact_ids : Array[String],
+  artifacts : Map[String, ArtifactState],
+  policies : Map[String, PolicyState],
+  actions : Map[String, ActionState],
+  merge_strategies : Map[String, String],
+  permissions : Map[String, String],
+  field_visibility : Map[String, Bool],
+  sensitive_fields : Map[String, Bool],
+  integrity_ledger : String?,
+) -> String {
   let parts : Array[String] = []
   parts.push("loomdb:state:v1|")
   parts.push(escape_field(task_id))
@@ -439,7 +452,7 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
           (match fact.confidence {
             Some(value) => value.to_string()
             None => ""
-          })
+          }),
         )
       None => ()
     }
@@ -447,7 +460,12 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
   for dependency in sorted_keys(dependencies) {
     match dependencies.get(dependency) {
       Some(state) =>
-        parts.push("|dependency|" + escape_field(dependency) + "|" + escape_field(state.event_id))
+        parts.push(
+          "|dependency|" +
+          escape_field(dependency) +
+          "|" +
+          escape_field(state.event_id),
+        )
       None => ()
     }
   }
@@ -465,7 +483,7 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
                 "|" +
                 escape_field(value.value) +
                 "|" +
-                escape_field(value.event_id)
+                escape_field(value.event_id),
               )
             None => ()
           }
@@ -539,7 +557,7 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
           "|" +
           escape_field(value.uri) +
           "|" +
-          escape_field(value.content_hash)
+          escape_field(value.content_hash),
         )
       None => ()
     }
@@ -555,7 +573,7 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
           "|" +
           escape_field(value.value) +
           "|" +
-          (if value.enabled { "1" } else { "0" })
+          (if value.enabled { "1" } else { "0" }),
         )
       None => ()
     }
@@ -587,7 +605,7 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
           "|" +
           escape_field(value.observation_id) +
           "|" +
-          escape_field(value.plan_id)
+          escape_field(value.plan_id),
         )
       None => ()
     }
@@ -595,28 +613,42 @@ fn canonical_builder(task_id : String, facts : Map[String, FactState],
   for field in sorted_keys(merge_strategies) {
     match merge_strategies.get(field) {
       Some(value) =>
-        parts.push("|mstrategy|" + escape_field(field) + "|" + escape_field(value))
+        parts.push(
+          "|mstrategy|" + escape_field(field) + "|" + escape_field(value),
+        )
       None => ()
     }
   }
   for agent in sorted_keys(permissions) {
     match permissions.get(agent) {
       Some(value) =>
-        parts.push("|permission|" + escape_field(agent) + "|" + escape_field(value))
+        parts.push(
+          "|permission|" + escape_field(agent) + "|" + escape_field(value),
+        )
       None => ()
     }
   }
   for key in sorted_keys(field_visibility) {
     match field_visibility.get(key) {
       Some(value) =>
-        parts.push("|visibility|" + escape_field(key) + "|" + (if value { "1" } else { "0" }))
+        parts.push(
+          "|visibility|" +
+          escape_field(key) +
+          "|" +
+          (if value { "1" } else { "0" }),
+        )
       None => ()
     }
   }
   for field in sorted_keys(sensitive_fields) {
     match sensitive_fields.get(field) {
       Some(value) =>
-        parts.push("|sensitive|" + escape_field(field) + "|" + (if value { "1" } else { "0" }))
+        parts.push(
+          "|sensitive|" +
+          escape_field(field) +
+          "|" +
+          (if value { "1" } else { "0" }),
+        )
       None => ()
     }
   }
@@ -634,11 +666,23 @@ fn Box::canonical(self : Box) -> String {
     Some(cached) => cached
     None => {
       let built = canonical_builder(
-        self.task_id, self.facts, self.dependencies, self.tasks,
-        self.decision_ids, self.decisions, self.observation_ids, self.observations,
-        self.artifact_ids, self.artifacts, self.policies, self.actions,
-        self.merge_strategies, self.permissions, self.field_visibility,
-        self.sensitive_fields, self.integrity_ledger,
+        self.task_id,
+        self.facts,
+        self.dependencies,
+        self.tasks,
+        self.decision_ids,
+        self.decisions,
+        self.observation_ids,
+        self.observations,
+        self.artifact_ids,
+        self.artifacts,
+        self.policies,
+        self.actions,
+        self.merge_strategies,
+        self.permissions,
+        self.field_visibility,
+        self.sensitive_fields,
+        self.integrity_ledger,
       )
       self.canonical_cache = Some(built)
       built
@@ -651,12 +695,11 @@ pub fn Box::state_hash(self : Box) -> String {
   match self.state_hash_cache {
     Some(h) => h
     None => {
-      let computed =
-        if self.event_count() == 0 {
-          "sha256:" + "0".repeat(64)
-        } else {
-          "sha256:" + sha256_hex(self.canonical())
-        }
+      let computed = if self.event_count() == 0 {
+        "sha256:" + "0".repeat(64)
+      } else {
+        "sha256:" + sha256_hex(self.canonical())
+      }
       self.state_hash_cache = Some(computed)
       computed
     }
@@ -699,7 +742,11 @@ fn json_escape(value : String) -> String {
   // 常见 id/subject/predicate/object/中文文本均走此路径，避免逐字符分配 String 再 join。
   let mut needs_escape = false
   for char in value {
-    if char == '"' || char == '\\' || char == '\n' || char == '\r' || char == '\t' {
+    if char == '"' ||
+      char == '\\' ||
+      char == '\n' ||
+      char == '\r' ||
+      char == '\t' {
       needs_escape = true
     } else if char.to_int() < 0x20 {
       needs_escape = true
@@ -924,9 +971,7 @@ pub fn event_json(event : Event) -> String {
       json_escape(id) +
       "\""
     ObservationRetracted(id) =>
-      ",\"kind\":\"obs-retract\",\"observationId\":\"" +
-      json_escape(id) +
-      "\""
+      ",\"kind\":\"obs-retract\",\"observationId\":\"" + json_escape(id) + "\""
     ArtifactRetracted(id) =>
       ",\"kind\":\"artifact-retract\",\"artifactId\":\"" +
       json_escape(id) +
@@ -940,11 +985,18 @@ pub fn event_json(event : Event) -> String {
   }
   let payload = "{" + body[1:].to_owned() + "}"
   head +
-  ",\"type\":\"" + event_type_name(event.kind) + "\"" +
-  ",\"actor\":\"" + json_escape(event.author) + "\"" +
-  ",\"lamport\":" + event.clock.to_string() +
-  ",\"payload\":" + payload +
-  ",\"refs\":" + event_refs_json(event.kind) +
+  ",\"type\":\"" +
+  event_type_name(event.kind) +
+  "\"" +
+  ",\"actor\":\"" +
+  json_escape(event.author) +
+  "\"" +
+  ",\"lamport\":" +
+  event.clock.to_string() +
+  ",\"payload\":" +
+  payload +
+  ",\"refs\":" +
+  event_refs_json(event.kind) +
   body +
   "}"
 }
@@ -1018,7 +1070,7 @@ pub fn Box::export_events_jsonl(self : Box) -> String {
 /// 新事件恒 append 末尾且 clock 递增，故 self.events 始终有序，无需 sorted/全量遍历，
 /// 复杂度 O(新增)。供 bridge 的 apply 在协议 v2 下回传 appendedEvents，避免每次写
 /// 全量重导 events（append N 次 → O(N²)）。
-pub fn Box::export_events_jsonl_from(self : Box, start : Int) -> String {
+pub fn Box::export_events_jsonl_from(self : Box, start : Int32) -> String {
   let parts : Array[String] = []
   let n = self.events.length()
   let mut i = start

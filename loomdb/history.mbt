@@ -12,10 +12,11 @@ fn resolve_position(
       } else {
         Ok(index)
       }
-    None => match id_to_position.get(at) {
-      Some(pos) => Ok(dropped + pos + 1)
-      None => Err(UnknownEvent)
-    }
+    None =>
+      match id_to_position.get(at) {
+        Some(pos) => Ok(dropped + pos + 1)
+        None => Err(UnknownEvent)
+      }
   }
 }
 
@@ -30,11 +31,13 @@ pub fn Box::load_history(
   for index in 0..<ordered.length() {
     id_to_position.set(ordered[index].id, index)
   }
-  let from_position = match resolve_position(from, ordered, id_to_position, dropped) {
+  let from_position = match
+    resolve_position(from, ordered, id_to_position, dropped) {
     Ok(value) => value
     Err(error) => return Err(error)
   }
-  let to_position = match resolve_position(to, ordered, id_to_position, dropped) {
+  let to_position = match
+    resolve_position(to, ordered, id_to_position, dropped) {
     Ok(value) => value
     Err(error) => return Err(error)
   }

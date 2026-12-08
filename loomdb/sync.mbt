@@ -279,7 +279,9 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
   // 跨 taskId：rewrite b 的 task kind 事件归 a.task_id
   let events_to_merge = if a.task_id != b.task_id {
     b.events.map(fn(e) { rewrite_event_for_task(e, "", a.task_id) })
-  } else { b.events }
+  } else {
+    b.events
+  }
   let merged = a.copy_box_for_merge()
   match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)

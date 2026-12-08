@@ -595,7 +595,10 @@ fn index_gather(
   into : Map[String, Bool],
 ) -> Unit {
   match index.get(name) {
-    Some(keys) => for key in keys { into.set(key, true) }
+    Some(keys) =>
+      for key in keys {
+        into.set(key, true)
+      }
     None => ()
   }
 }
@@ -640,7 +643,11 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
   for key in self.observation_ids {
     match self.observations.get(key) {
       Some(value) => {
-        index_add_key(self.observation_origin_index, observation_origin(key), key)
+        index_add_key(
+          self.observation_origin_index,
+          observation_origin(key),
+          key,
+        )
         index_add_key(self.observation_display_index, value.id, key)
       }
       None => ()
@@ -668,10 +675,19 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
 }
 
 ///|
+
 ///|
 fn Box::apply_one_event(self : Box, event : Event) -> Unit {
   match event.kind {
-    FactSet(subject, predicate, object, valid_from, valid_to, source, confidence) => {
+    FactSet(
+      subject,
+      predicate,
+      object,
+      valid_from,
+      valid_to,
+      source,
+      confidence,
+    ) => {
       let key = subject + "\u{1f}" + predicate
       self.facts.set(key, {
         object,
@@ -738,18 +754,15 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       let origin = decision_origin(key)
       let mut collision = false
       match self.decision_origin_index.get(origin) {
-        Some(keys) => for other in keys {
-          if other != key {
-            collision = true
+        Some(keys) =>
+          for other in keys {
+            if other != key {
+              collision = true
+            }
           }
-        }
         None => ()
       }
-      let display = if collision {
-        decision_fallback(key)
-      } else {
-        id
-      }
+      let display = if collision { decision_fallback(key) } else { id }
       match self.decisions.get(key) {
         Some(previous) =>
           index_remove_key(self.decision_display_index, previous.id, key)
@@ -768,39 +781,47 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       index_add_key(self.decision_display_index, display, key)
       if collision {
         match self.decision_origin_index.get(origin) {
-          Some(keys) => for other in keys {
-            if other != key {
-              match self.decisions.get(other) {
-                Some(value) => {
-                  let fallback = decision_fallback(other)
-                  if value.id != fallback {
-                    index_remove_key(
-                      self.decision_display_index, value.id, other,
-                    )
-                    self.decisions.set(other, {
-                      id: fallback,
-                      question: value.question,
-                      choice: value.choice,
-                      rationale: value.rationale,
-                      supersedes: value.supersedes,
-                      superseded_by: value.superseded_by,
-                      depends_on: value.depends_on.copy(),
-                    })
-                    index_add_key(
-                      self.decision_display_index, fallback, other,
-                    )
+          Some(keys) =>
+            for other in keys {
+              if other != key {
+                match self.decisions.get(other) {
+                  Some(value) => {
+                    let fallback = decision_fallback(other)
+                    if value.id != fallback {
+                      index_remove_key(
+                        self.decision_display_index,
+                        value.id,
+                        other,
+                      )
+                      self.decisions.set(other, {
+                        id: fallback,
+                        question: value.question,
+                        choice: value.choice,
+                        rationale: value.rationale,
+                        supersedes: value.supersedes,
+                        superseded_by: value.superseded_by,
+                        depends_on: value.depends_on.copy(),
+                      })
+                      index_add_key(
+                        self.decision_display_index,
+                        fallback,
+                        other,
+                      )
+                    }
                   }
+                  None => ()
                 }
-                None => ()
               }
             }
-          }
           None => ()
         }
       }
       match supersedes {
         Some(previous) => {
-          let previous_key = self.decision_storage_key_for(previous, event.author)
+          let previous_key = self.decision_storage_key_for(
+            previous,
+            event.author,
+          )
           if previous_key != "" {
             match self.decisions.get(previous_key) {
               Some(old) => old.superseded_by = Some(display)
@@ -812,7 +833,7 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       }
     }
     DecisionDepends(decision_id, dependency) => {
-let key = self.decision_storage_key_for(decision_id, event.author)
+      let key = self.decision_storage_key_for(decision_id, event.author)
       if key != "" {
         match self.decisions.get(key) {
           Some(decision) =>
@@ -841,11 +862,12 @@ let key = self.decision_storage_key_for(decision_id, event.author)
       }
       let mut used_by_other = false
       match self.observation_display_index.get(id) {
-        Some(keys) => for other in keys {
-          if other != storage_key {
-            used_by_other = true
+        Some(keys) =>
+          for other in keys {
+            if other != storage_key {
+              used_by_other = true
+            }
           }
-        }
         None => ()
       }
       let logical_id = if used_by_other { fallback_key } else { id }
@@ -855,7 +877,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
       match self.observations.get(storage_key) {
         Some(previous) => {
           index_remove_key(
-            self.observation_display_index, previous.id, storage_key,
+            self.observation_display_index,
+            previous.id,
+            storage_key,
           )
           index_remove_key(
             self.observation_origin_index,
@@ -880,7 +904,7 @@ let key = self.decision_storage_key_for(decision_id, event.author)
       )
       index_add_key(self.observation_display_index, logical_id, storage_key)
     }
-    ArtifactAdded(id, name, uri, content_hash) => {
+    ArtifactAdded(id, name, uri, content_hash) =>
       if self.artifact_by_hash(content_hash) is None {
         // 产物同样以事件坐标存储；同号冲突时全部改为 author#art{clock}。
         let key = event.id
@@ -890,11 +914,12 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         let origin = artifact_origin(key)
         let mut collision = false
         match self.artifact_origin_index.get(origin) {
-          Some(keys) => for other in keys {
-            if other != key {
-              collision = true
+          Some(keys) =>
+            for other in keys {
+              if other != key {
+                collision = true
+              }
             }
-          }
           None => ()
         }
         let display = if collision { artifact_fallback(key) } else { id }
@@ -902,51 +927,52 @@ let key = self.decision_storage_key_for(decision_id, event.author)
           Some(previous) => {
             index_remove_key(self.artifact_display_index, previous.id, key)
             index_remove_key(
-              self.artifact_hash_index, previous.content_hash, key,
+              self.artifact_hash_index,
+              previous.content_hash,
+              key,
             )
           }
           None => ()
         }
-        self.artifacts.set(key, {
-          id: display,
-          name,
-          uri,
-          content_hash,
-        })
+        self.artifacts.set(key, { id: display, name, uri, content_hash, })
         index_add_key(self.artifact_origin_index, origin, key)
         index_add_key(self.artifact_display_index, display, key)
         index_add_key(self.artifact_hash_index, content_hash, key)
         if collision {
           match self.artifact_origin_index.get(origin) {
-            Some(keys) => for other in keys {
-              if other != key {
-                match self.artifacts.get(other) {
-                  Some(value) => {
-                    let fallback = artifact_fallback(other)
-                    if value.id != fallback {
-                      index_remove_key(
-                        self.artifact_display_index, value.id, other,
-                      )
-                      self.artifacts.set(other, {
-                        id: fallback,
-                        name: value.name,
-                        uri: value.uri,
-                        content_hash: value.content_hash,
-                      })
-                      index_add_key(
-                        self.artifact_display_index, fallback, other,
-                      )
+            Some(keys) =>
+              for other in keys {
+                if other != key {
+                  match self.artifacts.get(other) {
+                    Some(value) => {
+                      let fallback = artifact_fallback(other)
+                      if value.id != fallback {
+                        index_remove_key(
+                          self.artifact_display_index,
+                          value.id,
+                          other,
+                        )
+                        self.artifacts.set(other, {
+                          id: fallback,
+                          name: value.name,
+                          uri: value.uri,
+                          content_hash: value.content_hash,
+                        })
+                        index_add_key(
+                          self.artifact_display_index,
+                          fallback,
+                          other,
+                        )
+                      }
                     }
+                    None => ()
                   }
-                  None => ()
                 }
               }
-            }
             None => ()
           }
         }
       }
-    }
     PolicySet(scope, key, value, enabled) =>
       self.policies.set(policy_storage_key(scope, key), {
         scope,
@@ -998,7 +1024,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         Some(previous) => {
           index_remove_key(self.action_display_index, previous.id, storage_key)
           index_remove_key(
-            self.action_origin_index, action_origin(storage_key), storage_key,
+            self.action_origin_index,
+            action_origin(storage_key),
+            storage_key,
           )
         }
         None => ()
@@ -1018,7 +1046,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         plan_id,
       })
       index_add_key(
-        self.action_origin_index, action_origin(storage_key), storage_key,
+        self.action_origin_index,
+        action_origin(storage_key),
+        storage_key,
       )
       index_add_key(self.action_display_index, display, storage_key)
       if collision {
@@ -1070,7 +1100,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         match self.decisions.get(key) {
           Some(value) => {
             index_remove_key(
-              self.decision_origin_index, decision_origin(key), key,
+              self.decision_origin_index,
+              decision_origin(key),
+              key,
             )
             index_remove_key(self.decision_display_index, value.id, key)
           }
@@ -1086,7 +1118,9 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         match self.observations.get(key) {
           Some(value) => {
             index_remove_key(
-              self.observation_origin_index, observation_origin(key), key,
+              self.observation_origin_index,
+              observation_origin(key),
+              key,
             )
             index_remove_key(self.observation_display_index, value.id, key)
           }
@@ -1102,12 +1136,12 @@ let key = self.decision_storage_key_for(decision_id, event.author)
         match self.artifacts.get(key) {
           Some(value) => {
             index_remove_key(
-              self.artifact_origin_index, artifact_origin(key), key,
+              self.artifact_origin_index,
+              artifact_origin(key),
+              key,
             )
             index_remove_key(self.artifact_display_index, value.id, key)
-            index_remove_key(
-              self.artifact_hash_index, value.content_hash, key,
-            )
+            index_remove_key(self.artifact_hash_index, value.content_hash, key)
           }
           None => ()
         }
@@ -1139,13 +1173,17 @@ fn Box::rebuild(self : Box) -> Unit {
   // ── 1. 计算最大 clock，快速路径检测 ────────────────────────
   let mut max_clock : Int32 = 0
   for e in self.events {
-    if e.clock > max_clock { max_clock = e.clock }
+    if e.clock > max_clock {
+      max_clock = e.clock
+    }
   }
   let current_count = self.events.length()
   // 快速路径：events 集合完全没变（max_clock + count 都没变）
   // 注意：merge push 同 clock 的 back-dated 事件 → count 变大 → 不触发（正确）
   //       compact 切分 → max_clock 变小 + count 变小 → 不触发（正确）
-  if self.replayed_clock == max_clock && self.replayed_count == current_count && max_clock > 0 {
+  if self.replayed_clock == max_clock &&
+    self.replayed_count == current_count &&
+    max_clock > 0 {
     let _hash = self.state_hash()
     return
   }
@@ -1188,21 +1226,23 @@ fn Box::rebuild(self : Box) -> Unit {
       Some(base) => {
         for key in base.facts.keys() {
           match base.facts.get(key) {
-            Some(value) => self.facts.set(key, {
-              object: value.object,
-              event_id: value.event_id,
-              retracted: value.retracted,
-              valid_from: value.valid_from,
-              valid_to: value.valid_to,
-              source: value.source,
-              confidence: value.confidence,
-            })
+            Some(value) =>
+              self.facts.set(key, {
+                object: value.object,
+                event_id: value.event_id,
+                retracted: value.retracted,
+                valid_from: value.valid_from,
+                valid_to: value.valid_to,
+                source: value.source,
+                confidence: value.confidence,
+              })
             None => ()
           }
         }
         for dep in base.dependencies.keys() {
           match base.dependencies.get(dep) {
-            Some(value) => self.dependencies.set(dep, { event_id: value.event_id })
+            Some(value) =>
+              self.dependencies.set(dep, { event_id: value.event_id, })
             None => ()
           }
         }
@@ -1214,48 +1254,57 @@ fn Box::rebuild(self : Box) -> Unit {
         }
         for id in base.decision_ids {
           match base.decisions.get(id) {
-            Some(value) => self.decisions.set(id, {
-              id: value.id,
-              question: value.question,
-              choice: value.choice,
-              rationale: value.rationale,
-              supersedes: value.supersedes,
-              superseded_by: value.superseded_by,
-              depends_on: value.depends_on.copy(),
-            })
+            Some(value) =>
+              self.decisions.set(id, {
+                id: value.id,
+                question: value.question,
+                choice: value.choice,
+                rationale: value.rationale,
+                supersedes: value.supersedes,
+                superseded_by: value.superseded_by,
+                depends_on: value.depends_on.copy(),
+              })
             None => ()
           }
           self.decision_ids.push(id)
         }
         for id in base.observation_ids {
           match base.observations.get(id) {
-            Some(value) => self.observations.set(id, {
-              id: value.id,
-              tool: value.tool,
-              status: value.status,
-              summary: value.summary,
-              task_id: value.task_id,
-              output_ref: value.output_ref,
-            })
+            Some(value) =>
+              self.observations.set(id, {
+                id: value.id,
+                tool: value.tool,
+                status: value.status,
+                summary: value.summary,
+                task_id: value.task_id,
+                output_ref: value.output_ref,
+              })
             None => ()
           }
           self.observation_ids.push(id)
         }
         for id in base.artifact_ids {
           match base.artifacts.get(id) {
-            Some(value) => self.artifacts.set(id, {
-              id: value.id,
-              name: value.name,
-              uri: value.uri,
-              content_hash: value.content_hash,
-            })
+            Some(value) =>
+              self.artifacts.set(id, {
+                id: value.id,
+                name: value.name,
+                uri: value.uri,
+                content_hash: value.content_hash,
+              })
             None => ()
           }
           self.artifact_ids.push(id)
         }
         for sk in base.policies.keys() {
           match base.policies.get(sk) {
-            Some(v) => self.policies.set(sk, { scope: v.scope, key: v.key, value: v.value, enabled: v.enabled })
+            Some(v) =>
+              self.policies.set(sk, {
+                scope: v.scope,
+                key: v.key,
+                value: v.value,
+                enabled: v.enabled,
+              })
             None => ()
           }
         }
@@ -1289,20 +1338,21 @@ fn Box::rebuild(self : Box) -> Unit {
         }
         for id in base.action_ids {
           match base.actions.get(id) {
-            Some(value) => self.actions.set(id, {
-              id: value.id,
-              key: value.key,
-              description: value.description,
-              priority: value.priority,
-              depends_on: value.depends_on.copy(),
-              requires_approval: value.requires_approval,
-              retry_delay: value.retry_delay,
-              retry_max: value.retry_max,
-              attempts: value.attempts,
-              status: value.status,
-              observation_id: value.observation_id,
-              plan_id: value.plan_id,
-            })
+            Some(value) =>
+              self.actions.set(id, {
+                id: value.id,
+                key: value.key,
+                description: value.description,
+                priority: value.priority,
+                depends_on: value.depends_on.copy(),
+                requires_approval: value.requires_approval,
+                retry_delay: value.retry_delay,
+                retry_max: value.retry_max,
+                attempts: value.attempts,
+                status: value.status,
+                observation_id: value.observation_id,
+                plan_id: value.plan_id,
+              })
             None => ()
           }
           self.action_ids.push(id)
@@ -1465,7 +1515,7 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       }
       self.upsert_search_hit(key, hit)
     }
-    ArtifactAdded(_, _, _, _) => {
+    ArtifactAdded(_, _, _, _) =>
       // 只有 content_hash 去重后 self.artifacts 里真的新增了才 upsert
       match self.artifacts.get(event.id) {
         Some(art) => {
@@ -1486,15 +1536,14 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
           }
           self.upsert_search_hit(key, hit)
         }
-        None => ()  // 被 artifact_by_hash 去重了，不进 hits
+        None => () // 被 artifact_by_hash 去重了，不进 hits
       }
-    }
     DependencyAdded(_, dependency) => {
       let key = "dependency:" + dependency
       let position = self.current_position(event.id)
       // 只有首次添加的 DependencyAdded 事件有意义（LWW 不覆盖依赖）
       match self.search_index_id_index.get(key) {
-        Some(_) => ()  // 已存在，不重复 push
+        Some(_) => () // 已存在，不重复 push
         None => {
           let fields : Map[String, String] = Map([])
           fields.set("dependency", dependency)
@@ -1515,41 +1564,45 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       let key = "dependency:" + dependency
       self.remove_search_hit(key)
     }
-    _ => ()  // 其他 EventKind 不影响 search_index
+    _ => () // 其他 EventKind 不影响 search_index
   }
 }
 
 ///|
 fn Box::current_position(self : Box, event_id : String) -> Int32 {
   match self.event_index_cache {
-    Some((_, positions, _)) => match positions.get(event_id) {
-      Some(pos) => pos
-      None => 0
-    }
+    Some((_, positions, _)) =>
+      match positions.get(event_id) {
+        Some(pos) => pos
+        None => 0
+      }
     None => 0
   }
 }
 
 ///|
-fn Box::upsert_search_hit(self : Box, index_key : String, hit : SearchHit) -> Unit {
+fn Box::upsert_search_hit(
+  self : Box,
+  index_key : String,
+  hit : SearchHit,
+) -> Unit {
   match self.search_index_cache {
-    Some(hits) => {
+    Some(hits) =>
       match self.search_index_id_index.get(index_key) {
-        Some(pos) => hits[pos] = hit   // LWW 覆盖同 id
+        Some(pos) => hits[pos] = hit // LWW 覆盖同 id
         None => {
           self.search_index_id_index.set(index_key, hits.length())
           hits.push(hit)
         }
       }
-    }
-    None => ()  // 无缓存时跳过，下次 search_index() 会全量构建
+    None => () // 无缓存时跳过，下次 search_index() 会全量构建
   }
 }
 
 ///|
 fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
   match self.search_index_cache {
-    Some(hits) => {
+    Some(hits) =>
       match self.search_index_id_index.get(index_key) {
         Some(pos) => {
           ignore(hits.remove(pos))
@@ -1565,7 +1618,6 @@ fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
         }
         None => ()
       }
-    }
     None => ()
   }
 }
@@ -1646,7 +1698,10 @@ pub fn Box::stored_event_count(self : Box) -> Int32 {
 /// 增量 apply 一组事件到已 rebuild 好的 Box。用于 checkpoint + delta restore：
 /// checkpoint.restore() 得到 prefix box.clock = N，然后 new_events 全 clock > N。
 /// O(delta) 增量更新，不重新 rebuild 所有事件。
-pub fn Box::apply_events_incremental(self : Box, new_events : Array[Event]) -> Box {
+pub fn Box::apply_events_incremental(
+  self : Box,
+  new_events : Array[Event],
+) -> Box {
   let baseline = self.clock
   let known : Map[String, Unit] = Map([])
   for event in self.events {
@@ -1723,7 +1778,7 @@ fn valid_date(value : String) -> Bool {
   if month < 1 || month > 12 {
     return false
   }
-  let leap = (year % 400 == 0) || (year % 4 == 0 && year % 100 != 0)
+  let leap = year % 400 == 0 || (year % 4 == 0 && year % 100 != 0)
   let days = match month {
     2 => if leap { 29 } else { 28 }
     4 | 6 | 9 | 11 => 30
@@ -2254,7 +2309,9 @@ fn observation_storage_clock(key : String) -> Int32 {
 
 ///|
 fn compare_storage_key(a : String, b : String) -> Int32 {
-  let by_clock = observation_storage_clock(a).compare(observation_storage_clock(b))
+  let by_clock = observation_storage_clock(a).compare(
+    observation_storage_clock(b),
+  )
   if by_clock != 0 {
     return by_clock
   }
@@ -2352,7 +2409,11 @@ fn Box::normalize_observation_ids(self : Box) -> Unit {
   for key in self.observation_ids {
     match self.observations.get(key) {
       Some(value) => {
-        index_add_key(self.observation_origin_index, observation_origin(key), key)
+        index_add_key(
+          self.observation_origin_index,
+          observation_origin(key),
+          key,
+        )
         index_add_key(self.observation_display_index, value.id, key)
       }
       None => ()
@@ -2552,7 +2613,10 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let supersedes = match value.supersedes {
           Some(raw) => {
             let display = resolve_entity_candidate(
-              idx.decision_candidates, idx.decision_display, raw, author,
+              idx.decision_candidates,
+              idx.decision_display,
+              raw,
+              author,
             )
             Some(if display == "" { raw } else { display })
           }
@@ -2561,7 +2625,10 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let superseded_by = match value.superseded_by {
           Some(raw) => {
             let display = resolve_entity_candidate(
-              idx.decision_candidates, idx.decision_display, raw, author,
+              idx.decision_candidates,
+              idx.decision_display,
+              raw,
+              author,
             )
             Some(if display == "" { raw } else { display })
           }
@@ -2588,7 +2655,10 @@ fn Box::rewrite_references(self : Box) -> Unit {
         let depends : Array[String] = []
         for dependency in value.depends_on {
           let display = resolve_entity_candidate(
-            idx.action_candidates, idx.action_display, dependency, author,
+            idx.action_candidates,
+            idx.action_display,
+            dependency,
+            author,
           )
           depends.push(if display == "" { dependency } else { display })
         }
@@ -2601,7 +2671,11 @@ fn Box::rewrite_references(self : Box) -> Unit {
             value.observation_id,
             author,
           )
-          if display == "" { value.observation_id } else { display }
+          if display == "" {
+            value.observation_id
+          } else {
+            display
+          }
         }
         self.actions.set(key, {
           id: value.id,
@@ -2635,7 +2709,13 @@ fn Box::rewrite_references(self : Box) -> Unit {
                 raw,
                 storage_key_author(key),
               )
-              Some(if display == "" { reference } else { "artifact:" + display })
+              Some(
+                if display == "" {
+                  reference
+                } else {
+                  "artifact:" + display
+                },
+              )
             } else {
               Some(reference)
             }
@@ -2653,7 +2733,6 @@ fn Box::rewrite_references(self : Box) -> Unit {
       None => ()
     }
   }
-
 }
 
 ///|
@@ -2766,14 +2845,14 @@ fn Box::compute_reference_index(self : Box) -> ReferenceIndex {
     }
   }
   {
-    observation_candidates: observation_candidates,
-    observation_display: observation_display,
-    decision_candidates: decision_candidates,
-    decision_display: decision_display,
-    artifact_candidates: artifact_candidates,
-    artifact_display: artifact_display,
-    action_candidates: action_candidates,
-    action_display: action_display,
+    observation_candidates,
+    observation_display,
+    decision_candidates,
+    decision_display,
+    artifact_candidates,
+    artifact_display,
+    action_candidates,
+    action_display,
   }
 }
 
@@ -2789,53 +2868,69 @@ fn reference_target_exists(idx : ReferenceIndex, reference : String) -> Bool {
   }
   if reference.has_prefix("observation:") {
     return resolve_entity_candidate(
-      idx.observation_candidates,
-      idx.observation_display,
-      reference[12:].to_owned(),
-      "",
-    ) != ""
+        idx.observation_candidates,
+        idx.observation_display,
+        reference[12:].to_owned(),
+        "",
+      ) !=
+      ""
   } else if reference.has_prefix("decision:") {
     return resolve_entity_candidate(
-      idx.decision_candidates,
-      idx.decision_display,
-      reference[9:].to_owned(),
-      "",
-    ) != ""
+        idx.decision_candidates,
+        idx.decision_display,
+        reference[9:].to_owned(),
+        "",
+      ) !=
+      ""
   } else if reference.has_prefix("artifact:") {
     return resolve_entity_candidate(
-      idx.artifact_candidates,
-      idx.artifact_display,
-      reference[9:].to_owned(),
-      "",
-    ) != ""
+        idx.artifact_candidates,
+        idx.artifact_display,
+        reference[9:].to_owned(),
+        "",
+      ) !=
+      ""
   } else if reference.has_prefix("action:") {
     return resolve_entity_candidate(
-      idx.action_candidates,
-      idx.action_display,
-      reference[7:].to_owned(),
-      "",
-    ) != ""
+        idx.action_candidates,
+        idx.action_display,
+        reference[7:].to_owned(),
+        "",
+      ) !=
+      ""
   }
   let observation = resolve_entity_candidate(
-    idx.observation_candidates, idx.observation_display, reference, "",
+    idx.observation_candidates,
+    idx.observation_display,
+    reference,
+    "",
   )
   if observation != "" {
     return true
   }
   let decision = resolve_entity_candidate(
-    idx.decision_candidates, idx.decision_display, reference, "",
+    idx.decision_candidates,
+    idx.decision_display,
+    reference,
+    "",
   )
   if decision != "" {
     return true
   }
   let artifact = resolve_entity_candidate(
-    idx.artifact_candidates, idx.artifact_display, reference, "",
+    idx.artifact_candidates,
+    idx.artifact_display,
+    reference,
+    "",
   )
   if artifact != "" {
     return true
   }
   let action = resolve_entity_candidate(
-    idx.action_candidates, idx.action_display, reference, "",
+    idx.action_candidates,
+    idx.action_display,
+    reference,
+    "",
   )
   action != ""
 }
@@ -2885,7 +2980,7 @@ pub fn Box::dangling_references(self : Box) -> Array[DanglingReference] {
               result.push({
                 category: "observation",
                 owner: observation.id,
-                reference: reference,
+                reference,
               })
             }
           None => ()
@@ -3267,9 +3362,7 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   let merged = a.copy_box_for_merge()
   let events_to_merge = if a.task_id != b.task_id {
     // 跨 taskId 合并：改写 b 事件里的 task kind 字段归 a
-    b.events.map(fn(e) {
-      rewrite_event_for_task(e, b.task_id, a.task_id)
-    })
+    b.events.map(fn(e) { rewrite_event_for_task(e, b.task_id, a.task_id) })
   } else {
     b.events
   }

@@ -128,10 +128,11 @@ test "import events rejects malformed and mismatched data" {
   assert_eq(duplicate.code(), "E_INVALID_EVENT")
   // import 现在会自动 rewrite task kind 事件归目标 task_id
   // 注意 id 必须是 author#clock 格式（valid_event 强约束）
-  match @loomdb.import_events_jsonl(
-    "{\"id\":\"a#2\",\"author\":\"a\",\"clock\":2,\"kind\":\"task\",\"taskId\":\"issue-42\",\"field\":\"status\",\"value\":\"blocked\"}",
-    "issue-9",
-  ) {
+  match
+    @loomdb.import_events_jsonl(
+      "{\"id\":\"a#2\",\"author\":\"a\",\"clock\":2,\"kind\":\"task\",\"taskId\":\"issue-42\",\"field\":\"status\",\"value\":\"blocked\"}",
+      "issue-9",
+    ) {
     Ok(merged) => assert_eq(merged.task_id(), "issue-9")
     Err(err) => assert_eq(err.code(), "should-not-fail")
   }

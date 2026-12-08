@@ -33,6 +33,8 @@ test "retract/clear events survive text/snapshot/pack roundtrip" {
   assert_eq(restored2.state_hash(), original_hash)
   // 3) pack → unpack_box
   let packed = b.pack()
-  let restored3 = expect(@loomdb.unpack_box(packed.content, agent_id="agent:r3"))
+  let restored3 = expect(
+    @loomdb.unpack_box(packed.content, agent_id="agent:r3"),
+  )
   assert_eq(restored3.state_hash(), original_hash)
 }

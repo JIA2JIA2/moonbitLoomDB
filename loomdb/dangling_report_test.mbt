@@ -5,12 +5,9 @@ test "dangling references report unresolved entity references" {
   let box = expect(@loomdb.create_box("dangling-report", agent_id="agent:a"))
   let _ = expect(box.add_observation("t", "pass", "ok"))
   let _ = expect(
-    box.add_decision(
-      "q",
-      "c",
-      "r",
-      depends_on=["observation:o1", "observation:o99"],
-    ),
+    box.add_decision("q", "c", "r", depends_on=[
+      "observation:o1", "observation:o99",
+    ]),
   )
   let _ = expect(box.add_action("k", "d", "P0", depends_on=["action:a99"]))
   let _ = expect(

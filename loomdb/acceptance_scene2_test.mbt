@@ -95,7 +95,10 @@ test "scene2 acceptance: fail and pass observations survive merge and drive bloc
   //    重复合并幂等：同 taskId 结果 stateHash 不变。
   let again = expect(@loomdb.merge_to_box(merged, planner))
   assert_eq(again.state_hash(), merged.state_hash())
-  assert_eq(expect(again.context("agent:observer", "issue-exec")).observations.length(), 2)
+  assert_eq(
+    expect(again.context("agent:observer", "issue-exec")).observations.length(),
+    2,
+  )
 }
 
 ///|
@@ -135,16 +138,13 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
 
   // 执行回写：修复动作以成功观测收尾。
   let _ = expect(
-    merged.complete_action(
-      fix_id,
-      {
-        tool: "pytest",
-        status: "pass",
-        summary: "fixed and verified",
-        task_ref: None,
-        output_ref: None,
-      },
-    ),
+    merged.complete_action(fix_id, {
+      tool: "pytest",
+      status: "pass",
+      summary: "fixed and verified",
+      task_ref: None,
+      output_ref: None,
+    }),
   )
   // 成功完成的动作不再出现在待办中。
   for action in expect(merged.next("agent:executor", "issue-exec")) {
@@ -162,7 +162,8 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
   let mut fail_event_traced = false
   for event in merged.events() {
     match event.kind {
-      ObservationAdded(_, _, "fail", "64/64 ok", _, _) => fail_event_traced = true
+      ObservationAdded(_, _, "fail", "64/64 ok", _, _) =>
+        fail_event_traced = true
       _ => ()
     }
   }
@@ -170,7 +171,9 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
   assert_eq(ctx.observations.length(), 3)
 
   // 落盘重开：JSONL 导出/导入路径。
-  let reopened = expect(@loomdb.import_box(merged.export_text(), "agent:executor"))
+  let reopened = expect(
+    @loomdb.import_box(merged.export_text(), "agent:executor"),
+  )
   assert_eq(reopened.state_hash(), merged.state_hash())
   let reopened_ctx = expect(reopened.context("agent:observer", "issue-exec"))
   assert_eq(reopened_ctx.observations.length(), 3)
@@ -198,10 +201,14 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
 
   // 快照路径：保存 → 重新打开。
   let store = @loomdb.new_store()
-  let persisted = expect(store.create_box("issue-exec", agent_id="agent:executor"))
+  let persisted = expect(
+    store.create_box("issue-exec", agent_id="agent:executor"),
+  )
   let _ = expect(persisted.put_fact("repo", "buildTool", "pnpm"))
   let _ = expect(persisted.add_observation("pytest", "fail", "64/64 ok"))
-  let _ = expect(persisted.add_action("fix-pytest", "修复 pytest 失败: 64/64 ok", "P0"))
+  let _ = expect(
+    persisted.add_action("fix-pytest", "修复 pytest 失败: 64/64 ok", "P0"),
+  )
   let snapshot = expect(store.snapshot("issue-exec"))
   let restored = expect(snapshot.restore(agent_id="agent:executor"))
   assert_eq(restored.state_hash(), persisted.state_hash())
@@ -219,14 +226,22 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
 /// 相同事件集、不同合并顺序：结果收敛且 stateHash 一致（v1.4 验收 4）。
 /// 同 taskId 双盒（各自独立从 0 起钟 → 本地观测编号碰撞）正向/反向合并。
 test "scene2 acceptance: same event set merged in either order converges" {
-  let exec_a = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
-  let plan_a = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let exec_a = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let plan_a = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(exec_a.add_observation("pytest", "fail", "64/64 ok"))
   let _ = expect(plan_a.add_observation("lint", "pass", "lint clean"))
   let forward = expect(@loomdb.merge_to_box(exec_a, plan_a))
 
-  let exec_b = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
-  let plan_b = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let exec_b = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let plan_b = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(plan_b.add_observation("lint", "pass", "lint clean"))
   let _ = expect(exec_b.add_observation("pytest", "fail", "64/64 ok"))
   let backward = expect(@loomdb.merge_to_box(plan_b, exec_b))
@@ -331,12 +346,16 @@ test "scene2 acceptance: unresolved failure keeps task blocked despite explicit 
   assert_eq(expect(backward.blockers("issue-plan")).length(), 1)
   // 失败解决（retract；事件日志仍可追溯）后，显式 done 恢复生效。
   let _ = expect(merged.retract_observation(failed_id))
-  assert_eq(expect(merged.context("agent:observer", "issue-exec")).status, "done")
+  assert_eq(
+    expect(merged.context("agent:observer", "issue-exec")).status,
+    "done",
+  )
   assert_eq(expect(merged.blockers("issue-exec")).length(), 0)
   let mut fail_event_traced = false
   for event in merged.events() {
     match event.kind {
-      ObservationAdded(_, _, "fail", "64/64 ok", _, _) => fail_event_traced = true
+      ObservationAdded(_, _, "fail", "64/64 ok", _, _) =>
+        fail_event_traced = true
       _ => ()
     }
   }
@@ -369,7 +388,10 @@ test "scene2 acceptance: explicit done with unresolved failure stays blocked loc
   // 重放稳定：规则是纯派生读取，往返后结论一致。
   let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
   assert_eq(restored.state_hash(), box.state_hash())
-  assert_eq(expect(restored.context("agent:copy", "issue-42")).status, "blocked")
+  assert_eq(
+    expect(restored.context("agent:copy", "issue-42")).status,
+    "blocked",
+  )
   assert_eq(expect(restored.blockers("issue-42")).length(), 1)
   // 失败解决（retract）后 done 生效，失败事件仍可追溯。
   let _ = expect(box.retract_observation(failed_id))
@@ -378,7 +400,8 @@ test "scene2 acceptance: explicit done with unresolved failure stays blocked loc
   let mut fail_event_traced = false
   for event in box.events() {
     match event.kind {
-      ObservationAdded(_, _, "fail", "3 failed", _, _) => fail_event_traced = true
+      ObservationAdded(_, _, "fail", "3 failed", _, _) =>
+        fail_event_traced = true
       _ => ()
     }
   }
@@ -423,13 +446,21 @@ test "scene2 acceptance: cross taskId merge converges by equivalence hash" {
   assert_eq(again.equivalence_hash(), forward.equivalence_hash())
   assert_eq(again.state_hash(), forward.state_hash())
   // 同 taskId 双向合并：stateHash 本身即可比（既有语义），等价指纹同样相等。
-  let shared_a = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
-  let shared_b = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let shared_a = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let shared_b = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(shared_a.add_observation("pytest", "fail", "64/64 ok"))
   let _ = expect(shared_b.add_observation("lint", "pass", "lint clean"))
   let forward_same = expect(@loomdb.merge_to_box(shared_a, shared_b))
-  let shared_c = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
-  let shared_d = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let shared_c = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let shared_d = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(shared_c.add_observation("pytest", "fail", "64/64 ok"))
   let _ = expect(shared_d.add_observation("lint", "pass", "lint clean"))
   let backward_same = expect(@loomdb.merge_to_box(shared_d, shared_c))
@@ -443,17 +474,26 @@ test "scene2 acceptance: cross taskId merge converges by equivalence hash" {
 /// 相同；不同工具的成功不计入（无关成功不遮失败）。旧数据兼容键
 /// （o{clock}，无作者信息）无法定位事件，保守按未解决处理。
 test "scene2 acceptance: cross author same tool retest resolves failure" {
-  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let planner = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(planner.add_observation("pytest", "fail", "3 failed"))
-  let executor = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
+  let executor = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
   let _ = expect(executor.put_fact("env", "node", "v20"))
-  let _ = expect(executor.add_observation("pytest", "pass", "3 fixed after patch"))
+  let _ = expect(
+    executor.add_observation("pytest", "pass", "3 fixed after patch"),
+  )
   let merged = expect(@loomdb.merge_to_box(planner, executor))
   // 修复前：未解决失败 → done 保持 blocked。
   let _ = expect(merged.set_task("issue-shared", "status", "done"))
   // 修复回写（executor 的 pass 在事件序上位于 planner 的 fail 之后）→
   // 失败解决 → done 生效；失败观测仍留存可追溯。
-  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "done")
+  assert_eq(
+    expect(merged.context("agent:planner", "issue-shared")).status,
+    "done",
+  )
   assert_eq(expect(merged.blockers("issue-shared")).length(), 0)
   let ctx = expect(merged.context("agent:planner", "issue-shared"))
   let mut fail_traced = false
@@ -462,7 +502,8 @@ test "scene2 acceptance: cross author same tool retest resolves failure" {
     if observation.status == "fail" && observation.summary == "3 failed" {
       fail_traced = true
     }
-    if observation.status == "pass" && observation.summary == "3 fixed after patch" {
+    if observation.status == "pass" &&
+      observation.summary == "3 fixed after patch" {
       pass_traced = true
     }
   }
@@ -472,14 +513,20 @@ test "scene2 acceptance: cross author same tool retest resolves failure" {
   // 之后新写失败观测，任务回到 blocked，完成保护恢复。
   let _ = expect(merged.add_observation("pytest", "fail", "regression"))
   let _ = expect(merged.set_task("issue-shared", "status", "done"))
-  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "blocked")
+  assert_eq(
+    expect(merged.context("agent:planner", "issue-shared")).status,
+    "blocked",
+  )
   // blockers 按既有语义列出全部失败观测：历史失败（3 failed，已解决仍
   // 留存追溯）+ 新失败（regression，未解决触发完成保护）共 2 条。
   assert_eq(expect(merged.blockers("issue-shared")).length(), 2)
   // 重放稳定：export/import 后结论一致。
   let restored = expect(@loomdb.import_box(merged.export_text(), "agent:copy"))
   assert_eq(restored.state_hash(), merged.state_hash())
-  assert_eq(expect(restored.context("agent:copy", "issue-shared")).status, "blocked")
+  assert_eq(
+    expect(restored.context("agent:copy", "issue-shared")).status,
+    "blocked",
+  )
 }
 
 ///|
@@ -530,20 +577,32 @@ test "scene2 acceptance: retest resolution with base bound observation and retai
 /// 保守边界：跨作者双方事件都已归入 base（fork 并行，键时钟不可比），
 /// 键时钟序不构成解决证据——完成保护保守生效，可用 retract 解除。
 test "scene2 acceptance: cross author both in base stays conservative" {
-  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let planner = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:planner"),
+  )
   let _ = expect(planner.add_observation("pytest", "fail", "3 failed"))
-  let executor = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
-  let _ = expect(executor.add_observation("pytest", "pass", "3 fixed after patch"))
+  let executor = expect(
+    @loomdb.create_box("issue-shared", agent_id="agent:executor"),
+  )
+  let _ = expect(
+    executor.add_observation("pytest", "pass", "3 fixed after patch"),
+  )
   let _ = expect(executor.put_fact("env", "node", "v20"))
   let merged = expect(@loomdb.merge_to_box(planner, executor))
   let last = expect(merged.put_fact("env", "os", "linux"))
   // compact 移除全部事件：跨作者 fail/pass 键时钟（同 clock）不可比。
   let _ = expect(merged.compact(at=last.id))
   let _ = expect(merged.set_task("issue-shared", "status", "done"))
-  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "blocked")
+  assert_eq(
+    expect(merged.context("agent:planner", "issue-shared")).status,
+    "blocked",
+  )
   assert_eq(expect(merged.blockers("issue-shared")).length(), 1)
   // 显式 retract 解除保守阻塞（事件日志仍可追溯）。
   let legacy_id = expect(merged.context("agent:planner", "issue-shared")).observations[0].id
   let _ = expect(merged.retract_observation(legacy_id))
-  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "done")
+  assert_eq(
+    expect(merged.context("agent:planner", "issue-shared")).status,
+    "done",
+  )
 }

@@ -441,9 +441,7 @@ fn build_imported_box(
   }
   // 自动 rewrite task kind 事件归目标 task_id
   // （跨 taskId import / merge 场景：事件来自别的盒子，task kind 字段不同，统一改写）
-  let events = events.map(fn(e) {
-    rewrite_event_for_task(e, "", task_id)
-  })
+  let events = events.map(fn(e) { rewrite_event_for_task(e, "", task_id) })
   let seen : Map[String, Unit] = Map([])
   let mut max_clock = 0
   for event in events {
@@ -489,7 +487,9 @@ pub fn import_events_jsonl(
     Some(n) => {
       let result : Array[Event] = []
       for e in events {
-        if e.clock > n { result.push(e) }
+        if e.clock > n {
+          result.push(e)
+        }
       }
       result
     }
@@ -510,7 +510,9 @@ pub fn snapshot_since_clock_jsonl(data : String, prev_clock : Int32?) -> String 
       }
       let lines : Array[String] = []
       for e in events {
-        if e.clock > n { lines.push(event_json(e)) }
+        if e.clock > n {
+          lines.push(event_json(e))
+        }
       }
       lines.join("\n")
     }

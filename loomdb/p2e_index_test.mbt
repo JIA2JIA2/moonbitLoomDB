@@ -26,9 +26,7 @@ test "entity indexes stay correct under heavy collisions" {
   assert_eq(context.artifacts.length(), 60)
 
   // 增量 apply 与全量 rebuild 必须等价（索引不得改变归约结果）。
-  let incremental = expect(
-    @loomdb.create_box("p2e-index", agent_id="agent:a"),
-  )
+  let incremental = expect(@loomdb.create_box("p2e-index", agent_id="agent:a"))
   let _ = incremental.apply_events_incremental(forward.events())
   assert_eq(incremental.state_hash(), forward.state_hash())
 
@@ -104,9 +102,7 @@ test "artifact hash index stays consistent across retract" {
   assert_eq(final_context.artifacts.length(), 2)
   let before_hash = box.state_hash()
   let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
-  let restored_context = expect(
-    restored.context("agent:copy", "p2e-art-hash"),
-  )
+  let restored_context = expect(restored.context("agent:copy", "p2e-art-hash"))
   assert_eq(restored_context.artifacts.length(), 2)
   assert_eq(restored.state_hash(), before_hash)
 }

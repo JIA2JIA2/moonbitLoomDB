@@ -3,10 +3,11 @@
 test "context budget returns InvalidBudget when unsatisfiable" {
   let b = expect(@loomdb.create_box("p2a-floor", agent_id="agent:a"))
   let _ = expect(b.put_fact("s", "p", "v"))
-  match b.context("agent:a", "p2a-floor", budget={
-    max_items: None,
-    max_chars: Some(1),
-  }) {
+  match
+    b.context("agent:a", "p2a-floor", budget={
+      max_items: None,
+      max_chars: Some(1),
+    }) {
     Ok(_) => abort("expected E_INVALID_BUDGET")
     Err(error) => assert_eq(error.code(), "E_INVALID_BUDGET")
   }
@@ -24,7 +25,7 @@ test "context trim keeps current decision" {
       max_chars: None,
     }),
   )
-  assert_true(pack.current_decision.is_some())
+  assert_true(pack.current_decision is Some(_))
   let mut has_current = false
   for decision in pack.decisions {
     if decision.id == "decision:d1" {

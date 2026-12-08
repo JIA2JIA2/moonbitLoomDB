@@ -6,7 +6,9 @@ test "reference with explicit @author resolves to that agent entity" {
   let a = expect(@loomdb.create_box("ref-author", agent_id="agent:a"))
   let _ = expect(a.add_observation("t", "pass", "a ok"))
   // a 的决定显式引用 b 的观测（author 限定）。
-  let _ = expect(a.add_decision("q", "c", "r", depends_on=["observation:o1@agent:b"]))
+  let _ = expect(
+    a.add_decision("q", "c", "r", depends_on=["observation:o1@agent:b"]),
+  )
   let b = expect(@loomdb.create_box("ref-author", agent_id="agent:b"))
   let _ = expect(b.add_observation("t", "pass", "b ok"))
 

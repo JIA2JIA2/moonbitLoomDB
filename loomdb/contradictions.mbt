@@ -56,10 +56,9 @@ pub fn Box::contradictions(self : Box) -> Array[FactContradiction] {
         }
         owners.set(owner, event)
       }
-      FactRetracted(subject, predicate) => {
+      FactRetracted(subject, predicate) =>
         // 撤回清除该键所有 owner 的写入（后续新写入仍会重新计入）。
         by_key.set(subject + "\u{1f}" + predicate, Map([]))
-      }
       _ => ()
     }
   }
@@ -80,7 +79,10 @@ pub fn Box::contradictions(self : Box) -> Array[FactContradiction] {
           let keep = match value_events.get(object) {
             Some(existing) =>
               event.clock > existing.clock ||
-              (event.clock == existing.clock && event.id.compare(existing.id) > 0)
+              (
+                event.clock == existing.clock &&
+                event.id.compare(existing.id) > 0
+              )
             None => true
           }
           if keep {

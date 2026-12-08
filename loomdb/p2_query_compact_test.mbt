@@ -5,11 +5,11 @@ test "query includes compacted base entities" {
   let _ = expect(b.put_fact("s", "p", "hello"))
   let _ = expect(b.add_observation("t", "pass", "hello obs"))
   let before = expect(
-    b.query({ kind: None, field: None, value: None, limit: None, cursor: None }),
+    b.query({ kind: None, field: None, value: None, limit: None, cursor: None, }),
   ).length()
   let _ = expect(b.compact())
   let after = expect(
-    b.query({ kind: None, field: None, value: None, limit: None, cursor: None }),
+    b.query({ kind: None, field: None, value: None, limit: None, cursor: None, }),
   ).length()
   assert_true(before > 0)
   assert_eq(after, before)

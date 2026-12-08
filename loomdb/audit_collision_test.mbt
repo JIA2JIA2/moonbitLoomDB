@@ -139,7 +139,12 @@ test "audit references stay resolvable after collision" {
     _ => abort("expected artifact event")
   }
   let obs_b = expect(
-    b.add_observation("tb", "fail", "b failed", output_ref="artifact:" + art_b_id),
+    b.add_observation(
+      "tb",
+      "fail",
+      "b failed",
+      output_ref="artifact:" + art_b_id,
+    ),
   )
   let obs_b_id = match obs_b.kind {
     ObservationAdded(id, _, _, _, _, _) => id
@@ -171,7 +176,11 @@ test "audit references stay resolvable after collision" {
   for observation in ctx.observations {
     match observation.output_ref {
       Some(reference) => {
-        let expected_name = if observation.summary == "a ok" { "ax" } else { "bx" }
+        let expected_name = if observation.summary == "a ok" {
+          "ax"
+        } else {
+          "bx"
+        }
         let expected = match artifact_by_name.get(expected_name) {
           Some(value) => value
           None => abort("missing artifact " + expected_name)

@@ -40,7 +40,5 @@ test "event json keeps legacy fields for backward compatibility" {
     @loomdb.import_events_jsonl(legacy, "event-legacy", agent_id="agent:copy"),
   )
   assert_eq(restored.event_count(), 1)
-  assert_true(
-    restored.export_events_jsonl().contains("\"subject\":\"repo\""),
-  )
+  assert_true(restored.export_events_jsonl().contains("\"subject\":\"repo\""))
 }

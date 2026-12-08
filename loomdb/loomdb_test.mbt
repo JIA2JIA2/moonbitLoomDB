@@ -191,7 +191,7 @@ test "N-08 errors expose stable codes" {
   // 跨 taskId merge 现在自动 rewrite task kind 字段（不再报 TaskMismatch）
   let other = expect(@loomdb.create_box("issue-14"))
   let report = expect(@loomdb.merge_boxes(box, other))
-  assert_eq(report.state_hash, box.state_hash())  // merge 结果确定
+  assert_eq(report.state_hash, box.state_hash()) // merge 结果确定
   let import_error = @loomdb.import_box("not-a-snapshot", "agent:x").unwrap_err()
   assert_eq(import_error.code(), "E_IMPORT_FAILED")
 }

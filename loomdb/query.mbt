@@ -46,8 +46,8 @@ fn Box::status_of(self : Box, task_id : String) -> String {
 /// 基座以逻辑编号为键，无作者信息）以事件 payload 的原始编号唯一命中
 /// 定位——同 origin 多条（编号碰撞消解场景）视为歧义，保守按未解决。
 fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
-  let positions : Map[String, Int] = Map([])
-  let origins : Map[String, Int?] = Map([])
+  let positions : Map[String, Int32] = Map([])
+  let origins : Map[String, Int32?] = Map([])
   for index in 0..<self.events.length() {
     let event = self.events[index]
     if !positions.contains(event.id) {
@@ -63,7 +63,7 @@ fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
       _ => ()
     }
   }
-  fn event_position(key : String) -> Int? {
+  fn event_position(key : String) -> Int32? {
     match positions.get(key) {
       Some(position) => return Some(position)
       None => ()
@@ -104,10 +104,7 @@ fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
                       check.tool == observation.tool &&
                       !failed_status(check.status) {
                       match event_position(other) {
-                        Some(later) =>
-                          if later > failed_at {
-                            resolved = true
-                          }
+                        Some(later) => if later > failed_at { resolved = true }
                         None => ()
                       }
                     }
@@ -358,7 +355,7 @@ fn Box::dependency_views(self : Box) -> Array[DependencyView] {
           storage_key_author(state.event_id),
         )
         let value = if display == "" { key } else { display }
-        views.push({ dependency: value, event_id: state.event_id })
+        views.push({ dependency: value, event_id: state.event_id, })
       }
       None => ()
     }
@@ -782,13 +779,7 @@ fn render_slot_line(slot : BoxSlot) -> String {
 
 ///|
 fn render_field_line(field : FieldView) -> String {
-  "field|" +
-  field.field +
-  "|" +
-  field.value +
-  "|" +
-  field.event_id +
-  "\n"
+  "field|" + field.field + "|" + field.value + "|" + field.event_id + "\n"
 }
 
 ///|
@@ -1105,6 +1096,7 @@ pub fn Box::why_fact(
 }
 
 ///|
+
 ///|
 /// 按 agent 的 why：字段对该 agent 不可见或被标记敏感时拒绝（FieldNotFound），
 /// 避免经解释链接口泄露受限字段原值。
@@ -1226,9 +1218,7 @@ fn Box::append_superseded_causality(
                 ")",
                 rationale: decision_rationale(old),
               })
-              self.append_decision_causality(
-                previous_id, chain, seen, visited,
-              )
+              self.append_decision_causality(previous_id, chain, seen, visited)
               cursor = old.id
               previous = old.supersedes
             }
@@ -1270,12 +1260,8 @@ pub fn Box::why(
   if field == "status" && state.value == "blocked" {
     match self.current_decision() {
       Some(decision) => {
-        self.append_decision_causality(
-          decision.id, chain, seen, visited,
-        )
-        self.append_superseded_causality(
-          decision, chain, seen, visited,
-        )
+        self.append_decision_causality(decision.id, chain, seen, visited)
+        self.append_superseded_causality(decision, chain, seen, visited)
         for id in self.observation_ids {
           match self.observations.get(id) {
             Some(observation) =>
@@ -1285,7 +1271,8 @@ pub fn Box::why(
                   kind: "observation",
                   id: observation.id,
                   text: observation_text(
-                    observation.summary, observation.output_ref,
+                    observation.summary,
+                    observation.output_ref,
                   ),
                   rationale: None,
                 })
@@ -1304,7 +1291,8 @@ pub fn Box::why(
                   kind: "observation",
                   id: observation.id,
                   text: observation_text(
-                    observation.summary, observation.output_ref,
+                    observation.summary,
+                    observation.output_ref,
                   ),
                   rationale: None,
                 })
