@@ -4,12 +4,13 @@
 //       错误路径（未知工具/未知方法/不存在 task）、健壮性（非法 JSON 行不崩）。
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import readline from "node:readline";
 import { after, before, test } from "node:test";
+import { PersistentBridge } from "./bridge.mjs";
 
 const REPO = resolve(import.meta.dirname, "..", "..");
 const SERVER = join(REPO, "platform", "mcp", "server.mjs");
@@ -265,4 +266,144 @@ test("invalid JSON line is ignored and server keeps serving", async () => {
   server.sendRaw("");
   const response = await server.request("tools/list");
   assert.ok(Array.isArray(response.result.tools));
+});
+
+// ── A2：常驻 bridge 化专项 ─────────────────────────────────────
+
+test("PersistentBridge prepares v2 payloads and omits data on cache hit", () => {
+  const pb = new PersistentBridge(BRIDGE);
+  const [firstRequest, firstSegments] = pb._prepareRequest({
+    op: "context",
+    taskId: "t",
+    data: "EV\n",
+  });
+  assert.equal(JSON.parse(firstRequest).protocolVersion, 2);
+  assert.equal(JSON.parse(firstRequest).data, "@@stdin");
+  assert.deepEqual(firstSegments, ["EV\n"]);
+  pb._updateCacheState("t");
+  const [hitRequest, hitSegments] = pb._prepareRequest({
+    op: "context",
+    taskId: "t",
+    data: "EV\n",
+  });
+  assert.equal(JSON.parse(hitRequest).data, undefined); // cache 命中省略 data
+  assert.deepEqual(hitSegments, []);
+  const [missRequest, missSegments] = pb._prepareRequest({
+    op: "context",
+    taskId: "other",
+    data: "X\n",
+  });
+  assert.equal(JSON.parse(missRequest).data, "@@stdin"); // 其它 task 仍传
+  assert.deepEqual(missSegments, ["X\n"]);
+  const [reloadRequest, reloadSegments] = pb._prepareRequest({
+    op: "context",
+    taskId: "t",
+    data: "EV\n",
+    reload: true,
+  });
+  assert.equal(JSON.parse(reloadRequest).data, "@@stdin"); // reload 强制传（外部写感知）
+  assert.deepEqual(reloadSegments, ["EV\n"]);
+  pb.close();
+});
+
+test("PersistentBridge survives bridge process death", async () => {
+  const pb = new PersistentBridge(BRIDGE);
+  const first = await pb.call({
+    op: "state_hash",
+    taskId: "probe-survive",
+    agentId: "agent:x",
+    data: "",
+  });
+  assert.equal(first.ok, true);
+  process.kill(pb.proc.pid, "SIGKILL"); // 模拟崩溃
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+  const second = await pb.call({
+    op: "state_hash",
+    taskId: "probe-survive",
+    agentId: "agent:x",
+    data: "",
+  });
+  assert.equal(second.ok, true); // respawn（或降级 one-shot）后恢复
+  pb.usePersistent = false; // one-shot 降级路径覆盖
+  const third = await pb.call({
+    op: "state_hash",
+    taskId: "probe-survive",
+    agentId: "agent:x",
+    data: "",
+  });
+  assert.equal(third.ok, true);
+  pb.close();
+});
+
+test("MCP server recovers when its bridge child is killed", async () => {
+  // 经 /proc 找 server 的 bridge 子进程（ppid=server.pid 且 cmdline 含 bridge.exe）
+  const bridgePid = () => {
+    for (const entry of readdirSync("/proc")) {
+      if (!/^\d+$/.test(entry)) continue;
+      try {
+        const cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
+        if (!cmdline.includes("bridge.exe")) continue;
+        const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
+        if (Number(stat.split(") ")[1].split(" ")[1]) === server.proc.pid) {
+          return Number(entry);
+        }
+      } catch {}
+    }
+    return null;
+  };
+  const warmup = await server.request("tools/call", {
+    name: "loombox_check",
+    arguments: { task },
+  });
+  assert.equal(warmup.result.isError, false);
+  const pid = bridgePid();
+  assert.ok(pid, "bridge child not found");
+  process.kill(pid, "SIGKILL");
+  await new Promise((resolveDelay) => setTimeout(resolveDelay, 50));
+  const response = await server.request("tools/call", {
+    name: "loombox_context",
+    arguments: { task },
+  });
+  assert.equal(
+    response.result.isError,
+    false,
+    `recovery failed: ${response.result.content[0].text}`,
+  );
+  assert.equal(JSON.parse(response.result.content[0].text).status, "in_progress");
+});
+
+test("MCP context loads >128KB history via stdin segment", async () => {
+  // Python SDK（stdin 段）一次进程写 30×5KB 事件历史（>128KB）
+  const bigTask = "mcp-bigdata-1";
+  const script = [
+    "import sys, json",
+    `sys.path.insert(0, ${JSON.stringify(join(REPO, "platform", "sdk", "python"))})`,
+    "from loomdb import LoomBox",
+    `box = LoomBox.create(${JSON.stringify(bigTask)}, agent="agent:reviewer", root=${JSON.stringify(root)})`,
+    "for i in range(30):",
+    '    box.fact("data", f"key{i:03d}", "v" * 5000, source="tool:bulk")',
+    "print(json.dumps({'hash': box.state_hash()}))",
+  ].join("\n");
+  const proc = spawnSync("python3", ["-c", script], {
+    encoding: "utf8",
+    maxBuffer: 8 * 1024 * 1024,
+  });
+  assert.equal(proc.status, 0, proc.stderr);
+  const response = await server.request("tools/call", {
+    name: "loombox_context",
+    arguments: { task: bigTask },
+  });
+  assert.equal(
+    response.result.isError,
+    false,
+    response.result.content[0].text,
+  );
+  const context = JSON.parse(response.result.content[0].text);
+  assert.equal(context.facts.length, 30);
+  // 第二次：BoxCache 命中省略 data 传输，同样正确
+  const again = await server.request("tools/call", {
+    name: "loombox_context",
+    arguments: { task: bigTask },
+  });
+  assert.equal(JSON.parse(again.result.content[0].text).facts.length, 30);
 });

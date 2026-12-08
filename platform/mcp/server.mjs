@@ -1,11 +1,20 @@
 #!/usr/bin/env node
+// MCP Server：常驻 Node 进程直连常驻 bridge（platform/mcp/bridge.mjs），
+// 落盘职责（apply 增量追加 / 快照保存 / 陈旧快照清理）对照 Python SDK 语义。
+// 旧实现每个 tools/call spawnSync 一次 Python CLI（~30-50ms/次）；改造后
+// 复用 bridge BoxCache：同 task 第二次起省略 data 传输，工具调用 ~2-5ms。
 import { createInterface } from "node:readline";
-import { spawnSync } from "node:child_process";
-import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-
-const repo = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-const cli = join(repo, "platform", "cli", "loombox.py");
+import {
+  existsSync,
+  appendFileSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { join, resolve } from "node:path";
+import { LoomError, PersistentBridge } from "./bridge.mjs";
 
 const TOOLS = [
   {
@@ -123,57 +132,228 @@ const TOOLS = [
   },
 ];
 
-function run(args) {
-  const proc = spawnSync(process.env.PYTHON || "python3", [cli, ...args], {
-    encoding: "utf8",
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return { code: proc.status ?? 0, stdout: proc.stdout || "", stderr: proc.stderr || "" };
+// ── 精简文件存储（对照 FileStore 语义）─────────────────────────
+
+function resolveRoot(argsRoot) {
+  return resolve(String(argsRoot || process.env.LOOMBOX_ROOT || ".loombox"));
 }
 
-function callTool(name, args = {}) {
-  const root = args.root || process.env.LOOMBOX_ROOT || ".loombox";
-  let result;
-  if (name === "loombox_context") {
-    const command = [cli, "--root", root, "context", args.task];
-    if (args.agent) command.push("--agent", args.agent);
-    if (args.view) command.push("--view", args.view);
-    if (args.asOf) command.push("--as-of", args.asOf);
-    result = run(command.slice(1));
-  } else if (name === "loombox_next") {
-    const command = ["--root", root, "next", args.task];
-    if (args.agent) command.push("--agent", args.agent);
-    result = run(command);
-  } else if (name === "loombox_why") {
-    result = run(["--root", root, "why", args.task, args.field]);
-  } else if (name === "loombox_check") {
-    result = run(["--root", root, "check", args.task]);
-  } else if (name === "loombox_list") {
-    result = run(["--root", root, "--json", "list"]);
-  } else if (name === "loombox_retract_fact") {
-    result = run([
-      "--root",
-      root,
-      "retract-fact",
-      args.task,
-      args.subject,
-      args.predicate,
-    ]);
-  } else if (name === "loombox_retract_observation") {
-    result = run(["--root", root, "retract-observation", args.task, args.id]);
-  } else if (name === "loombox_retract_artifact") {
-    result = run(["--root", root, "retract-artifact", args.task, args.id]);
-  } else if (name === "loombox_retract_decision") {
-    result = run(["--root", root, "retract-decision", args.task, args.id]);
-  } else if (name === "loombox_clear_field") {
-    result = run(["--root", root, "clear-field", args.task, args.field]);
-  } else {
-    return { isError: true, content: [{ type: "text", text: `unknown tool ${name}` }] };
+function taskDir(root, task) {
+  if (!task || task === "." || task === "..") {
+    throw new LoomError("E_INVALID_ARGUMENT", `invalid task name: ${task}`);
   }
-  return {
-    isError: result.code !== 0,
-    content: [{ type: "text", text: (result.stdout || result.stderr).trim() }],
-  };
+  return join(root, encodeURIComponent(task));
+}
+
+function readBoxAgent(root, task) {
+  const metaPath = join(taskDir(root, task), "box.json");
+  if (!existsSync(metaPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
+  return JSON.parse(readFileSync(metaPath, "utf8")).agent || "agent:planner";
+}
+
+// 对照 _data()：优先完整快照（含 base），回退事件 JSONL
+function dataPath(root, task) {
+  const snapshotPath = join(taskDir(root, task), "box.snapshot");
+  if (existsSync(snapshotPath)) return snapshotPath;
+  const eventsPath = join(taskDir(root, task), "events.jsonl");
+  if (!existsSync(eventsPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
+  return eventsPath;
+}
+
+// ── 外部写感知（磁盘指纹）──────────────────────────────────────
+// bridge BoxCache 按内存 box 服务请求；CLI 等外部进程写盘后缓存会读到
+// 陈旧状态，且 apply 追加会产生同 id 不同内容的脏行。指纹检测：外部改
+// → 请求带 reload=true 强制 bridge 从最新 data 重建；自身写盘后主动
+// 刷新指纹，不误触发重建。
+const diskFingerprints = new Map(); // task -> `${path}:${size}:${mtimeMs}`
+
+function fingerprint(root, task) {
+  const path = dataPath(root, task);
+  const stat = statSync(path);
+  return `${path}:${stat.size}:${stat.mtimeMs}`;
+}
+
+function readDataForRequest(root, task) {
+  const current = fingerprint(root, task);
+  const previous = diskFingerprints.get(task);
+  diskFingerprints.set(task, current);
+  return { data: readFileSync(dataPath(root, task), "utf8"), changed: current !== previous };
+}
+
+function updateFingerprint(root, task) {
+  try {
+    diskFingerprints.set(task, fingerprint(root, task));
+  } catch {
+    diskFingerprints.delete(task);
+  }
+}
+
+function readData(root, task) {
+  return readFileSync(dataPath(root, task), "utf8");
+}
+
+function appendEvents(root, task, appended) {
+  if (appended) {
+    appendFileSync(join(taskDir(root, task), "events.jsonl"), appended, "utf8");
+  }
+}
+
+function saveEventsAll(root, task, events) {
+  writeFileSync(join(taskDir(root, task), "events.jsonl"), events, "utf8");
+}
+
+// 对照 Python save_snapshot：bridge 省略 snapshot = 无 compact 基座，
+// 删除可能陈旧的旧文件，避免下次 _data() 误用过期快照
+function saveSnapshotFile(root, task, snapshot) {
+  const path = join(taskDir(root, task), "box.snapshot");
+  if (snapshot === undefined || snapshot === null) {
+    try {
+      unlinkSync(path);
+    } catch {}
+    return;
+  }
+  writeFileSync(path, snapshot, "utf8");
+}
+
+function listBoxes(root) {
+  if (!existsSync(root)) return [];
+  return readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .filter((entry) => existsSync(join(root, entry.name, "box.json")))
+    .map((entry) => JSON.parse(readFileSync(join(root, entry.name, "box.json"), "utf8")))
+    .sort((a, b) => a.task.localeCompare(b.task));
+}
+
+// ── 工具执行（直连常驻 bridge）────────────────────────────────
+
+let bridge = null;
+
+function getBridge() {
+  if (!bridge) bridge = new PersistentBridge();
+  return bridge;
+}
+
+function dump(value) {
+  return JSON.stringify(value, null, 2);
+}
+
+function okText(text) {
+  return { isError: false, content: [{ type: "text", text }] };
+}
+
+const WRITE_OPS = {
+  loombox_retract_fact: (args) => ({
+    op: "retract_fact",
+    subject: args.subject,
+    predicate: args.predicate,
+  }),
+  loombox_retract_observation: (args) => ({
+    op: "retract_observation",
+    observationId: args.id,
+  }),
+  loombox_retract_artifact: (args) => ({ op: "retract_artifact", artifactId: args.id }),
+  loombox_retract_decision: (args) => ({ op: "retract_decision", decisionId: args.id }),
+  loombox_clear_field: (args) => ({ op: "clear_task_field", field: args.field }),
+};
+
+async function callTool(name, args = {}) {
+  const root = resolveRoot(args.root);
+  try {
+    const client = getBridge();
+    if (name === "loombox_context") {
+      const agentId = args.agent || readBoxAgent(root, args.task);
+      const { data, changed } = readDataForRequest(root, args.task);
+      const payload = {
+        op: "context",
+        taskId: args.task,
+        agentId,
+        data,
+        ...(changed ? { reload: true } : {}),
+      };
+      if (args.view) payload.view = args.view;
+      if (args.asOf) payload.asOf = args.asOf;
+      if (args.sort) payload.sort = args.sort;
+      const result = await client.call(payload);
+      return okText(dump(result.context));
+    }
+    if (name === "loombox_next") {
+      const agentId = args.agent || readBoxAgent(root, args.task);
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "next",
+        taskId: args.task,
+        agentId,
+        data,
+        ...(changed ? { reload: true } : {}),
+      });
+      return okText(dump(result.actions));
+    }
+    if (name === "loombox_why") {
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "why",
+        taskId: args.task,
+        agentId: readBoxAgent(root, args.task),
+        data,
+        ...(changed ? { reload: true } : {}),
+        field: args.field,
+      });
+      return okText(dump(result.why));
+    }
+    if (name === "loombox_check") {
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "health",
+        taskId: args.task,
+        agentId: readBoxAgent(root, args.task),
+        data,
+        ...(changed ? { reload: true } : {}),
+      });
+      // 输出格式与 CLI print_check 一致（MCP 回归契约）
+      const health = result.health;
+      const contradictions = Number(health.contradictions || 0);
+      const staleDecisions = Number(health.staleDecisions || 0);
+      const unlinkedObservations = Number(health.unlinkedObservations || 0);
+      const status = contradictions === 0 && staleDecisions === 0 ? "ok" : "FAIL";
+      return okText(
+        `${args.task}: ${status} contradictions=${contradictions} ` +
+          `staleDecisions=${staleDecisions} unlinkedObservations=${unlinkedObservations}`,
+      );
+    }
+    if (name === "loombox_list") {
+      return okText(dump(listBoxes(root)));
+    }
+    const writeOp = WRITE_OPS[name];
+    if (writeOp) {
+      const agentId = readBoxAgent(root, args.task);
+      // 写路径同样走外部写感知：cache 命中省略 data 仅在磁盘未被外部修改时安全
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "apply",
+        taskId: args.task,
+        agentId,
+        data,
+        ...(changed ? { reload: true } : {}),
+        ops: [writeOp(args)],
+      });
+      const appended = result.appendedEvents;
+      if (appended !== undefined && appended !== null) {
+        // 协议 v2：仅新增事件 → 追加写盘 O(增量)
+        appendEvents(root, args.task, appended);
+      } else {
+        // 旧 bridge 降级：全量覆盖
+        saveEventsAll(root, args.task, result.events);
+      }
+      saveSnapshotFile(root, args.task, result.snapshot);
+      updateFingerprint(root, args.task); // 自身写盘：刷新指纹，不误触发下次重建
+      return okText(`ok ${result.stateHash}`);
+    }
+    return { isError: true, content: [{ type: "text", text: `unknown tool ${name}` }] };
+  } catch (error) {
+    const text =
+      error instanceof LoomError ? error.message : String(error.message || error);
+    return { isError: true, content: [{ type: "text", text }] };
+  }
 }
 
 const reader = createInterface({ input: process.stdin });
@@ -198,7 +378,7 @@ reader.on("line", (line) => {
   } else if (request.method === "tools/list") {
     send({ tools: TOOLS });
   } else if (request.method === "tools/call") {
-    send(callTool(request.params?.name, request.params?.arguments));
+    callTool(request.params?.name, request.params?.arguments).then(send);
   } else {
     process.stdout.write(
       `${JSON.stringify({
@@ -208,4 +388,17 @@ reader.on("line", (line) => {
       })}\n`,
     );
   }
+});
+
+process.on("exit", () => {
+  try {
+    if (bridge) bridge.close();
+  } catch {}
+});
+
+// bridge 对 stdin EOF 不退出且 ChildProcess 是 active handle：
+// stdin 关闭（客户端断开/测试结束）时必须显式关 bridge 并退出进程
+reader.on("close", () => {
+  if (!bridge) process.exit(0);
+  bridge.close(() => process.exit(0));
 });
