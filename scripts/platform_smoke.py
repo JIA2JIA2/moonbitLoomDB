@@ -75,10 +75,13 @@ def main() -> int:
         assert box.check()["contradictions"] == 1
 
         # ── batch：一次进程顺序执行多条子命令 ──
+        # set done 之前先以同工具（pnpm test）复测成功解决未解决失败观测
+        # （完成保护：未解决失败存在时显式 done 保持 blocked）。
         script = "\n".join(
             [
                 "# comment line",
                 "",
+                'observe issue-42 "pnpm test" pass "3 fixed after patch"',
                 "set issue-42 status done",
                 "fact issue-42 repo ci green --source tool:ci",
                 "--json why issue-42 status",
