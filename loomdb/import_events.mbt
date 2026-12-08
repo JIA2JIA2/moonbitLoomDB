@@ -82,7 +82,7 @@ fn decode_fact_fast(line : StringView) -> Event? {
   }
   let id = id_sv.to_owned()
   rest = r1
-  rest = match rest.strip_prefix("\",\"author\":\"") {
+  rest = match rest.strip_prefix(",\"author\":\"") {
     Some(value) => value
     None => return None
   }
@@ -92,7 +92,7 @@ fn decode_fact_fast(line : StringView) -> Event? {
   }
   let author = author_sv.to_owned()
   rest = r2
-  rest = match rest.strip_prefix("\",\"clock\":") {
+  rest = match rest.strip_prefix(",\"clock\":") {
     Some(value) => value
     None => return None
   }
@@ -198,6 +198,10 @@ fn decode_fact_fast(line : StringView) -> Event? {
     author: author,
     clock: clock,
     kind: FactSet(subject, predicate, object, valid_from, valid_to, source, None),
+  }
+  // 与标准解析末尾一致：非法事件回落标准解析（由其返回 E_INVALID_EVENT）
+  if !valid_event(event) {
+    return None
   }
   Some(event)
 }
