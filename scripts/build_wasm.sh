@@ -11,8 +11,9 @@ set -eu
 #      wasm-gc 测试全绿）→ --gc 分支用两段式：moon 构建 .core 产物，
 #      moonc link-core -O0 手动链接。
 #   2. moonrun 对 moonc rc1 的 wasm-gc 产物（debug/-O0 均复现）报
-#      CompileError——运行时与编译器版本错配，产物需由支持该格式的
-#      宿主（浏览器 / 升级后的 moonrun）执行，本环境无法运行验证。
+#      CompileError——运行时与编译器版本错配。**运行验证走 wasm MVP
+#      bridge**（moonrun 对 MVP 产物完全可用，冒烟断言见下方 smoke）；
+#      wasm-gc 产物需支持 GC 提案的宿主（浏览器 / 升级后 moonrun）。
 # 升级 moonc（> v1.0.0-rc1）后可移除两段式与 -O0。
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -21,7 +22,21 @@ cd "$root"
 moon build --target wasm --release
 mkdir -p dist
 cp _build/wasm/release/build/cmd/ffi/ffi.wasm dist/loomdb.wasm
+cp _build/wasm/release/build/cmd/bridge/bridge.wasm dist/loombox-bridge.wasm
 python3 scripts/wasm_report.py dist/loomdb.wasm
+
+# wasm MVP bridge 运行冒烟：moonrun 启动 bridge 并断言返回结构化协议
+# 响应（ping 无 taskId → E_EMPTY_TASK_ID）。moonrun 缺失时警告跳过
+# （构建环境可无 moonrun）；响应异常则冒烟失败。
+if command -v moonrun >/dev/null 2>&1; then
+  smoke=$(echo '{"op":"ping"}' | timeout 10 moonrun dist/loombox-bridge.wasm 2>&1 || true)
+  case "$smoke" in
+    *E_EMPTY_TASK_ID*) echo "wasm bridge smoke: ok (structured response via moonrun)" ;;
+    *) echo "wasm bridge smoke: FAILED"; echo "$smoke" | head -5; exit 1 ;;
+  esac
+else
+  echo "wasm bridge smoke: skipped (moonrun not found)"
+fi
 
 if [ "${1:-}" = "--gc" ]; then
   # ICE 已知：release 链接优化阶段断言失败，但 .core 产物在链接前已生成。
