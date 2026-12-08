@@ -597,6 +597,7 @@ moon test -p loomdb              # 366 tests · 全过（含 ChaCha20-Poly1305/H
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/encrypt_box_test.py  # 存储加密端到端（CLI/SDK/转换/错 key/fork/互操作）
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
+python3 scripts/multi_agent_encrypted_demo.py  # 多 Agent 加密盒演示 · 真并发跨进程写入探针 · fork/merge 收敛（0.1.2）
 python3 scripts/two_agent_test.py   # 两个最小 Agent 并发操作 · 9 断言 · pytest 友好
 python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
 python3 scripts/benchmark.py      # 200 facts · persistent vs one-shot 性能对比（12-57× 提升）
