@@ -32,24 +32,70 @@ fn compare_event(a : Event, b : Event) -> Int32 {
 
 ///|
 /// Fast path: O(n) check → already sorted → return events directly (zero-copy, zero-sort).
+/// Merge path: 已排序主体 + 尾部乱序段（merge push 的典型形态）→ 尾段排序
+/// O(m log m) + 线性归并 O(n)，避免整段 O(n log n) 全排序。
 /// Fallback: O(n log n) copy + sort (defensive for merge/compact edge cases where events order may be broken).
 /// NOTE: 必须返回 Array copy 因为 14 个调用者里有 mutate 返回值的场景（pack.mbt / history.mbt 等）。
+/// 等价性：compare_event 以唯一 id 收尾（merge 已去重同 id），全序无并列，
+/// 归并与 sort_by 结果逐元素一致——纯算法优化，语义零变更。
 fn sorted_events(events : Array[Event]) -> Array[Event] {
   // O(n) 检查：如果已经 sorted → 安全 copy 再返回（调用者可能 mutate）
   let copy = events.copy()
+  let n = copy.length()
   let mut sorted = true
   let mut i : Int32 = 1
-  while i < copy.length() {
+  while i < n {
     match compare_event(copy[i - 1], copy[i]) {
       x if x <= 0 => i = i + 1
       _ => {
         sorted = false
-        i = copy.length()
+        i = n
       }
     }
   }
   if sorted {
     return copy
+  }
+  // 尾部乱序段归并：k = 最长有序前缀长度（第一个逆序对位置）。
+  // 主体 events[0..k) 有序，乱序段 events[k..n) 排序后线性归并。
+  // 仅当乱序段显著小于整体（m * 2 < n）时走归并，否则全排序更省。
+  let mut k : Int32 = 1
+  while k < n {
+    if compare_event(copy[k - 1], copy[k]) > 0 {
+      break // k 停在第一个逆序对位置
+    }
+    k = k + 1
+  }
+  let tail_len = n - k
+  if k > 0 && tail_len * 2 < n {
+    let tail : Array[Event] = []
+    let mut t = k
+    while t < n {
+      tail.push(copy[t])
+      t = t + 1
+    }
+    tail.sort_by(compare_event)
+    let out : Array[Event] = []
+    let mut a : Int32 = 0
+    let mut b : Int32 = 0
+    while a < k && b < tail_len {
+      if compare_event(copy[a], tail[b]) <= 0 {
+        out.push(copy[a])
+        a = a + 1
+      } else {
+        out.push(tail[b])
+        b = b + 1
+      }
+    }
+    while a < k {
+      out.push(copy[a])
+      a = a + 1
+    }
+    while b < tail_len {
+      out.push(tail[b])
+      b = b + 1
+    }
+    return out
   }
   copy.sort_by(compare_event)
   copy
