@@ -1,5 +1,6 @@
 {
   "name": "loomdb",
+  "version": "0.2.0",
   "private": true,
   "description": "LoomDB JS-side test dependencies only (SDK itself has no runtime deps)",
   "scripts": {

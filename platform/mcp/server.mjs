@@ -371,7 +371,7 @@ reader.on("line", (line) => {
     send({
       protocolVersion: request.params?.protocolVersion || "2024-11-05",
       capabilities: { tools: {} },
-      serverInfo: { name: "loombox", version: "0.1.0" },
+      serverInfo: { name: "loombox", version: "0.2.0" },
     });
   } else if (request.method === "notifications/initialized") {
     return;
