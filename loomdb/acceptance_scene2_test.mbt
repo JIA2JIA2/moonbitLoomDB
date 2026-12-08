@@ -481,3 +481,69 @@ test "scene2 acceptance: cross author same tool retest resolves failure" {
   assert_eq(restored.state_hash(), merged.state_hash())
   assert_eq(expect(restored.context("agent:copy", "issue-shared")).status, "blocked")
 }
+
+///|
+/// 旧数据兼容键（compact 基座以逻辑编号 o{clock} 为观测键，无作者信息）
+/// 下的复测解决：事件已随 compact 归入 base、事件级序证据不可得——
+/// 双方同为旧键时退化用存储键时钟序判定（同作者同基座 clock 序=事件
+/// 序），done 生效；与事件坐标键混合（证据不可比）保守按未解决。
+test "scene2 acceptance: retest resolution survives compaction legacy keys" {
+  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
+  let _ = expect(box.add_observation("pytest", "fail", "3 failed"))
+  let _ = expect(box.add_observation("pytest", "pass", "3 fixed after patch"))
+  let third = expect(box.put_fact("env", "node", "v20"))
+  // compact 移除全部既有事件：fail/pass 观测退化为旧逻辑编号键（同形
+  // 态，clock 序保留事件先后）。
+  let _ = expect(box.compact(at=third.id))
+  let _ = expect(box.set_task("issue-42", "status", "done"))
+  assert_eq(expect(box.context("agent:planner", "issue-42")).status, "done")
+  assert_eq(expect(box.blockers("issue-42")).length(), 0)
+  let ctx = expect(box.context("agent:planner", "issue-42"))
+  assert_eq(ctx.observations.length(), 2)
+  // 重放稳定：compact 盒 export/import（base 段往返）后结论与 stateHash 一致。
+  let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
+  assert_eq(restored.state_hash(), box.state_hash())
+  assert_eq(expect(restored.context("agent:copy", "issue-42")).status, "done")
+  assert_eq(expect(restored.blockers("issue-42")).length(), 0)
+}
+
+///|
+/// compact 后混合形态：失败观测事件已归入 base（不在数组），解决观测
+/// 事件在保留段——compact 移除语义（≤at 进 base）本身给出序证据
+/// （保留段事件必然晚于 base 内事件），复测解决成立，done 生效。
+test "scene2 acceptance: retest resolution with base bound observation and retained evidence" {
+  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
+  let failed = expect(box.add_observation("pytest", "fail", "3 failed"))
+  // compact 移除 fail 事件：fail 观测归入 base（键保留 author#clock）。
+  let _ = expect(box.compact(at=failed.id))
+  let _ = expect(box.add_observation("pytest", "pass", "3 fixed after patch"))
+  let _ = expect(box.set_task("issue-42", "status", "done"))
+  // pass 事件在保留段 ⟹ pass 晚于 base 内的 fail：键时钟序判定解决。
+  assert_eq(expect(box.context("agent:planner", "issue-42")).status, "done")
+  assert_eq(expect(box.blockers("issue-42")).length(), 0)
+  // 历史失败仍可追溯。
+  let ctx = expect(box.context("agent:planner", "issue-42"))
+  assert_eq(ctx.observations.length(), 2)
+}
+
+///|
+/// 保守边界：跨作者双方事件都已归入 base（fork 并行，键时钟不可比），
+/// 键时钟序不构成解决证据——完成保护保守生效，可用 retract 解除。
+test "scene2 acceptance: cross author both in base stays conservative" {
+  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let _ = expect(planner.add_observation("pytest", "fail", "3 failed"))
+  let executor = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
+  let _ = expect(executor.add_observation("pytest", "pass", "3 fixed after patch"))
+  let _ = expect(executor.put_fact("env", "node", "v20"))
+  let merged = expect(@loomdb.merge_to_box(planner, executor))
+  let last = expect(merged.put_fact("env", "os", "linux"))
+  // compact 移除全部事件：跨作者 fail/pass 键时钟（同 clock）不可比。
+  let _ = expect(merged.compact(at=last.id))
+  let _ = expect(merged.set_task("issue-shared", "status", "done"))
+  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "blocked")
+  assert_eq(expect(merged.blockers("issue-shared")).length(), 1)
+  // 显式 retract 解除保守阻塞（事件日志仍可追溯）。
+  let legacy_id = expect(merged.context("agent:planner", "issue-shared")).observations[0].id
+  let _ = expect(merged.retract_observation(legacy_id))
+  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "done")
+}

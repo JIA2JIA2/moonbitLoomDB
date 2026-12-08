@@ -41,15 +41,26 @@ fn Box::status_of(self : Box, task_id : String) -> String {
 /// 对称、确定性、重放稳定；「修复后回写同工具成功观测」无论出自哪个
 /// 作者（真实协作闭环：Executor 修复 Planner 发现的失败）都能解除阻塞，
 /// 而不同工具的成功不计入——无关成功不遮失败（v1.4 验收 4）。
-/// 观测存储键多为事件坐标 event.id；消解键 author#o{clock} 可还原事件
-/// 坐标；旧数据兼容键 o{clock} 无作者信息无法定位事件，按未解决处理
-/// （保守偏 blocked，可用 retract 或显式重开解除）。
+/// 观测存储键定位事件的三条路径：事件坐标 event.id 直取；消解键
+/// author#o{clock} 还原 author#clock；旧数据兼容键 o{clock}（compact
+/// 基座以逻辑编号为键，无作者信息）以事件 payload 的原始编号唯一命中
+/// 定位——同 origin 多条（编号碰撞消解场景）视为歧义，保守按未解决。
 fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
   let positions : Map[String, Int] = Map([])
+  let origins : Map[String, Int?] = Map([])
   for index in 0..<self.events.length() {
-    let id = self.events[index].id
-    if !positions.contains(id) {
-      positions.set(id, index)
+    let event = self.events[index]
+    if !positions.contains(event.id) {
+      positions.set(event.id, index)
+    }
+    match event.kind {
+      ObservationAdded(origin, _, _, _, _, _) =>
+        if origins.contains(origin) {
+          origins.set(origin, None)
+        } else {
+          origins.set(origin, Some(index))
+        }
+      _ => ()
     }
   }
   fn event_position(key : String) -> Int? {
@@ -69,6 +80,12 @@ fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
             }
           None => ()
         }
+      }
+    }
+    if parts.length() == 1 && key.has_prefix("o") {
+      match origins.get(key) {
+        Some(position) => return position
+        None => ()
       }
     }
     None
@@ -101,13 +118,101 @@ fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
                 return true
               }
             }
-            None => return true
+            None => {
+              // 事件序证据不可得（事件已随 compact 归入 base）：观测键
+              // 本身仍含作者与时钟（author#clock / author#o{clock}）——
+              // 同作者下 clock 序=事件序（Lamport 单调），据此判定复测
+              // 解决；跨作者时钟因 fork 后并行不可比，保守不判。
+              let fail_coords = observation_key_coords(id)
+              let mut resolved = false
+              for other in self.observation_ids {
+                match self.observations.get(other) {
+                  Some(check) =>
+                    if check.task_id == task_id &&
+                      check.tool == observation.tool &&
+                      !failed_status(check.status) {
+                      match (fail_coords, observation_key_coords(other)) {
+                        (
+                          Some((fail_author, fail_clock)),
+                          Some((other_author, other_clock)),
+                        ) =>
+                          if other_author == fail_author &&
+                            other_clock > fail_clock {
+                            resolved = true
+                          }
+                        _ => ()
+                      }
+                    }
+                  None => ()
+                }
+              }
+              // 真旧逻辑编号键（o{clock}，无作者信息）：键时钟序仅在双方
+              // 同为旧键形态时可比（同基座 clock 序=事件序）。
+              if !resolved && is_legacy_observation_key(id) {
+                let fail_clock = legacy_observation_clock(id)
+                for other in self.observation_ids {
+                  match self.observations.get(other) {
+                    Some(check) =>
+                      if check.task_id == task_id &&
+                        check.tool == observation.tool &&
+                        !failed_status(check.status) &&
+                        is_legacy_observation_key(other) &&
+                        legacy_observation_clock(other) > fail_clock {
+                        resolved = true
+                      }
+                    None => ()
+                  }
+                }
+              }
+              if !resolved {
+                return true
+              }
+            }
           }
         }
       None => ()
     }
   }
   false
+}
+
+///|
+/// 旧逻辑编号键判定：o{clock} 形态（compact 基座以逻辑编号为观测键，
+/// 无作者信息、无事件坐标）。
+fn is_legacy_observation_key(key : String) -> Bool {
+  !key.contains("#") && key.has_prefix("o")
+}
+
+///|
+/// 旧逻辑编号键的时钟：去掉 "o" 前缀后的数字。
+fn legacy_observation_clock(key : String) -> Int32 {
+  match parse_int(key[1:].to_owned()) {
+    Some(value) => value
+    None => 0
+  }
+}
+
+///|
+/// 观测键的作者与时钟：事件坐标 author#clock 与消解键 author#o{clock}
+/// 均可解析（观测键中事件已归入 base 时序证据仍留存于键内）；旧逻辑
+/// 编号键 o{clock} 无作者信息，返回 None。
+fn observation_key_coords(key : String) -> (String, Int32)? {
+  let parts = Array::from_iter(key.split("#"))
+  if parts.length() == 2 {
+    let segment = parts[1].to_owned()
+    if segment.has_prefix("o") {
+      match parse_int(segment[1:].to_owned()) {
+        Some(clock) => return Some((parts[0].to_owned(), clock))
+        None => ()
+      }
+    } else {
+      match parse_int(segment) {
+        Some(clock) => return Some((parts[0].to_owned(), clock))
+        None => ()
+      }
+    }
+  }
+  None
 }
 
 ///|
