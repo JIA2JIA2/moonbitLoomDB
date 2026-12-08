@@ -160,6 +160,7 @@ pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
 pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
 pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
+pub fn Box::equivalence_hash(Self) -> String
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]

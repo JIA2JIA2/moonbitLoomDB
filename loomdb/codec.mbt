@@ -664,6 +664,23 @@ pub fn Box::state_hash(self : Box) -> String {
 }
 
 ///|
+/// 跨 taskId 语义等价指纹：stateHash 含 taskId（盒子归属是状态的一部分），
+/// fork 出不同 taskId 的盒双向合并后 stateHash 天然不同、不可直接比较。
+/// 本指纹把 canonical 中本盒 taskId 的全部出现（头部、任务字段键、观测
+/// 归属、task: 前缀的 policy scope）归一化为 "<task>" 占位符后再哈希，
+/// 使「除 taskId 归属外语义相同」的状态得到相同指纹——v1.3 §9.4「合并后
+/// 双方 stateHash 一致」在跨 taskId fork 场景下的可比形式。
+/// 注意：这是辅助对比工具，非权威指纹；若其他字段恰好包含 taskId 文本
+/// 会被一并归一（对称发生，只可能把不同状态判为等价，不会把相同状态
+/// 判为不同）。stateHash 契约不变。
+pub fn Box::equivalence_hash(self : Box) -> String {
+  let normalized = self
+    .canonical()
+    .replace_all(old=escape_field(self.task_id), new="<task>")
+  "sha256:" + sha256_hex(normalized)
+}
+
+///|
 fn hex_digit(value : Int32) -> Char {
   let code = if value < 10 {
     '0'.to_int() + value

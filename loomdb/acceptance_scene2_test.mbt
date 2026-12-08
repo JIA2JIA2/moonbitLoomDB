@@ -384,3 +384,55 @@ test "scene2 acceptance: explicit done with unresolved failure stays blocked loc
   }
   assert_true(fail_event_traced)
 }
+
+///|
+/// 跨 taskId 合并的语义等价（v1.3 §9.4「合并后双方 stateHash 一致」的可比
+/// 形式）：fork 出不同 taskId 的盒双向合并后 stateHash 因含 taskId 天然
+/// 不同，equivalence_hash（taskId 归一化指纹）必须一致；重复合并后不变。
+test "scene2 acceptance: cross taskId merge converges by equivalence hash" {
+  let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
+  let _ = expect(base.put_fact("repo", "buildTool", "pnpm"))
+  // 第一组：executor ← planner（合并结果 taskId = issue-exec）
+  let exec_a = expect(base.fork("issue-exec", agent_id="agent:executor"))
+  let plan_a = expect(base.fork("issue-plan", agent_id="agent:planner"))
+  let _ = expect(exec_a.set_policy("action", "suggest_fix_on_failure", true))
+  let _ = expect(exec_a.add_observation("pytest", "fail", "64/64 ok"))
+  let _ = expect(plan_a.add_observation("lint", "pass", "lint clean"))
+  let forward = expect(@loomdb.merge_to_box(exec_a, plan_a))
+  // 第二组：planner ← executor（合并结果 taskId = issue-plan）
+  let exec_b = expect(base.fork("issue-exec", agent_id="agent:executor"))
+  let plan_b = expect(base.fork("issue-plan", agent_id="agent:planner"))
+  let _ = expect(exec_b.set_policy("action", "suggest_fix_on_failure", true))
+  let _ = expect(exec_b.add_observation("pytest", "fail", "64/64 ok"))
+  let _ = expect(plan_b.add_observation("lint", "pass", "lint clean"))
+  let backward = expect(@loomdb.merge_to_box(plan_b, exec_b))
+
+  // stateHash 含 taskId，跨 taskId 不可比（设计事实）。
+  assert_false(forward.state_hash() == backward.state_hash())
+  // 语义等价指纹一致：除 taskId 归属外，合并结果状态语义相同。
+  assert_eq(forward.equivalence_hash(), backward.equivalence_hash())
+  // 与语义内容并列验证：双方 context 的观测数与 blockers 一致。
+  assert_eq(
+    expect(forward.context("agent:observer", "issue-exec")).observations.length(),
+    2,
+  )
+  assert_eq(expect(forward.blockers("issue-exec")).length(), 1)
+  assert_eq(expect(backward.blockers("issue-plan")).length(), 1)
+  // 重复合并幂等：等价指纹与 stateHash 均不变。
+  let again = expect(@loomdb.merge_to_box(forward, plan_a))
+  assert_eq(again.equivalence_hash(), forward.equivalence_hash())
+  assert_eq(again.state_hash(), forward.state_hash())
+  // 同 taskId 双向合并：stateHash 本身即可比（既有语义），等价指纹同样相等。
+  let shared_a = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
+  let shared_b = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let _ = expect(shared_a.add_observation("pytest", "fail", "64/64 ok"))
+  let _ = expect(shared_b.add_observation("lint", "pass", "lint clean"))
+  let forward_same = expect(@loomdb.merge_to_box(shared_a, shared_b))
+  let shared_c = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
+  let shared_d = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let _ = expect(shared_c.add_observation("pytest", "fail", "64/64 ok"))
+  let _ = expect(shared_d.add_observation("lint", "pass", "lint clean"))
+  let backward_same = expect(@loomdb.merge_to_box(shared_d, shared_c))
+  assert_eq(forward_same.state_hash(), backward_same.state_hash())
+  assert_eq(forward_same.equivalence_hash(), backward_same.equivalence_hash())
+}
