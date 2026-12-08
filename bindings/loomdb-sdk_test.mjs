@@ -162,6 +162,73 @@ test("merge is CRDT-convergent and idempotent", () => {
   assert.equal(base.store.list().length >= 4, true);
 });
 
+test("large events.jsonl (over 128KB) travels via stdin segment (no E2BIG)", () => {
+  // data 段改造收益面：events.jsonl 超 MAX_ARG_STRLEN(128KB) 后加载不再嵌 argv。
+  // （ops 内单字段值仍受 argv 限制——CLI/Python SDK 同等的协议级约束，非本次范围。）
+  const bigTask = "sdk-bigdata-1";
+  const bigBox = LoomBox.create(bigTask, { root });
+  for (let i = 0; i < 30; i++) {
+    bigBox.fact("data", `key${String(i).padStart(3, "0")}`, "v".repeat(5000));
+  }
+  const eventsBytes = bigBox.store.events(bigTask).length;
+  assert.ok(eventsBytes > 128 * 1024, `expected >128KB events, got ${eventsBytes}`);
+  assert.equal(bigBox.timeline().length, 30);
+  // 跨 SDK 等价：Python CLI（stdin 段）读同一大文件，stateHash 必须一致
+  const expected = JSON.parse(cli(root, "--json", "snapshot", bigTask).trim()).stateHash;
+  assert.equal(bigBox.stateHash(), expected);
+});
+
+test("Bridge._prepare segments data/otherData and declares protocol v2", () => {
+  const bridge = LoomBox.create("sdk-prepare-1", { root }).bridge;
+  const [request, segments] = bridge._prepare({
+    op: "merge",
+    taskId: "t",
+    data: "D\n",
+    otherData: "O\n",
+  });
+  const parsed = JSON.parse(request);
+  assert.equal(parsed.protocolVersion, 2);
+  assert.equal(parsed.data, "@@stdin");
+  assert.equal(parsed.otherData, "@@stdin");
+  assert.deepEqual(segments, ["D\n", "O\n"]); // data 段在前、otherData 段在后
+  const [emptyRequest, emptySegments] = bridge._prepare({
+    op: "apply",
+    taskId: "t",
+    data: "   ",
+    otherData: "",
+  });
+  const emptyParsed = JSON.parse(emptyRequest);
+  assert.equal(emptyParsed.data, undefined);
+  assert.equal(emptyParsed.otherData, undefined);
+  assert.deepEqual(emptySegments, []);
+  const [explicitRequest] = bridge._prepare({ op: "x", protocolVersion: 1 });
+  assert.equal(JSON.parse(explicitRequest).protocolVersion, 1); // 调用方显式声明则尊重
+});
+
+test("apply handles legacy full-events and v2 incremental bridge responses", () => {
+  // 响应侧双向兼容：旧协议回全量 events → 覆盖写；v2 回 appendedEvents → 追加写；空增量不写
+  // （请求侧 protocolVersion/@@stdin 标记由真 Bridge._prepare 负责，上一个用例已覆盖）
+  const fakeTask = "sdk-fakebridge-1";
+  const fakeBox = LoomBox.create(fakeTask, { root });
+  const calls = [];
+  fakeBox.bridge = {
+    call(payload) {
+      calls.push(payload);
+      if (calls.length === 1) return { ok: true, stateHash: "h1", events: "EV1\n" };
+      if (calls.length === 2) return { ok: true, stateHash: "h2", appendedEvents: "EV2\n" };
+      return { ok: true, stateHash: "h3", appendedEvents: "" };
+    },
+  };
+  fakeBox.set("status", "a");
+  assert.equal(fakeBox.store.events(fakeTask), "EV1\n");
+  assert.equal(calls[0].data, ""); // _apply 层传原始 _data()，标记化在 Bridge 内
+  fakeBox.set("status", "b");
+  assert.equal(fakeBox.store.events(fakeTask), "EV1\nEV2\n");
+  assert.equal(calls[1].data, "EV1\n");
+  fakeBox.set("status", "c");
+  assert.equal(fakeBox.store.events(fakeTask), "EV1\nEV2\n"); // 空增量不写
+});
+
 test("error paths surface LoomError codes", () => {
   assert.throws(
     () => LoomBox.create(task, { root }),

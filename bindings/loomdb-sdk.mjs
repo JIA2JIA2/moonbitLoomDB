@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -41,10 +41,43 @@ class Bridge {
     this.path = findBridge(explicit);
   }
 
+  // 拆分 payload：data/otherData 非空时替换为 "@@stdin" 标记并作为独立 stdin 段传输
+  // （每段以独立行 __END__ 结束，data 段在前、otherData 段在后——与 bridge 协议一致）。
+  // 大数据因此不嵌 argv，规避 E2BIG；空数据则整个字段不传。
+  // 同时声明 protocolVersion=2：bridge 下 apply 仅回传 appendedEvents 增量；
+  // 旧 bridge 忽略未知字段，仍回全量 events（能力探测降级）。
+  _prepare(payload) {
+    const prepared = {
+      ...payload,
+      protocolVersion: payload.protocolVersion ?? 2,
+    };
+    const segments = [];
+    const data = prepared.data;
+    if (typeof data === "string" && data.trim()) {
+      prepared.data = "@@stdin";
+      segments.push(data);
+    } else {
+      delete prepared.data;
+    }
+    const otherData = prepared.otherData;
+    if (typeof otherData === "string" && otherData.trim()) {
+      prepared.otherData = "@@stdin";
+      segments.push(otherData);
+    } else {
+      delete prepared.otherData;
+    }
+    return [JSON.stringify(prepared), segments];
+  }
+
   call(payload) {
-    const proc = spawnSync(this.path, [JSON.stringify(payload)], {
+    const [request, segments] = this._prepare(payload);
+    const input = segments.length
+      ? segments.map((segment) => `${segment}\n__END__\n`).join("")
+      : undefined;
+    const proc = spawnSync(this.path, [request], {
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
+      ...(input !== undefined ? { input } : {}),
     });
     if (proc.error) throw new LoomError("E_BRIDGE_FAILED", proc.error.message);
     const lines = String(proc.stdout || "")
@@ -255,7 +288,17 @@ export class LoomBox {
       data: this._data(),
       ops,
     });
-    this.store.saveEvents(this.task, result.events);
+    const appended = result.appendedEvents;
+    if (appended !== undefined && appended !== null) {
+      // 协议 v2：bridge 只回传本次新增事件 → 追加写盘 O(增量)，写内容与
+      // bridge store 尾部严格一致；空串表示本次无新增事件。
+      if (appended) {
+        appendFileSync(this.store.eventsPath(this.task), appended, "utf8");
+      }
+    } else {
+      // 旧 bridge（无 v2 感知）：回退全量覆盖写盘
+      this.store.saveEvents(this.task, result.events);
+    }
     this.store.saveSnapshot(this.task, result.snapshot);
     return result;
   }
