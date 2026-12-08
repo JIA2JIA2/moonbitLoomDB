@@ -267,8 +267,11 @@ fn utf8_encode(text : String) -> Array[UInt32] {
 }
 
 ///|
-fn sha256_hex(text : String) -> String {
-  let message = utf8_encode(text)
+/// SHA-256 原始压缩（字节级入口）：输入未填充的原始字节序列（每元素一字节），
+/// 内部做填充，返回 32 字节摘要（每元素一字节）。
+/// 注意：会 mutate 输入数组（追加填充字节），调用方须传临时数组。
+/// sha256_hex / HMAC / PBKDF2 共用本函数。
+fn sha256_bytes(message : Array[UInt32]) -> Array[UInt32] {
   let original_length = message.length()
   message.push(0x80U)
   while message.length() % 64 != 56 {
@@ -360,15 +363,21 @@ fn sha256_hex(text : String) -> String {
     state[7] = state[7] + h
     offset = offset + 64
   }
-  let mut output = ""
+  let digest : Array[UInt32] = []
   for index in 0..<8 {
-    let part = state[index].to_string(radix=16)
-    for _ in 0..<(8 - part.length()) {
-      output = output + "0"
-    }
-    output = output + part
+    let word = state[index]
+    digest.push((word >> 24) & 0xFFU)
+    digest.push((word >> 16) & 0xFFU)
+    digest.push((word >> 8) & 0xFFU)
+    digest.push(word & 0xFFU)
   }
-  output
+  digest
+}
+
+///|
+/// 文本入口：utf8 编码后取 hex 摘要（对外行为与重构前完全一致）。
+fn sha256_hex(text : String) -> String {
+  hex_encode(sha256_bytes(utf8_encode(text)))
 }
 
 ///|

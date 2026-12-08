@@ -97,6 +97,8 @@ pub(all) enum LoomError {
   IntegrityFailed
   BridgeRestarted
   InvalidAgentId
+  CryptoFailed
+  KeyRequired
 }
 
 ///|
@@ -157,6 +159,8 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidKey => "E_INVALID_KEY"
     IntegrityFailed => "E_INTEGRITY_FAILED"
     BridgeRestarted => "E_BRIDGE_RESTARTED"
+    CryptoFailed => "E_CRYPTO_FAILED"
+    KeyRequired => "E_KEY_REQUIRED"
   }
 }
 

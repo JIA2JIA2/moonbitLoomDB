@@ -13,6 +13,13 @@ from typing import Any
 DEFAULT_AGENT = "agent:planner"
 DEFAULT_ROOT = Path(".loombox")
 
+# ── 存储加密（encryptBox）默认参数 ─────────────────────────────
+# salt 必存 box.json（明文），key 由 passphrase 经 PBKDF2 派生、永不落盘。
+ENC_SCHEME = "LOOMBOX-ENC1"
+ENC_ALGO = "chacha20-poly1305"
+ENC_KDF = "pbkdf2-hmac-sha256"
+DEFAULT_KDF_ITERATIONS = 100_000  # 实测 native bridge 100k 约 0.25s（一次性派生成本）
+
 
 class LoomError(RuntimeError):
     def __init__(self, code: str, message: str = "") -> None:
@@ -23,6 +30,45 @@ class LoomError(RuntimeError):
 
 def default_root() -> Path:
     return Path(os.environ.get("LOOMBOX_ROOT", str(DEFAULT_ROOT)))
+
+
+def default_passphrase() -> str | None:
+    """加密 passphrase 来源：LOOMBOX_KEY 环境变量（不落盘）。"""
+    return os.environ.get("LOOMBOX_KEY") or None
+
+
+def default_kdf_iterations() -> int:
+    value = os.environ.get("LOOMBOX_KDF_ITERATIONS")
+    try:
+        return int(value) if value else DEFAULT_KDF_ITERATIONS
+    except ValueError:
+        return DEFAULT_KDF_ITERATIONS
+
+
+class BridgeCrypto:
+    """加密 passphrase → key 派生（经 bridge derive_key op），带进程内缓存。
+
+    key 派生是纯函数（PBKDF2-HMAC-SHA256），同 (passphrase, salt, iterations)
+    恒等——缓存只省 bridge 往返，不改变语义。key 不落盘。
+    """
+
+    def __init__(self, bridge: Bridge) -> None:
+        self.bridge = bridge
+        self._keys: dict[tuple[str, str, int], str] = {}
+
+    def key_for(self, passphrase: str, salt: str, iterations: int) -> str:
+        cache_key = (passphrase, salt, int(iterations))
+        if cache_key not in self._keys:
+            result = self.bridge.call(
+                {
+                    "op": "derive_key",
+                    "passphrase": passphrase,
+                    "salt": salt,
+                    "iterations": int(iterations),
+                }
+            )
+            self._keys[cache_key] = result["key"]
+        return self._keys[cache_key]
 
 
 def bridge_candidates() -> list[Path]:
@@ -232,6 +278,11 @@ class Bridge:
         """根据 bridge 返回的 cacheHit 字段更新本地 _cache_tasks。"""
         if not task_id:
             return
+        # 仅持久模式可标记缓存：one-shot 每次都是新进程（无 BoxCache），
+        # 若标记会导致后续调用省略 data，bridge 用空盒覆盖真实状态。
+        # （潜伏 bug：此前验证链全部跑 persistent 模式未暴露。）
+        if not self._use_persistent:
+            return
         if result.get("cacheHit"):
             self._cache_tasks.add(task_id)
         else:
@@ -240,8 +291,84 @@ class Bridge:
 
 
 class FileStore:
-    def __init__(self, root: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        root: str | Path | None = None,
+        passphrase: str | None = None,
+    ) -> None:
         self.root = Path(root) if root is not None else default_root()
+        # 加密上下文：passphrase 缺省取 LOOMBOX_KEY；bridge 惰性创建（加密盒
+        # 的加解密/KDF 都走 native bridge 的同一条 MoonBit 实现）。
+        self.passphrase = passphrase if passphrase is not None else default_passphrase()
+        self._crypto_bridge: Bridge | None = None
+        self._crypto: BridgeCrypto | None = None
+
+    # ── 加密（encryptBox）内部设施 ──────────────────────────────
+
+    def attach_crypto_bridge(self, bridge: Bridge) -> None:
+        """复用调用方已有的 bridge 实例，避免双常驻进程。"""
+        self._crypto_bridge = bridge
+        self._crypto = None
+
+    def _ensure_crypto(self) -> BridgeCrypto:
+        if self._crypto is None:
+            bridge = self._crypto_bridge or Bridge()
+            self._crypto_bridge = bridge
+            self._crypto = BridgeCrypto(bridge)
+        return self._crypto
+
+    def _encryption_meta(self, task: str) -> dict[str, Any] | None:
+        """box.json 里的 encryption 配置；明文盒返回 None。"""
+        path = self.metadata_path(task)
+        if not path.exists():
+            return None
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        return meta.get("encryption")
+
+    def _new_encryption_meta(self, iterations: int | None = None) -> dict[str, Any]:
+        return {
+            "scheme": ENC_SCHEME,
+            "algo": ENC_ALGO,
+            "kdf": ENC_KDF,
+            "salt": os.urandom(16).hex(),
+            "iterations": iterations or default_kdf_iterations(),
+        }
+
+    def _require_key(self, task: str, enc_meta: dict[str, Any]) -> str:
+        if not self.passphrase:
+            raise LoomError(
+                "E_KEY_REQUIRED",
+                f"box {task!r} is encrypted; set LOOMBOX_KEY or pass passphrase",
+            )
+        return self._ensure_crypto().key_for(
+            self.passphrase, enc_meta["salt"], int(enc_meta.get("iterations", DEFAULT_KDF_ITERATIONS))
+        )
+
+    @staticmethod
+    def _aad(task: str, kind: str) -> str:
+        # AAD 绑定盒身份与文件类型：防止密文行/文件跨盒、跨文件移植。
+        return f"{task}:{kind}"
+
+    @staticmethod
+    def _looks_encrypted(text: str) -> bool:
+        return text.startswith(f"{ENC_SCHEME} ") or text.startswith("ENC1:")
+
+    @staticmethod
+    def _write_atomic(path: Path, content: str) -> None:
+        """先写临时文件再原子替换：转换途中崩溃不会破坏原文件。"""
+        tmp = path.with_suffix(path.suffix + ".tmp-enc")
+        tmp.write_text(content, encoding="utf-8")
+        os.replace(tmp, path)
+
+    def _set_metadata(self, task: str, meta: dict[str, Any]) -> None:
+        self._write_atomic(
+            self.metadata_path(task), json.dumps(meta, indent=2) + "\n"
+        )
+
+    # ── 路径 ────────────────────────────────────────────────────
 
     def task_dir(self, task: str) -> Path:
         if not task or task in (".", ".."):
@@ -260,13 +387,20 @@ class FileStore:
     def metadata_path(self, task: str) -> Path:
         return self.task_dir(task) / "box.json"
 
-    def create(self, task: str, agent: str) -> None:
+    def create(self, task: str, agent: str, encrypt: bool = False) -> None:
         directory = self.task_dir(task)
         if (directory / "box.json").exists():
             raise LoomError("E_BOX_EXISTS", task)
+        if encrypt and not self.passphrase:
+            raise LoomError(
+                "E_KEY_REQUIRED", "create(encrypt=True) requires LOOMBOX_KEY or passphrase"
+            )
         directory.mkdir(parents=True, exist_ok=True)
+        meta: dict[str, Any] = {"task": task, "agent": agent}
+        if encrypt:
+            meta["encryption"] = self._new_encryption_meta()
         (directory / "box.json").write_text(
-            json.dumps({"task": task, "agent": agent}, indent=2) + "\n",
+            json.dumps(meta, indent=2) + "\n",
             encoding="utf-8",
         )
         (directory / "events.jsonl").write_text("", encoding="utf-8")
@@ -277,14 +411,76 @@ class FileStore:
             raise LoomError("E_TASK_NOT_FOUND", task)
         return json.loads(path.read_text(encoding="utf-8"))
 
+    # ── 读写加解密挂钩（明文盒零开销直通）──────────────────────
+
+    def _read_events(self, task: str, raw: str) -> str:
+        enc = self._encryption_meta(task)
+        if not enc:
+            return raw
+        if not raw.strip():
+            return ""
+        key = self._require_key(task, enc)
+        return self._ensure_crypto().bridge.call(
+            {
+                "op": "decrypt_lines",
+                "key": key,
+                "aad": self._aad(task, "events"),
+                "data": raw,
+            }
+        )["plainData"]
+
+    def _write_events(self, task: str, events: str) -> str:
+        enc = self._encryption_meta(task)
+        if not enc:
+            return events
+        if not events.strip():
+            return events
+        key = self._require_key(task, enc)
+        crypto = self._ensure_crypto()
+        result = crypto.bridge.call(
+            {
+                "op": "encrypt_lines",
+                "key": key,
+                "nonceSeed": os.urandom(8).hex(),
+                "aad": self._aad(task, "events"),
+                "data": events,
+            }
+        )
+        return result["cipherData"] + "\n"
+
     def events(self, task: str) -> str:
         path = self.events_path(task)
         if not path.exists():
             raise LoomError("E_TASK_NOT_FOUND", task)
-        return path.read_text(encoding="utf-8")
+        return self._read_events(task, path.read_text(encoding="utf-8"))
 
     def save_events(self, task: str, events: str) -> None:
-        self.events_path(task).write_text(events, encoding="utf-8")
+        self.events_path(task).write_text(
+            self._write_events(task, events), encoding="utf-8"
+        )
+
+    def append_events(self, task: str, events: str) -> None:
+        """追加写（协议 v2 O(增量) 路径）。加密盒逐行加密后追加。"""
+        if not events.strip():
+            return
+        enc = self._encryption_meta(task)
+        if not enc:
+            with open(self.events_path(task), "a", encoding="utf-8") as handle:
+                handle.write(events)
+            return
+        key = self._require_key(task, enc)
+        crypto = self._ensure_crypto()
+        result = crypto.bridge.call(
+            {
+                "op": "encrypt_lines",
+                "key": key,
+                "nonceSeed": os.urandom(8).hex(),
+                "aad": self._aad(task, "events"),
+                "data": events,
+            }
+        )
+        with open(self.events_path(task), "a", encoding="utf-8") as handle:
+            handle.write(result["cipherData"] + "\n")
 
     # ── 完整快照（含 base）持久化 ───────────────────────────────
 
@@ -295,7 +491,19 @@ class FileStore:
         return self.snapshot_path(task).exists()
 
     def snapshot(self, task: str) -> str:
-        return self.snapshot_path(task).read_text(encoding="utf-8")
+        raw = self.snapshot_path(task).read_text(encoding="utf-8")
+        enc = self._encryption_meta(task)
+        if not enc:
+            return raw
+        key = self._require_key(task, enc)
+        return self._ensure_crypto().bridge.call(
+            {
+                "op": "decrypt_text",
+                "key": key,
+                "aad": self._aad(task, "snapshot"),
+                "data": raw,
+            }
+        )["plain"]
 
     def save_snapshot(self, task: str, snapshot: str | None) -> None:
         if snapshot is None:
@@ -306,6 +514,18 @@ class FileStore:
             except FileNotFoundError:
                 pass
             return
+        enc = self._encryption_meta(task)
+        if enc:
+            key = self._require_key(task, enc)
+            snapshot = self._ensure_crypto().bridge.call(
+                {
+                    "op": "encrypt_text",
+                    "key": key,
+                    "nonce": os.urandom(12).hex(),
+                    "aad": self._aad(task, "snapshot"),
+                    "data": snapshot,
+                }
+            )["cipher"]
         self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
 
     # ── checkpoint 管理 ──────────────────────────────────────────
@@ -318,7 +538,35 @@ class FileStore:
         path = self.checkpoint_path(task)
         if not path.exists():
             raise LoomError("E_NO_CHECKPOINT", task)
-        return json.loads(path.read_text(encoding="utf-8"))
+        raw = path.read_text(encoding="utf-8")
+        enc = self._encryption_meta(task)
+        if enc:
+            key = self._require_key(task, enc)
+            raw = self._ensure_crypto().bridge.call(
+                {
+                    "op": "decrypt_text",
+                    "key": key,
+                    "aad": self._aad(task, "checkpoint"),
+                    "data": raw,
+                }
+            )["plain"]
+        return json.loads(raw)
+
+    def read_checkpoint_events(self, task: str) -> str:
+        """checkpoint.events.jsonl 内容（加密盒自动解密）。"""
+        raw = self.checkpoint_events_path(task).read_text(encoding="utf-8")
+        enc = self._encryption_meta(task)
+        if not enc:
+            return raw
+        key = self._require_key(task, enc)
+        return self._ensure_crypto().bridge.call(
+            {
+                "op": "decrypt_lines",
+                "key": key,
+                "aad": self._aad(task, "checkpoint-events"),
+                "data": raw,
+            }
+        )["plainData"]
 
     def delta_events(self, task: str) -> str:
         """返回 events.jsonl 中 clock > checkpoint.clock 的部分（JSONL 字符串）。
@@ -345,9 +593,31 @@ class FileStore:
         }
         if state_hash:
             cp["stateHash"] = state_hash
-        self.checkpoint_path(task).write_text(
-            json.dumps(cp, indent=2) + "\n", encoding="utf-8"
-        )
+        enc = self._encryption_meta(task)
+        cp_text = json.dumps(cp, indent=2) + "\n"
+        if enc:
+            key = self._require_key(task, enc)
+            crypto = self._ensure_crypto()
+            cp_text = crypto.bridge.call(
+                {
+                    "op": "encrypt_text",
+                    "key": key,
+                    "nonce": os.urandom(12).hex(),
+                    "aad": self._aad(task, "checkpoint"),
+                    "data": cp_text,
+                }
+            )["cipher"]
+            if checkpoint_events.strip():
+                checkpoint_events = crypto.bridge.call(
+                    {
+                        "op": "encrypt_lines",
+                        "key": key,
+                        "nonceSeed": os.urandom(8).hex(),
+                        "aad": self._aad(task, "checkpoint-events"),
+                        "data": checkpoint_events,
+                    }
+                )["cipherData"] + "\n"
+        self.checkpoint_path(task).write_text(cp_text, encoding="utf-8")
         self.checkpoint_events_path(task).write_text(checkpoint_events, encoding="utf-8")
         return cp
 
@@ -392,10 +662,14 @@ class LoomBox:
         agent: str = DEFAULT_AGENT,
         root: str | Path | None = None,
         bridge: Bridge | None = None,
+        encrypt: bool = False,
+        passphrase: str | None = None,
     ) -> "LoomBox":
-        store = FileStore(root)
-        store.create(task, agent)
-        return cls(store, task, agent, bridge or Bridge())
+        store = FileStore(root, passphrase=passphrase)
+        store.create(task, agent, encrypt=encrypt)
+        resolved_bridge = bridge or Bridge()
+        store.attach_crypto_bridge(resolved_bridge)
+        return cls(store, task, agent, resolved_bridge)
 
     @classmethod
     def open(
@@ -404,10 +678,13 @@ class LoomBox:
         agent: str | None = None,
         root: str | Path | None = None,
         bridge: Bridge | None = None,
+        passphrase: str | None = None,
     ) -> "LoomBox":
-        store = FileStore(root)
+        store = FileStore(root, passphrase=passphrase)
         meta = store.metadata(task)
-        return cls(store, task, agent or meta.get("agent", DEFAULT_AGENT), bridge or Bridge())
+        resolved_bridge = bridge or Bridge()
+        store.attach_crypto_bridge(resolved_bridge)
+        return cls(store, task, agent or meta.get("agent", DEFAULT_AGENT), resolved_bridge)
 
     @classmethod
     def list(
@@ -421,7 +698,8 @@ class LoomBox:
         return self.store.events_path(self.task)
 
     def events(self) -> str:
-        """带缓存：同文件 mtime 未变则复用内存中的 events 字符串。"""
+        """带缓存：同文件 mtime 未变则复用内存中的 events 字符串。
+        加密盒经 FileStore.events 自动解密（缓存的是明文）。"""
         path = self.events_path
         try:
             mtime = path.stat().st_mtime
@@ -429,7 +707,7 @@ class LoomBox:
             mtime = 0.0
         if self._events_cache is not None and mtime == self._events_cache_mtime:
             return self._events_cache
-        self._events_cache = path.read_text(encoding="utf-8")
+        self._events_cache = self.store.events(self.task)
         self._events_cache_mtime = mtime
         return self._events_cache
 
@@ -475,9 +753,9 @@ class LoomBox:
         if appended is not None:
             # 协议 v2：bridge 只回传本次新增事件 → 追加写本地 events.jsonl，O(增量)，
             # 避免全量覆盖写盘 O(N²)。写入内容与 bridge 的 store 尾部严格一致。
+            # 加密盒：append_events 内逐行加密（每批独立 nonce seed）。
             if appended:
-                with open(self.events_path, "a", encoding="utf-8") as handle:
-                    handle.write(appended)
+                self.store.append_events(self.task, appended)
             # 缓存置空：下次 _data() 按需从磁盘读取（bridge cache 命中时不读）
             self._events_cache = None
             self._events_cache_mtime = 0.0
@@ -683,9 +961,16 @@ class LoomBox:
         # fork 返回的 events JSONL 写入新 task 的 events.jsonl + box.json
         fork_dir = self.store.task_dir(new_task_id)
         fork_dir.mkdir(parents=True, exist_ok=True)
-        # box.json：让 LoomBox.open() 能找到这个 task
+        # box.json：让 LoomBox.open() 能找到这个 task。
+        # 源盒加密 → 新盒继承加密属性（新 salt 隔离，iterations/kdf 沿用）。
+        fork_meta: dict[str, Any] = {"task": new_task_id, "agent": self.agent}
+        enc_src = self.store._encryption_meta(self.task)
+        if enc_src:
+            fork_meta["encryption"] = self.store._new_encryption_meta(
+                iterations=int(enc_src.get("iterations", DEFAULT_KDF_ITERATIONS))
+            )
         (fork_dir / "box.json").write_text(
-            json.dumps({"task": new_task_id, "agent": self.agent}, indent=2) + "\n",
+            json.dumps(fork_meta, indent=2) + "\n",
             encoding="utf-8",
         )
         self.store.save_events(new_task_id, result["events"])
@@ -746,7 +1031,7 @@ class LoomBox:
         """
         if not self.store.has_checkpoint(self.task):
             raise LoomError("E_NO_CHECKPOINT", self.task)
-        checkpoint_events = self.store.checkpoint_events_path(self.task).read_text(encoding="utf-8")
+        checkpoint_events = self.store.read_checkpoint_events(self.task)
         delta = self.store.delta_events(self.task)
         result = self.bridge.call(
             {
@@ -774,3 +1059,201 @@ class LoomBox:
             "clock": int(result["clock"]),
             "eventCount": len(result["events"].splitlines()),
         }
+
+    # ── 显式加密 / 解密转换（encryptBox）────────────────────────
+
+    def _crypto_helper(self, passphrase: str) -> tuple[BridgeCrypto, dict[str, Any], str]:
+        """派生 key 并返回 (crypto, enc_meta, key_hex)。"""
+        enc = self.store._new_encryption_meta()
+        crypto = self.store._ensure_crypto()
+        key = crypto.key_for(passphrase, enc["salt"], int(enc["iterations"]))
+        return crypto, enc, key
+
+    def encrypt_box(self, passphrase: str | None = None) -> dict[str, Any]:
+        """明文盒 → 加密盒（就地转换，原子写入）。
+
+        events.jsonl 行级加密（每批独立 nonce）；box.snapshot 与
+        checkpoint* 容器加密；box.json 追加 encryption 标记（新 salt）。
+        stateHash 语义不变：加密只发生在持久化边界，内存态始终明文。
+        """
+        if self.store._encryption_meta(self.task):
+            raise LoomError("E_INVALID_ARGUMENT", f"box {self.task!r} is already encrypted")
+        resolved = passphrase or self.store.passphrase
+        if not resolved:
+            raise LoomError("E_KEY_REQUIRED", "encrypt_box requires LOOMBOX_KEY or passphrase")
+        self.store.passphrase = resolved
+        crypto, enc, key = self._crypto_helper(resolved)
+        events_path = self.store.events_path(self.task)
+        snapshot_path = self.store.snapshot_path(self.task)
+        cp_path = self.store.checkpoint_path(self.task)
+        cp_events_path = self.store.checkpoint_events_path(self.task)
+        # 读明文（此刻 box.json 尚无标记，读写直通）
+        events_plain = events_path.read_text(encoding="utf-8") if events_path.exists() else ""
+        snapshot_plain = snapshot_path.read_text(encoding="utf-8") if snapshot_path.exists() else None
+        cp_plain = cp_path.read_text(encoding="utf-8") if cp_path.exists() else None
+        cp_events_plain = cp_events_path.read_text(encoding="utf-8") if cp_events_path.exists() else None
+        if any(
+            text and self.store._looks_encrypted(text)
+            for text in (events_plain, snapshot_plain, cp_plain, cp_events_plain)
+        ):
+            raise LoomError(
+                "E_INVALID_ARGUMENT",
+                f"box {self.task!r} content looks already encrypted (no marker in box.json)",
+            )
+        events_cipher = (
+            crypto.bridge.call(
+                {
+                    "op": "encrypt_lines",
+                    "key": key,
+                    "nonceSeed": os.urandom(8).hex(),
+                    "aad": self.store._aad(self.task, "events"),
+                    "data": events_plain,
+                }
+            )["cipherData"]
+            + "\n"
+            if events_plain.strip()
+            else ""
+        )
+        snapshot_cipher = (
+            crypto.bridge.call(
+                {
+                    "op": "encrypt_text",
+                    "key": key,
+                    "nonce": os.urandom(12).hex(),
+                    "aad": self.store._aad(self.task, "snapshot"),
+                    "data": snapshot_plain,
+                }
+            )["cipher"]
+            if snapshot_plain is not None
+            else None
+        )
+        cp_cipher = (
+            crypto.bridge.call(
+                {
+                    "op": "encrypt_text",
+                    "key": key,
+                    "nonce": os.urandom(12).hex(),
+                    "aad": self.store._aad(self.task, "checkpoint"),
+                    "data": cp_plain,
+                }
+            )["cipher"]
+            if cp_plain is not None
+            else None
+        )
+        cp_events_cipher = (
+            crypto.bridge.call(
+                {
+                    "op": "encrypt_lines",
+                    "key": key,
+                    "nonceSeed": os.urandom(8).hex(),
+                    "aad": self.store._aad(self.task, "checkpoint-events"),
+                    "data": cp_events_plain,
+                }
+            )["cipherData"]
+            + "\n"
+            if cp_events_plain is not None and cp_events_plain.strip()
+            else None
+        )
+        # 原子替换：先数据文件，最后 box.json 标记（标记落地即转换完成）
+        self.store._write_atomic(events_path, events_cipher)
+        if snapshot_cipher is not None:
+            self.store._write_atomic(snapshot_path, snapshot_cipher)
+        if cp_cipher is not None:
+            self.store._write_atomic(cp_path, cp_cipher)
+        if cp_events_cipher is not None:
+            self.store._write_atomic(cp_events_path, cp_events_cipher)
+        meta = self.store.metadata(self.task)
+        meta["encryption"] = enc
+        self.store._set_metadata(self.task, meta)
+        self._invalidate_events_cache()
+        return {
+            "task": self.task,
+            "scheme": enc["scheme"],
+            "algo": enc["algo"],
+            "salt": enc["salt"],
+            "iterations": enc["iterations"],
+        }
+
+    def decrypt_box(self, passphrase: str | None = None) -> dict[str, Any]:
+        """加密盒 → 明文盒（就地转换，原子写入）。box.json 移除 encryption 标记。"""
+        enc = self.store._encryption_meta(self.task)
+        if not enc:
+            raise LoomError("E_INVALID_ARGUMENT", f"box {self.task!r} is not encrypted")
+        resolved = passphrase or self.store.passphrase
+        if not resolved:
+            raise LoomError(
+                "E_KEY_REQUIRED", f"box {self.task!r} is encrypted; set LOOMBOX_KEY or pass passphrase"
+            )
+        key = self.store._ensure_crypto().key_for(
+            resolved, enc["salt"], int(enc.get("iterations", DEFAULT_KDF_ITERATIONS))
+        )
+        crypto = self.store._ensure_crypto()
+        events_path = self.store.events_path(self.task)
+        snapshot_path = self.store.snapshot_path(self.task)
+        cp_path = self.store.checkpoint_path(self.task)
+        cp_events_path = self.store.checkpoint_events_path(self.task)
+        events_cipher = events_path.read_text(encoding="utf-8") if events_path.exists() else ""
+        snapshot_cipher = snapshot_path.read_text(encoding="utf-8") if snapshot_path.exists() else None
+        cp_cipher = cp_path.read_text(encoding="utf-8") if cp_path.exists() else None
+        cp_events_cipher = cp_events_path.read_text(encoding="utf-8") if cp_events_path.exists() else None
+        events_plain = (
+            crypto.bridge.call(
+                {
+                    "op": "decrypt_lines",
+                    "key": key,
+                    "aad": self.store._aad(self.task, "events"),
+                    "data": events_cipher,
+                }
+            )["plainData"]
+            if events_cipher.strip()
+            else ""
+        )
+        snapshot_plain = (
+            crypto.bridge.call(
+                {
+                    "op": "decrypt_text",
+                    "key": key,
+                    "aad": self.store._aad(self.task, "snapshot"),
+                    "data": snapshot_cipher,
+                }
+            )["plain"]
+            if snapshot_cipher is not None
+            else None
+        )
+        cp_plain = (
+            crypto.bridge.call(
+                {
+                    "op": "decrypt_text",
+                    "key": key,
+                    "aad": self.store._aad(self.task, "checkpoint"),
+                    "data": cp_cipher,
+                }
+            )["plain"]
+            if cp_cipher is not None
+            else None
+        )
+        cp_events_plain = (
+            crypto.bridge.call(
+                {
+                    "op": "decrypt_lines",
+                    "key": key,
+                    "aad": self.store._aad(self.task, "checkpoint-events"),
+                    "data": cp_events_cipher,
+                }
+            )["plainData"]
+            if cp_events_cipher is not None and cp_events_cipher.strip()
+            else None
+        )
+        # 原子替换：先移除 box.json 标记（读路径立即回落明文直通），再写明文数据
+        meta = self.store.metadata(self.task)
+        meta.pop("encryption", None)
+        self.store._set_metadata(self.task, meta)
+        self.store._write_atomic(events_path, events_plain)
+        if snapshot_plain is not None:
+            self.store._write_atomic(snapshot_path, snapshot_plain)
+        if cp_plain is not None:
+            self.store._write_atomic(cp_path, cp_plain)
+        if cp_events_plain is not None:
+            self.store._write_atomic(cp_events_path, cp_events_plain)
+        self._invalidate_events_cache()
+        return {"task": self.task, "decrypted": True}

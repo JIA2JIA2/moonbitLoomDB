@@ -637,6 +637,14 @@ fn run(
   input : @json.Json,
 ) -> Result[@json.Json, @loomdb.LoomError] {
   let op = field_string(input, "op")
+  // 加密工具 op（encryptBox）：不触碰 box/BoxCache，在加载 box 之前分发。
+  if op == "derive_key" ||
+    op == "encrypt_text" ||
+    op == "decrypt_text" ||
+    op == "encrypt_lines" ||
+    op == "decrypt_lines" {
+    return crypto_op(op, input)
+  }
   let task_id = field_string(input, "taskId")
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")
