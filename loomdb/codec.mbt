@@ -1,5 +1,15 @@
 ///|
 fn escape_field(value : String) -> String {
+  // 快速路径：无 % | 换行 回车 时直接返回原文，省掉 4 次 replace_all 各自全文扫描/分配。
+  let mut needs_escape = false
+  for char in value {
+    if char == '%' || char == '|' || char == '\n' || char == '\r' {
+      needs_escape = true
+    }
+  }
+  if !needs_escape {
+    return value
+  }
   value
   .replace_all(old="%", new="%25")
   .replace_all(old="|", new="%7C")
