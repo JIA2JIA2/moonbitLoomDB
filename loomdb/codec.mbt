@@ -1109,9 +1109,11 @@ fn event_refs_json(kind : EventKind) -> String {
 ///|
 /// 事件数组 → JSONL（O(m)，供协议 v4 merge 增量响应编码 new_events）。
 pub fn encode_events_jsonl(events : Array[Event]) -> String {
+  // 行格式必须与 export_events_jsonl 一致（event_json JSON 行）：SDK 追加
+  // 进 events.jsonl 后 delta_events / context 等按 JSON 逐行解析。
   let parts : Array[String] = []
   for event in events {
-    parts.push(encode_event(event))
+    parts.push(event_json(event))
     parts.push("\n")
   }
   parts.join("")

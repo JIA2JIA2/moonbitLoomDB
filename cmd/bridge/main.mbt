@@ -281,7 +281,41 @@ fn load_box_for_merge(
 ) -> Result[@loomdb.Box, @loomdb.LoomError] {
   if !data.is_blank() {
     if data.has_prefix("LOOMDB1") {
-      return @loomdb.import_box(data, agent_id, rebuild=false)
+      // P0-d v4 组合段：快照行 + JSONL delta 行（{ 开头）。other 侧
+      // lazy import（rebuild=false），delta 事件直接并入 events——
+      // merge_events 会按 id 去重，无需派生状态。
+      let snapshot_lines : Array[String] = []
+      let delta_lines : Array[String] = []
+      let mut saw_delta = false
+      for line in data.split("\n") {
+        let owned = line.to_owned()
+        if owned.is_blank() {
+          continue
+        }
+        if !saw_delta && owned.has_prefix("{") {
+          saw_delta = true
+        }
+        if saw_delta {
+          delta_lines.push(owned)
+        } else {
+          snapshot_lines.push(owned)
+        }
+      }
+      if !saw_delta {
+        return @loomdb.import_box(data, agent_id, rebuild=false)
+      }
+      let box = match @loomdb.import_box(snapshot_lines.join("\n"), agent_id, rebuild=false) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let delta_events = match @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      for event in delta_events {
+        box.events.push(event)
+      }
+      return Ok(box)
     }
     return @loomdb.import_events_jsonl(data, task_id, agent_id~)
   }
