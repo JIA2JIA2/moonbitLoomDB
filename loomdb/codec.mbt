@@ -668,7 +668,20 @@ fn hex_digit(value : Int32) -> Char {
 
 ///|
 fn json_escape(value : String) -> String {
-  // 收集片段后一次 join，避免逐字符 output = output + 的 O(len²) 复制。
+  // 快速路径：无任何需转义字符（" \ \n \r \t 或 <0x20 控制字符）时直接返回原文。
+  // 常见 id/subject/predicate/object/中文文本均走此路径，避免逐字符分配 String 再 join。
+  let mut needs_escape = false
+  for char in value {
+    if char == '"' || char == '\\' || char == '\n' || char == '\r' || char == '\t' {
+      needs_escape = true
+    } else if char.to_int() < 0x20 {
+      needs_escape = true
+    }
+  }
+  if !needs_escape {
+    return value
+  }
+  // 慢路径：收集片段后一次 join，避免逐字符 output = output + 的 O(len²) 复制。
   let parts : Array[String] = []
   for char in value {
     match char {
