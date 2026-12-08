@@ -1,6 +1,6 @@
 name = "JIA2JIA2/loomdb"
 
-version = "0.3.0"
+version = "0.1.1"
 
 readme = "README.md"
 
