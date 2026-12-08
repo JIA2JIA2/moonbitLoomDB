@@ -2,11 +2,15 @@ import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -384,6 +388,60 @@ class FileStore {
     return text.startsWith(`${ENC_SCHEME} `) || text.startsWith("ENC1:");
   }
 
+  // box.snapshot 头部时钟（O(头) 读取，不解密 payload）。
+  // 明文快照读 LOOMDB1 的 clock| 行；加密快照读 LOOMBOX-ENC1 容器 JSON
+  // 头的 clock 字段（P0-c）。解析失败返回 null（回退直载）。
+  snapshotClock(task) {
+    const path = this.snapshotPath(task);
+    if (!existsSync(path)) return null;
+    try {
+      const fd = openSync(path, "r");
+      const head = Buffer.alloc(256);
+      const bytesRead = readSync(fd, head, 0, 256, 0);
+      closeSync(fd);
+      const headText = head.toString("utf8", 0, bytesRead);
+      const lines = headText.split("\n");
+      if (lines[0].startsWith(`${ENC_SCHEME} `)) {
+        const meta = JSON.parse(lines[0].slice(ENC_SCHEME.length + 1));
+        const value = Number(meta.clock ?? -1);
+        return value >= 0 ? value : null;
+      }
+      let idx = 2; // LOOMDB1=0、task=1，从 template/clock 行起
+      while (idx < lines.length && lines[idx].startsWith("template|")) idx += 1;
+      const clockLine = lines[idx];
+      if (clockLine && clockLine.startsWith("clock|")) {
+        const value = Number.parseInt(clockLine.slice(6), 10);
+        return Number.isFinite(value) ? value : null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  // events.jsonl 尾行事件 clock（尾部 8KB 读，O(尾块)）。
+  eventsTailClock(task) {
+    const path = this.eventsPath(task);
+    if (!existsSync(path)) return null;
+    const size = statSync(path).size;
+    if (size === 0) return 0;
+    const start = Math.max(0, size - 8192);
+    const fd = openSync(path, "r");
+    const buf = Buffer.alloc(size - start);
+    readSync(fd, buf, 0, size - start, start);
+    closeSync(fd);
+    const lines = buf
+      .toString("utf8")
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    if (!lines.length) return null;
+    try {
+      return Number(JSON.parse(lines[lines.length - 1]).clock ?? 0);
+    } catch {
+      return null;
+    }
+  }
+
   writeAtomic(path, content) {
     // 先写临时文件再原子替换：转换途中崩溃不会破坏原文件。
     const tmp = `${path}.tmp-enc`;
@@ -532,6 +590,7 @@ class FileStore {
         nonce: randomBytes(12).toString("hex"),
         aad: FileStore.aad(task, "snapshot"),
         data: snapshot,
+        clock: this.eventsTailClock(task) ?? 0,
       }).cipher;
     }
     writeFileSync(this.snapshotPath(task), snapshot, "utf8");
@@ -693,10 +752,19 @@ export class LoomBox {
   }
 
   // 传给 bridge 的加载数据：优先完整快照（含 base），回退旧事件 JSONL。
+  // P0-c 断电一致性：append 落盘后 snapshot 尚未重写的崩溃窗口内，快照
+  // 时钟落后于事件日志——回退 events.jsonl 全量（慢但正确），宁可慢
+  // 不可丢事件。
   _data() {
-    return this.store.hasSnapshot(this.task)
-      ? this.store.snapshot(this.task)
-      : this.events();
+    if (this.store.hasSnapshot(this.task)) {
+      const snapClock = this.store.snapshotClock(this.task);
+      const evClock = this.store.eventsTailClock(this.task);
+      if (snapClock !== null && evClock !== null && evClock > snapClock) {
+        return this.events();
+      }
+      return this.store.snapshot(this.task);
+    }
+    return this.events();
   }
 
   async _apply(ops) {

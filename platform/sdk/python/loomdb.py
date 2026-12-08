@@ -356,6 +356,50 @@ class FileStore:
     def _looks_encrypted(text: str) -> bool:
         return text.startswith(f"{ENC_SCHEME} ") or text.startswith("ENC1:")
 
+    def snapshot_clock(self, task: str) -> int | None:
+        """box.snapshot 头部时钟（O(头) 读取，不解密 payload）。
+
+        明文快照读 LOOMDB1 的 clock| 行；加密快照读 LOOMBOX-ENC1 容器
+        JSON 头的 clock 字段（P0-c）。解析失败返回 None（回退直载）。"""
+        path = self.snapshot_path(task)
+        if not path.exists():
+            return None
+        try:
+            with open(path, encoding="utf-8") as handle:
+                head = handle.readline()
+                if head.startswith(f"{ENC_SCHEME} "):
+                    meta = json.loads(head.split(" ", 1)[1])
+                    value = int(meta.get("clock", -1))
+                    return value if value >= 0 else None
+                handle.readline()  # task|
+                line = handle.readline()
+                while line.startswith("template|"):
+                    line = handle.readline()
+                if line.startswith("clock|"):
+                    return int(line.strip().split("|", 1)[1])
+        except (OSError, json.JSONDecodeError, ValueError):
+            return None
+        return None
+
+    def events_tail_clock(self, task: str) -> int | None:
+        """events.jsonl 尾行事件 clock（尾部 8KB seek，O(尾块)）。"""
+        path = self.events_path(task)
+        if not path.exists():
+            return None
+        size = path.stat().st_size
+        if size == 0:
+            return 0
+        with open(path, encoding="utf-8") as handle:
+            handle.seek(max(0, size - 8192))
+            tail = handle.read()
+        lines = [line for line in tail.splitlines() if line.strip()]
+        if not lines:
+            return None
+        try:
+            return int(json.loads(lines[-1]).get("clock", 0))
+        except (json.JSONDecodeError, ValueError):
+            return None
+
     @staticmethod
     def _write_atomic(path: Path, content: str) -> None:
         """先写临时文件再原子替换：转换途中崩溃不会破坏原文件。"""
@@ -524,6 +568,7 @@ class FileStore:
                     "nonce": os.urandom(12).hex(),
                     "aad": self._aad(task, "snapshot"),
                     "data": snapshot,
+                    "clock": self.events_tail_clock(task) or 0,
                 }
             )["cipher"]
         self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
@@ -717,8 +762,20 @@ class LoomBox:
         self._events_cache_mtime = 0.0
 
     def _data(self) -> str:
-        """传给 bridge 的加载数据：优先完整快照（含 base），回退事件 JSONL。"""
+        """传给 bridge 的加载数据：优先完整快照（含 base），回退事件 JSONL。
+
+        P0-c 断电一致性：append（events.jsonl）落盘后 snapshot 尚未重写的
+        崩溃窗口内，快照时钟落后于事件日志——此时回退 events.jsonl 全量
+        （v2 路径，慢但正确），宁可慢不可丢事件。"""
         if self.store.has_snapshot(self.task):
+            snap_clock = self.store.snapshot_clock(self.task)
+            ev_clock = self.store.events_tail_clock(self.task)
+            if (
+                snap_clock is not None
+                and ev_clock is not None
+                and ev_clock > snap_clock
+            ):
+                return self.events()
             return self.store.snapshot(self.task)
         return self.events()
 
