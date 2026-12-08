@@ -1413,6 +1413,10 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
   }
   self.events.push(event)
   self.apply_one_event(event)
+  // append 是单事件增量应用（等价 replay），replayed_count 同步 +1，
+  // 与 replayed_clock（apply_one_event 维护）共同保证后续 rebuild 命中
+  // 快速路径——否则每次 append 后 rebuild 都退化为全量排序。
+  self.replayed_count = self.replayed_count + 1
   self.incremental_update_caches(event)
   event
 }
@@ -1725,6 +1729,12 @@ pub fn Box::apply_events_incremental(
   self.artifact_ids.sort_by(compare_storage_key)
   self.action_ids.sort_by(compare_storage_key)
   self.rewrite_references()
+  // delta 契约保证 new_events 全部 clock > baseline 且无重复 id：增量应用后的
+  // 集合状态与全量 replay 等价（p0_incremental_equiv_test 锁死）。replayed_clock
+  // 已由 apply_one_event 维护（box.mbt:1163），这里补齐 replayed_count，使后续
+  // rebuild 命中快速路径（免全量排序），restore_checkpoint 后的读路径受益。
+  self.replayed_clock = self.clock
+  self.replayed_count = self.events.length()
   self.invalidate_caches()
   self
 }
