@@ -2,6 +2,18 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循语义化版本（SemVer）。
 
+## [0.3.0] - 2026-12-08
+
+### Added
+
+- **协议 v3：预解析快照缓存**——声明 `protocolVersion: 3` 的客户端，每次 `apply` 响应总是携带完整 LOOMDB1 快照；SDK 保存后，后续 cache miss / reload 传快照走 `import_box` 直接反序列化状态，跳过 events JSONL 解析与 rebuild。2000 事件实测 import **1.55×**（32.02→20.70ms 交错采样）、传输量 **−75%**（644KB→158KB），快照与事件 JSONL stateHash 等价性校验通过。v2 及以下客户端不受影响
+- **JS SDK 常驻 bridge 化**（23da342）：Bridge 移植 MCP PersistentBridge 语义（队列串行、BoxCache 命中省略 data、仅桥接级故障降级 one-shot、动态 ref/unref、空闲 30s 自动回收防孤儿）。A/B 实测 set **2.1×**（3.97→1.89ms）、context **16.5×**（3.40→0.21ms）；SDK 空闲回收兜底 bridge 对 stdin EOF 不退出的平台限制（EOF 计数方案实测不可行，read_until 阻塞不返回 None）
+
+### Changed
+
+- **JS SDK API 异步化（破坏性）**：node 无阻塞 IPC，无法像 Python 一样以同步 API 驱动常驻 bridge——`LoomBox` 全部方法改为 async，调用方须 `await`（0.3.0 语义下统一升级）
+- SDK 常驻为单进程独占假设（对齐 Python SDK）：外部进程改写 `events.jsonl` 后须重开实例或置 `LOOMBOX_BRIDGE_PERSISTENT=0`
+
 ## [0.2.0] - 2026-12-08
 
 ### Added

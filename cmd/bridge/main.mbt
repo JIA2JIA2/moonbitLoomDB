@@ -686,7 +686,11 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
     // （export_text 含 template 行而 JSONL 不含，省略会丢 template）。否则必须返回。
     let snapshot_needed : Bool = match box.template() {
       Some(_) => true
-      None => box.has_base()
+      // 协议 v3（0.3.0）：预解析快照随每次 apply 返回——SDK 保存 box.snapshot 后，
+      // 后续 cache miss / reload 传 LOOMDB1 快照，import_box 直接反序列化状态，
+      // 跳过 events JSONL 解析与 rebuild（「预解析缓存」，根治 verbose 解析残余）。
+      // v2 及以下客户端不受影响（snapshot_needed 维持原语义）。
+      None => if proto >= 3 { true } else { box.has_base() }
     }
     let extra : Array[(String, @json.Json)] = []
     extra.push(("stateHash", jstr(box.state_hash())))
