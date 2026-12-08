@@ -304,8 +304,9 @@ export class LoomBox {
   }
 
   stateHash() {
+    // 轻量只读 op：bridge 命中缓存后 O(1)，避免全量 events/snapshot 序列化
     return this.bridge.call({
-      op: "events",
+      op: "state_hash",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
