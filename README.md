@@ -647,7 +647,7 @@ moonbitLoomDB/
 │   ├── profile_bridge.py  # bridge 内部耗时分解
 │   ├── loombridge.sh      # Bridge 长驻进程管理（start/stop/restart/status/ping/logs/run）
 │   └── install_systemd.sh  # systemd 用户服务一键安装脚本
-├── CHANGELOG.md             # 版本变更记录（0.1.0 / 0.2.0 / 0.3.0）
+├── CHANGELOG.md             # 版本变更记录（0.1.0 / 0.1.2 / 0.2.0 / 0.3.0）
 ├── systemd/
 │   └── loombridge.service  # systemd user service（StandardInput=null + Restart=on-failure）
 ├── .github/workflows/ci.yml

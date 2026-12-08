@@ -2,7 +2,7 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循语义化版本（SemVer）。
 
-## [Unreleased]
+## [0.1.2] - 2026-12-09
 
 ### Added
 

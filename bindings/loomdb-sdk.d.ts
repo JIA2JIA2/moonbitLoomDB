@@ -2,6 +2,10 @@ export interface LoomBoxOptions {
   agent?: string;
   root?: string;
   bridge?: string;
+  /** 创建即加密（需 passphrase）。 */
+  encrypt?: boolean;
+  /** 加密 passphrase：优先级低于 LOOMBOX_KEY 之外的显式传参（明文盒可省）。 */
+  passphrase?: string;
 }
 
 export interface ContextOptions {
@@ -61,6 +65,14 @@ export class LoomBox {
   fork(newTaskId: string): Promise<LoomBox>;
   snapshot(clock?: number): Promise<JsonRecord>;
   restoreFromCheckpoint(): Promise<JsonRecord>;
+  /** 标记字段敏感（context/audit 脱敏）。 */
+  sensitive(field: string, sensitive?: boolean): Promise<JsonRecord>;
+  /** 按字段级设置 agent 可见性。 */
+  visibility(field: string, agent: string, visible?: boolean): Promise<JsonRecord>;
+  /** 明文盒就地转加密盒（原子写入，stateHash 语义不变）。 */
+  encryptBox(passphrase?: string): Promise<JsonRecord>;
+  /** 加密盒就地转明文盒（原子写入）。 */
+  decryptBox(passphrase?: string): Promise<JsonRecord>;
 }
 
 export default LoomBox;
