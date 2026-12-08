@@ -436,11 +436,20 @@ class FileStore {
       .split(/\r?\n/)
       .filter((line) => line.trim());
     if (!lines.length) return null;
-    try {
-      return Number(JSON.parse(lines[lines.length - 1]).clock ?? 0);
-    } catch {
-      return null;
-    }
+    return FileStore.extractEventClock(lines[lines.length - 1]);
+  }
+
+  // 事件 JSON 行内 clock 快速提取（子串定位，免完整 JSON 解析——冷启动
+  // delta 过滤热路径）。
+  static extractEventClock(line) {
+    const idx = line.indexOf('"clock":');
+    if (idx < 0) return null;
+    const start = idx + 8;
+    let end = start;
+    while (end < line.length && line[end] >= "0" && line[end] <= "9") end += 1;
+    if (end === start) return null;
+    const value = Number.parseInt(line.slice(start, end), 10);
+    return Number.isFinite(value) ? value : null;
   }
 
   writeAtomic(path, content) {
@@ -763,26 +772,17 @@ export class LoomBox {
     if (this.store.hasSnapshot(this.task)) {
       const snapClock = this.store.snapshotClock(this.task);
       const evClock = this.store.eventsTailClock(this.task);
-      if (snapClock !== null && evClock !== null && evClock > snapClock) {
-        const snapPath = this.store.snapshotPath(this.task);
-        const head = readFileSync(snapPath, "utf8").split("\n")[0];
-        if (head.startsWith(`${ENC_SCHEME} `)) {
-          return this.events();
-        }
-        const snapshotText = readFileSync(snapPath, "utf8");
-        const deltaLines = this
-          .events()
-          .split(/\r?\n/)
-          .filter((line) => {
-            if (!line.trim()) return false;
-            const event = JSON.parse(line);
-            return Number(event.clock ?? event.lamport ?? 0) > (snapClock ?? 0);
-          });
-        if (deltaLines.length) {
-          return `${snapshotText}\n${deltaLines.join("\n")}`;
-        }
-        return snapshotText;
+      if (
+        snapClock === null ||
+        evClock === null ||
+        evClock > snapClock
+      ) {
+        // P0-c/d 落后或不可判定窗口：回退 events.jsonl 全量（v2 路径，
+        // 慢但正确），宁可慢不可丢事件。加密盒常态：ENC1 行无法从密文
+        // 提取时钟（evClock=null）→ 恒回退，不直载可能陈旧的快照。
+        return this.events();
       }
+      // 同步态：v4 直载快照（clock 头与事件尾一致，快照含全部事件）
       return this.store.snapshot(this.task);
     }
     return this.events();
@@ -1032,6 +1032,18 @@ export class LoomBox {
     };
   }
 
+  // bridge events op：rewrite 后的权威全量事件 JSONL（v4 merge 增量响应
+  // 下盘上历史段可能是 import 前原始行——权威视图用本方法）。
+  async exportEventsJsonl() {
+    const result = await this.bridge.call({
+      op: "events",
+      taskId: this.task,
+      agentId: this.agent,
+      data: this._data(),
+    });
+    return result.events;
+  }
+
   async merge(other) {
     const result = await this.bridge.call({
       op: "merge",
@@ -1147,6 +1159,7 @@ export class LoomBox {
           nonce: randomBytes(12).toString("hex"),
           aad: FileStore.aad(this.task, "snapshot"),
           data: snapshotPlain,
+          clock: this.store.eventsTailClock(this.task) ?? 0,
         }).cipher
       : null;
     const cpCipher = cpPlain !== null

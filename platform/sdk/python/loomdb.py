@@ -382,6 +382,27 @@ class FileStore:
             return None
         return None
 
+    @staticmethod
+    def _extract_event_clock(line: str) -> int | None:
+        """事件 JSON 行内 clock 快速提取（子串定位，免完整 JSON 解析）。"""
+        marker = '"clock":'
+        idx = line.find(marker)
+        if idx < 0:
+            marker = '"clock": '
+            idx = line.find(marker)
+            if idx < 0:
+                return None
+        start = idx + len(marker)
+        end = start
+        while end < len(line) and (line[end].isdigit()):
+            end += 1
+        if end == start:
+            return None
+        try:
+            return int(line[start:end])
+        except ValueError:
+            return None
+
     def events_tail_clock(self, task: str) -> int | None:
         """events.jsonl 尾行事件 clock（尾部 8KB seek，O(尾块)）。"""
         path = self.events_path(task)
@@ -396,10 +417,8 @@ class FileStore:
         lines = [line for line in tail.splitlines() if line.strip()]
         if not lines:
             return None
-        try:
-            return int(json.loads(lines[-1]).get("clock", 0))
-        except (json.JSONDecodeError, ValueError):
-            return None
+        clock = self._extract_event_clock(lines[-1])
+        return clock
 
     @staticmethod
     def _write_atomic(path: Path, content: str) -> None:
@@ -775,27 +794,16 @@ class LoomBox:
             snap_clock = self.store.snapshot_clock(self.task)
             ev_clock = self.store.events_tail_clock(self.task)
             if (
-                snap_clock is not None
-                and ev_clock is not None
-                and ev_clock > snap_clock
+                snap_clock is None
+                or ev_clock is None
+                or ev_clock > snap_clock
             ):
-                # P0-d v4 组合 data：快照 + delta（JSONL 行）拼接，bridge
-                # 按行首切分（event| 管道行 vs { 开头的 JSONL 行）。加密盒
-                # 容器不可拼接 → 回退 events 全量（慢但正确）。
-                snap_path = self.store.snapshot_path(self.task)
-                head = snap_path.open(encoding="utf-8").readline()
-                if head.startswith(f"{ENC_SCHEME} "):
-                    return self.events()
-                delta_lines = [
-                    line
-                    for line in self.events().splitlines()
-                    if line.strip()
-                    and json.loads(line).get("clock", 0) > (snap_clock or 0)
-                ]
-                snapshot_text = snap_path.read_text(encoding="utf-8")
-                if delta_lines:
-                    return snapshot_text + "\n" + "\n".join(delta_lines)
-                return snapshot_text
+                # P0-c/d 落后或不可判定窗口：回退 events.jsonl 全量
+                # （v2 路径，慢但正确），宁可慢不可丢事件。加密盒常态：
+                # ENC1 行无法从密文提取时钟（ev_clock=None）→ 恒回退，
+                # 不直载可能陈旧的快照。
+                return self.events()
+            # 同步态：v4 直载快照（clock 头与事件尾一致，快照含全部事件）
             return self.store.snapshot(self.task)
         return self.events()
 
@@ -1004,6 +1012,16 @@ class LoomBox:
             {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["audit"]
 
+    def export_events_jsonl(self) -> str:
+        """bridge events op：rewrite 后的权威全量事件 JSONL。
+
+        P0-d v4 起 merge 响应为增量、盘上 events.jsonl 的历史段可能是
+        import 前的原始行（重开时由 bridge import 路径 rewrite）——需要
+        rewrite 权威视图的场景（如跨 taskId 重写校验）用本方法。"""
+        return self.bridge.call(
+            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
+        )["events"]
+
     def merge(self, other: "LoomBox") -> dict[str, Any]:
         result = self.bridge.call(
             {
@@ -1013,15 +1031,26 @@ class LoomBox:
                 "data": self._request_data(),
                 "otherData": other._data(),
                 "otherTaskId": other.task,
+                "lastSnapshotClock": self._last_snapshot_clock,
             }
         )
-        self.store.save_events(self.task, result["events"])
-        self.store.save_snapshot(self.task, result.get("snapshot"))
-        self._events_cache = result["events"]
-        try:
-            self._events_cache_mtime = self.events_path.stat().st_mtime
-        except FileNotFoundError:
+        if result.get("appendedEvents") is not None:
+            # P0-d v4：merge 增量响应——追加新增事件 O(增量)，全量导出被省略。
+            if result.get("appendedEvents"):
+                self.store.append_events(self.task, result["appendedEvents"])
+            self._events_cache = None
             self._events_cache_mtime = 0.0
+        else:
+            # 旧协议兼容：全量 events 覆盖写。
+            self.store.save_events(self.task, result["events"])
+            self._events_cache = result["events"]
+            try:
+                self._events_cache_mtime = self.events_path.stat().st_mtime
+            except FileNotFoundError:
+                self._events_cache_mtime = 0.0
+        if result.get("snapshot") is not None:
+            self.store.save_snapshot(self.task, result.get("snapshot"))
+            self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         return result
 
     def fork(self, new_task_id: str) -> "LoomBox":
@@ -1206,6 +1235,7 @@ class LoomBox:
                     "nonce": os.urandom(12).hex(),
                     "aad": self.store._aad(self.task, "snapshot"),
                     "data": snapshot_plain,
+                    "clock": self.store.events_tail_clock(self.task) or 0,
                 }
             )["cipher"]
             if snapshot_plain is not None
@@ -1219,6 +1249,7 @@ class LoomBox:
                     "nonce": os.urandom(12).hex(),
                     "aad": self.store._aad(self.task, "checkpoint"),
                     "data": cp_plain,
+                    "clock": self.store.events_tail_clock(self.task) or 0,
                 }
             )["cipher"]
             if cp_plain is not None

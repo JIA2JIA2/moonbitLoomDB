@@ -5,9 +5,12 @@
 // 复用 bridge BoxCache：同 task 第二次起省略 data 传输，工具调用 ~2-5ms。
 import { createInterface } from "node:readline";
 import {
+  closeSync,
   existsSync,
   appendFileSync,
+  openSync,
   readFileSync,
+  readSync,
   readdirSync,
   statSync,
   unlinkSync,
@@ -151,12 +154,67 @@ function readBoxAgent(root, task) {
   return JSON.parse(readFileSync(metaPath, "utf8")).agent || "agent:planner";
 }
 
-// 对照 _data()：优先完整快照（含 base），回退事件 JSONL
+// 对照 _data()：优先完整快照（含 base），回退事件 JSONL。
+// P0-c/d 落后检测：快照时钟（LOOMDB1 clock| 行 / 加密容器 JSON 头 clock
+// 字段）落后于事件日志尾行时钟（v4 节流窗口/外部写）→ 回退 events 全量，
+// 宁可慢不可丢事件。
+function snapshotClockOf(snapshotPath) {
+  const fd = openSync(snapshotPath, "r");
+  const head = Buffer.alloc(256);
+  const bytesRead = readSync(fd, head, 0, 256, 0);
+  closeSync(fd);
+  const lines = head.toString("utf8", 0, bytesRead).split("\n");
+  if (lines[0].startsWith("LOOMBOX-ENC1 ")) {
+    const meta = JSON.parse(lines[0].slice("LOOMBOX-ENC1 ".length));
+    const value = Number(meta.clock ?? -1);
+    return value >= 0 ? value : null;
+  }
+  let idx = 2; // LOOMDB1=0、task=1，从 template/clock 行起
+  while (idx < lines.length && lines[idx].startsWith("template|")) idx += 1;
+  const clockLine = lines[idx];
+  if (clockLine && clockLine.startsWith("clock|")) {
+    const value = Number.parseInt(clockLine.slice(6), 10);
+    return Number.isFinite(value) ? value : null;
+  }
+  return null;
+}
+
+function eventsTailClockOf(eventsPath, size) {
+  const start = Math.max(0, size - 8192);
+  const fd = openSync(eventsPath, "r");
+  const buf = Buffer.alloc(size - start);
+  readSync(fd, buf, 0, size - start, start);
+  closeSync(fd);
+  const lines = buf
+    .toString("utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim());
+  if (!lines.length) return 0;
+  const idx = lines[lines.length - 1].indexOf('"clock":');
+  if (idx < 0) return null;
+  const start2 = idx + 8;
+  let end = start2;
+  while (end < lines[lines.length - 1].length &&
+    lines[lines.length - 1][end] >= "0" &&
+    lines[lines.length - 1][end] <= "9") end += 1;
+  if (end === start2) return null;
+  const value = Number.parseInt(lines[lines.length - 1].slice(start2, end), 10);
+  return Number.isFinite(value) ? value : null;
+}
+
 function dataPath(root, task) {
   const snapshotPath = join(taskDir(root, task), "box.snapshot");
-  if (existsSync(snapshotPath)) return snapshotPath;
   const eventsPath = join(taskDir(root, task), "events.jsonl");
-  if (!existsSync(eventsPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
+  if (!existsSync(snapshotPath)) {
+    if (!existsSync(eventsPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
+    return eventsPath;
+  }
+  const snapClock = snapshotClockOf(snapshotPath);
+  const evClock = eventsTailClockOf(eventsPath, statSync(eventsPath).size);
+  if (snapClock !== null && evClock !== null && evClock <= snapClock) {
+    return snapshotPath;
+  }
+  // 落后/不可判定 → events 全量（慢但正确）
   return eventsPath;
 }
 

@@ -293,7 +293,9 @@ def run_two_agent_scenario(root: Path) -> dict[str, Any]:
     # 3. merge executor → planner（跨 taskId）
     merged = planner.box.merge(executor.box)
     merged_hash = merged["stateHash"]
-    events_after = merged["events"]
+    # P0-d v4：merge 响应为增量（appendedEvents），全量 events 改从盘上读
+    # （SDK 已把新增事件追加写盘，与 bridge 内存状态等价）。
+    events_after = merged.get("events") or planner.box.export_events_jsonl()
 
     # 4. 重新打开 planner 盒，确认 merge 落盘生效
     final = LoomBox.open(planner.task_id, agent="agent:planner", root=root)
