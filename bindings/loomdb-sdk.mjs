@@ -161,7 +161,14 @@ class FileStore {
   }
 
   saveSnapshot(task, snapshot) {
-    if (snapshot === undefined || snapshot === null) return;
+    if (snapshot === undefined || snapshot === null) {
+      // bridge 省略 snapshot = 无 compact 基座：删除可能陈旧的旧文件，
+      // 避免 _data() 误用过期快照（回退 events.jsonl）——对齐 Python save_snapshot
+      try {
+        unlinkSync(this.snapshotPath(task));
+      } catch {}
+      return;
+    }
     writeFileSync(this.snapshotPath(task), snapshot, "utf8");
   }
 
