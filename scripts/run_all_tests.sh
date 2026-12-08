@@ -1,0 +1,70 @@
+#!/usr/bin/env sh
+set -u
+# 全量回归聚合：一条命令跑完所有验证链（MoonBit 核心 + 五套平台链）。
+# 任一套失败继续跑完其余（完整报告），最终退出码非零。
+#   --skip-core   跳过 moon test（核心改动后建议保留）
+# bridge 缺失时自动构建（冷启动可用）。
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+export PATH="$HOME/.moon/bin:$PATH"
+
+skip_core=0
+for arg in "$@"; do
+  case $arg in
+    --skip-core) skip_core=1 ;;
+    *) echo "unknown option: $arg"; exit 2 ;;
+  esac
+done
+
+pass=0
+fail=0
+failed_names=""
+log=$(mktemp)
+
+run_suite() {
+  name=$1
+  shift
+  start=$(date +%s)
+  echo ""
+  echo "── [$name]"
+  if "$@" >"$log" 2>&1; then
+    echo "   PASS $name ($(( $(date +%s) - start ))s)"
+    pass=$((pass + 1))
+  else
+    echo "   FAIL $name ($(( $(date +%s) - start ))s)"
+    tail -20 "$log"
+    fail=$((fail + 1))
+    failed_names="$failed_names $name"
+  fi
+}
+
+if [ "$skip_core" -eq 0 ]; then
+  run_suite "moon test (core)" moon test
+fi
+
+# 平台层依赖 native bridge；缺失时自动构建
+if [ ! -f _build/native/release/build/cmd/bridge/bridge.exe ] &&
+  [ ! -f dist/loombox-bridge ]; then
+  echo ""
+  echo "── bridge missing, building (bash scripts/build_bridge.sh)"
+  bash scripts/build_bridge.sh || {
+    echo "bridge build FAILED"
+    exit 1
+  }
+fi
+
+run_suite "platform smoke" python3 scripts/platform_smoke.py
+run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
+run_suite "two_agent test" python3 scripts/two_agent_test.py
+run_suite "mcp regression" sh scripts/run_mcp_test.sh
+run_suite "js regression" sh scripts/run_js_test.sh
+
+rm -f "$log"
+echo ""
+echo "════════════════════════════════"
+echo "  suites: $pass passed, $fail failed"
+if [ "$fail" -gt 0 ]; then
+  echo "  failed:$failed_names"
+  exit 1
+fi
+echo "  all suites green"

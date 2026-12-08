@@ -22,6 +22,7 @@ python3 scripts/multi_agent_demo.py  # 3 场景 23 断言（跨 taskId merge + f
 python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
 sh scripts/run_mcp_test.sh  # MCP 协议级回归（18 用例 · 真实 bridge 后端）
 sh scripts/run_js_test.sh   # JS 侧运行时回归（25 用例 · wasm ABI + SDK + IndexedDB）
+sh scripts/run_all_tests.sh # 聚合入口：一条命令跑完核心 + 五套平台链（--skip-core 可跳过 moon test）
 python3 scripts/benchmark.py       # 性能 benchmark（200 facts · 12-57× 提升）
 bash scripts/loombridge.sh start  # 后台 daemon 化 bridge（可选，Python SDK 已内置 persistent）
 
