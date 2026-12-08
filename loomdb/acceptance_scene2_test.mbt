@@ -436,3 +436,48 @@ test "scene2 acceptance: cross taskId merge converges by equivalence hash" {
   assert_eq(forward_same.state_hash(), backward_same.state_hash())
   assert_eq(forward_same.equivalence_hash(), backward_same.equivalence_hash())
 }
+
+///|
+/// 跨作者复测解决（真实协作闭环：Executor 修复 Planner 发现的失败）：
+/// 失败观测之后（事件全序）存在同工具成功观测即解决——无论作者是否
+/// 相同；不同工具的成功不计入（无关成功不遮失败）。旧数据兼容键
+/// （o{clock}，无作者信息）无法定位事件，保守按未解决处理。
+test "scene2 acceptance: cross author same tool retest resolves failure" {
+  let planner = expect(@loomdb.create_box("issue-shared", agent_id="agent:planner"))
+  let _ = expect(planner.add_observation("pytest", "fail", "3 failed"))
+  let executor = expect(@loomdb.create_box("issue-shared", agent_id="agent:executor"))
+  let _ = expect(executor.put_fact("env", "node", "v20"))
+  let _ = expect(executor.add_observation("pytest", "pass", "3 fixed after patch"))
+  let merged = expect(@loomdb.merge_to_box(planner, executor))
+  // 修复前：未解决失败 → done 保持 blocked。
+  let _ = expect(merged.set_task("issue-shared", "status", "done"))
+  // 修复回写（executor 的 pass 在事件序上位于 planner 的 fail 之后）→
+  // 失败解决 → done 生效；失败观测仍留存可追溯。
+  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "done")
+  assert_eq(expect(merged.blockers("issue-shared")).length(), 0)
+  let ctx = expect(merged.context("agent:planner", "issue-shared"))
+  let mut fail_traced = false
+  let mut pass_traced = false
+  for observation in ctx.observations {
+    if observation.status == "fail" && observation.summary == "3 failed" {
+      fail_traced = true
+    }
+    if observation.status == "pass" && observation.summary == "3 fixed after patch" {
+      pass_traced = true
+    }
+  }
+  assert_true(fail_traced)
+  assert_true(pass_traced)
+  // 反例：成功观测在失败之前（事件序更早）不构成解决——planner 侧
+  // 之后新写失败观测，任务回到 blocked，完成保护恢复。
+  let _ = expect(merged.add_observation("pytest", "fail", "regression"))
+  let _ = expect(merged.set_task("issue-shared", "status", "done"))
+  assert_eq(expect(merged.context("agent:planner", "issue-shared")).status, "blocked")
+  // blockers 按既有语义列出全部失败观测：历史失败（3 failed，已解决仍
+  // 留存追溯）+ 新失败（regression，未解决触发完成保护）共 2 条。
+  assert_eq(expect(merged.blockers("issue-shared")).length(), 2)
+  // 重放稳定：export/import 后结论一致。
+  let restored = expect(@loomdb.import_box(merged.export_text(), "agent:copy"))
+  assert_eq(restored.state_hash(), merged.state_hash())
+  assert_eq(expect(restored.context("agent:copy", "issue-shared")).status, "blocked")
+}

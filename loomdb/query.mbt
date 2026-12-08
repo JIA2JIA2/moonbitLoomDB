@@ -35,63 +35,79 @@ fn Box::status_of(self : Box, task_id : String) -> String {
 }
 
 ///|
-/// 未解决失败观测：存在失败观测，且未被 retract 撤回、也未被同 author
-/// 同 tool 的后继成功观测复测解决。解决判定只认「同一作者、同一工具、
-/// 事件时钟更大」的复测（修复后回写成功观测的自然闭环）；跨 author 的
-/// 成功观测不计入解决——保证无关成功不会遮掉失败（v1.4 验收 4），
-/// 保守偏 blocked。存储键形态为 event.id（author#clock）、消解键
-/// （author#o{clock}）或旧数据（o{clock}），时钟取末段数字。
+/// 未解决失败观测：存在失败观测，且未被 retract 撤回、其后（事件全序）
+/// 也没有同工具的成功观测复测解决。事件全序在 rebuild 末尾写回
+/// self.events（同一事件集顺序确定且与合并方向无关），因此解决判定
+/// 对称、确定性、重放稳定；「修复后回写同工具成功观测」无论出自哪个
+/// 作者（真实协作闭环：Executor 修复 Planner 发现的失败）都能解除阻塞，
+/// 而不同工具的成功不计入——无关成功不遮失败（v1.4 验收 4）。
+/// 观测存储键多为事件坐标 event.id；消解键 author#o{clock} 可还原事件
+/// 坐标；旧数据兼容键 o{clock} 无作者信息无法定位事件，按未解决处理
+/// （保守偏 blocked，可用 retract 或显式重开解除）。
 fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
+  let positions : Map[String, Int] = Map([])
+  for index in 0..<self.events.length() {
+    let id = self.events[index].id
+    if !positions.contains(id) {
+      positions.set(id, index)
+    }
+  }
+  fn event_position(key : String) -> Int? {
+    match positions.get(key) {
+      Some(position) => return Some(position)
+      None => ()
+    }
+    let parts = Array::from_iter(key.split("#"))
+    if parts.length() == 2 {
+      let segment = parts[1].to_owned()
+      if segment.has_prefix("o") {
+        match parse_int(segment[1:].to_owned()) {
+          Some(clock) =>
+            match positions.get(parts[0].to_owned() + "#" + clock.to_string()) {
+              Some(position) => return Some(position)
+              None => ()
+            }
+          None => ()
+        }
+      }
+    }
+    None
+  }
   for id in self.observation_ids {
     match self.observations.get(id) {
       Some(observation) =>
         if observation.task_id == task_id && failed_status(observation.status) {
-          let fail_clock = observation_key_clock(id)
-          let fail_author = storage_key_author(id)
-          let mut resolved = false
-          for other in self.observation_ids {
-            match self.observations.get(other) {
-              Some(check) =>
-                if check.task_id == task_id &&
-                  check.tool == observation.tool &&
-                  !failed_status(check.status) &&
-                  storage_key_author(other) == fail_author &&
-                  observation_key_clock(other) > fail_clock {
-                  resolved = true
+          match event_position(id) {
+            Some(failed_at) => {
+              let mut resolved = false
+              for other in self.observation_ids {
+                match self.observations.get(other) {
+                  Some(check) =>
+                    if check.task_id == task_id &&
+                      check.tool == observation.tool &&
+                      !failed_status(check.status) {
+                      match event_position(other) {
+                        Some(later) =>
+                          if later > failed_at {
+                            resolved = true
+                          }
+                        None => ()
+                      }
+                    }
+                  None => ()
                 }
-              None => ()
+              }
+              if !resolved {
+                return true
+              }
             }
-          }
-          if !resolved {
-            return true
+            None => return true
           }
         }
       None => ()
     }
   }
   false
-}
-
-///|
-/// 观测存储键的事件时钟：末段为 "{clock}"（event.id）或 "o{clock}"
-/// （消解 fallback / 旧逻辑编号）。
-fn observation_key_clock(key : String) -> Int32 {
-  let parts = Array::from_iter(key.split("#"))
-  let last = parts.length() - 1
-  if last >= 0 {
-    let segment = parts[last].to_owned()
-    match parse_int(segment) {
-      Some(value) => return value
-      None =>
-        if segment.has_prefix("o") {
-          match parse_int(segment[1:].to_owned()) {
-            Some(value) => return value
-            None => ()
-          }
-        }
-    }
-  }
-  0
 }
 
 ///|
