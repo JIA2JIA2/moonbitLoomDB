@@ -77,6 +77,57 @@ fn consume_quoted(rest : StringView, prefix : StringView) -> (String, StringView
 }
 
 ///|
+/// 从 s 起点扫描到首个 ',' 或 '}'（数字/布尔值边界），返回其下标；无则返回长度。
+fn scan_value_end(s : StringView) -> Int32 {
+  let n = s.length()
+  let mut i = 0
+  while i < n {
+    match s.get_char(i) {
+      Some(c) =>
+        if c == ',' || c == '}' {
+          return i
+        }
+      None => break
+    }
+    i = i + 1
+  }
+  n
+}
+
+///|
+/// 去掉定长前缀后读取布尔值（true/false），返回 (值, 剩余视图)。
+fn consume_bool(rest : StringView, prefix : StringView) -> (Bool, StringView)? {
+  match rest.strip_prefix(prefix) {
+    Some(r) => {
+      let (tok, tail) = r.split_at(scan_value_end(r))
+      if tok.equal_to_string("true") {
+        Some((true, tail))
+      } else if tok.equal_to_string("false") {
+        Some((false, tail))
+      } else {
+        None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+/// 去掉定长前缀后读取整数，返回 (值, 剩余视图)。
+fn consume_int_field(rest : StringView, prefix : StringView) -> (Int32, StringView)? {
+  match rest.strip_prefix(prefix) {
+    Some(r) => {
+      let (tok, tail) = r.split_at(scan_value_end(r))
+      match parse_int(tok.to_owned()) {
+        Some(value) => Some((value, tail))
+        None => None
+      }
+    }
+    None => None
+  }
+}
+
+///|
 /// 快路径：event_json 产出的「无转义纯文本」行直接构造 Event，跳过 @json.parse 的
 /// Json 树/Map 分配（解析占 rebuild ~75%）。覆盖 fact/retract/dep/undep/task/decision/
 /// ddep/observation/artifact/merge-strategy（字符串主体 kind）。返回 None 表示回落标准解析：
@@ -120,6 +171,13 @@ fn decode_event_fast(line : StringView) -> Event? {
     None => return None
   }
   rest = r3
+  // 兼容 verbose(type/actor/lamport/payload/refs 前缀) 与扁平两种格式：
+  // body 的 "kind":" 是行内最后一次出现（payload 内还有一次），从其位置继续解析。
+  let kind_pos = match rest.rev_find("\"kind\":\"") {
+    Some(pos) => pos
+    None => return None
+  }
+  rest = rest.clamped_view(start=kind_pos)
   rest = match rest.strip_prefix("\"kind\":\"") {
     Some(value) => value
     None => return None
@@ -352,6 +410,93 @@ fn decode_event_fast(line : StringView) -> Event? {
     }
     rest = r
     MergeStrategySet(field, strategy)
+  } else if kind == "policy" {
+    let (scope, r) = match consume_quoted(rest, ",\"scope\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (key, r) = match consume_quoted(rest, ",\"key\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (value, r) = match consume_quoted(rest, ",\"value\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (enabled, r) = match consume_bool(rest, ",\"enabled\":") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    PolicySet(scope, key, value, enabled)
+  } else if kind == "action" {
+    let (action_id, r) = match consume_quoted(rest, ",\"actionId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (key, r) = match consume_quoted(rest, ",\"key\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (description, r) = match consume_quoted(rest, ",\"description\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (priority, r) = match consume_quoted(rest, ",\"priority\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (depends, r) = match consume_quoted(rest, ",\"depends\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (requires_approval, r) = match consume_bool(rest, ",\"requiresApproval\":") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (retry_delay, r) = match consume_int_field(rest, ",\"retryDelay\":") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (retry_max, r) = match consume_int_field(rest, ",\"retryMax\":") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (attempts, r) = match consume_int_field(rest, ",\"attempts\":") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (status, r) = match consume_quoted(rest, ",\"status\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (observation_id, r) = match consume_quoted(rest, ",\"observationId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (plan_id, r) = match consume_quoted(rest, ",\"planId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    ActionStateSet(
+      action_id, key, description, priority, depends, requires_approval,
+      retry_delay, retry_max, attempts, status, observation_id, plan_id,
+    )
   } else {
     return None
   }

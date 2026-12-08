@@ -44,3 +44,25 @@ test "event fast path roundtrip covers task/artifact/merge-strategy" {
   assert_eq(restored.export_events_jsonl(), jsonl)
   assert_eq(restored.export_text(), box.export_text())
 }
+
+///|
+/// policy(bool)/action(int+bool) 快路径回归：用 builder 走标准 append 产生事件，
+/// 再导出 verbose jsonl → fast 解析 import → 逐字节/哈希必须一致（fast 若误解析 int/bool 会暴露）。
+test "event fast path covers policy/action via builder roundtrip" {
+  let box = expect(@loomdb.create_box("fp3", agent_id="agent:a"))
+  let _ = expect(box.set_policy("k", "v", true))
+  let _ = expect(
+    box.add_action(
+      "k", "desc", "high",
+      requires_approval=true, retry_delay_minutes=5, retry_max_attempts=3, plan_id="p1",
+    ),
+  )
+  let jsonl = box.export_events_jsonl()
+  let restored = expect(
+    @loomdb.import_events_jsonl(jsonl, "fp3", agent_id="agent:a"),
+  )
+  assert_eq(restored.event_count(), box.event_count())
+  assert_eq(restored.state_hash(), box.state_hash())
+  assert_eq(restored.export_events_jsonl(), jsonl)
+  assert_eq(restored.export_text(), box.export_text())
+}
