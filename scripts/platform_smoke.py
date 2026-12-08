@@ -13,7 +13,10 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 CLI = REPO / "platform" / "cli" / "loombox.py"
 SDK = REPO / "platform" / "sdk" / "python"
-BRIDGE = REPO / "_build" / "native" / "release" / "build" / "cmd" / "bridge" / "bridge.exe"
+BRIDGE_BUILD = REPO / "_build" / "native" / "release" / "build" / "cmd" / "bridge" / "bridge.exe"
+BRIDGE_DIST = REPO / "dist" / "loombox-bridge"
+# moon clean 只清 _build 不清 dist：半缺失时回退 dist 产物（同一构建输出）。
+BRIDGE = BRIDGE_BUILD if BRIDGE_BUILD.exists() else BRIDGE_DIST
 
 
 def run(

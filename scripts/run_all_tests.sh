@@ -42,8 +42,9 @@ if [ "$skip_core" -eq 0 ]; then
   run_suite "moon test (core)" moon test
 fi
 
-# 平台层依赖 native bridge；缺失时自动构建
-if [ ! -f _build/native/release/build/cmd/bridge/bridge.exe ] &&
+# 平台层依赖 native bridge；任一路径缺失即自动构建（moon clean 只清 _build
+# 不清 dist，二者会不同步——AND 判断会让半缺失状态绕过构建，改 OR 重建）。
+if [ ! -f _build/native/release/build/cmd/bridge/bridge.exe ] ||
   [ ! -f dist/loombox-bridge ]; then
   echo ""
   echo "── bridge missing, building (bash scripts/build_bridge.sh)"
