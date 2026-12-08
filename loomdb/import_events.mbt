@@ -64,11 +64,26 @@ fn take_quoted(rest : StringView) -> (StringView, StringView)? {
 }
 
 ///|
-/// fact 快路径：event_json 产出的「无转义纯文本」fact 行直接构造 Event，跳过
-/// @json.parse 的 Json 树/Map 分配（解析占 rebuild ~75%）。返回 None 表示需回落
-/// 标准解析：含 '\' 转义、confidence 字段、非 fact kind、字段顺序/结构异常等。
-/// 正确性：无 '\' 保证值内无转义引号/换行，take_quoted 的首个 '"' 即值边界；其余异常一律回落。
-fn decode_fact_fast(line : StringView) -> Event? {
+/// 去掉定长前缀 prefix（形如 `,"key":"`）后再取引号内值，返回 (值, 剩余视图)。
+fn consume_quoted(rest : StringView, prefix : StringView) -> (String, StringView)? {
+  match rest.strip_prefix(prefix) {
+    Some(r) =>
+      match take_quoted(r) {
+        Some(pair) => Some((pair.0.to_owned(), pair.1))
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+/// 快路径：event_json 产出的「无转义纯文本」行直接构造 Event，跳过 @json.parse 的
+/// Json 树/Map 分配（解析占 rebuild ~75%）。覆盖 fact/retract/dep/undep/task/decision/
+/// ddep/observation/artifact/merge-strategy（字符串主体 kind）。返回 None 表示回落标准解析：
+/// 含 '\' 转义、confidence / policy(bool) / action(数字) 等复杂 kind、非上述 kind、字段顺序或
+/// 结构异常、valid_event 失败等。正确性：无 '\' 保证值内无转义引号/换行，take_quoted 首个 '"'
+/// 即值边界；其余异常一律回落标准解析兜底。
+fn decode_event_fast(line : StringView) -> Event? {
   if line.contains_char('\\') {
     return None
   }
@@ -115,79 +130,230 @@ fn decode_fact_fast(line : StringView) -> Event? {
   }
   let kind = kind_sv.to_owned()
   rest = r4
-  if kind != "fact" {
+  let kind_event : EventKind = if kind == "fact" {
+    let (subject, r) = match consume_quoted(rest, ",\"subject\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (predicate, r) = match consume_quoted(rest, ",\"predicate\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (object, r) = match consume_quoted(rest, ",\"object\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let mut valid_from : String? = None
+    let mut valid_to : String? = None
+    let mut source : String? = None
+    match rest.strip_prefix(",\"validFrom\":\"") {
+      Some(value) => {
+        let (sv, tail) = match take_quoted(value) {
+          Some(pair) => pair
+          None => return None
+        }
+        valid_from = Some(sv.to_owned())
+        rest = tail
+      }
+      None => ()
+    }
+    match rest.strip_prefix(",\"validTo\":\"") {
+      Some(value) => {
+        let (sv, tail) = match take_quoted(value) {
+          Some(pair) => pair
+          None => return None
+        }
+        valid_to = Some(sv.to_owned())
+        rest = tail
+      }
+      None => ()
+    }
+    match rest.strip_prefix(",\"source\":\"") {
+      Some(value) => {
+        let (sv, tail) = match take_quoted(value) {
+          Some(pair) => pair
+          None => return None
+        }
+        source = Some(sv.to_owned())
+        rest = tail
+      }
+      None => ()
+    }
+    // confidence 为 Double，走标准解析
+    match rest.strip_prefix(",\"confidence\":") {
+      Some(_) => return None
+      None => ()
+    }
+    FactSet(subject, predicate, object, valid_from, valid_to, source, None)
+  } else if kind == "retract" {
+    let (subject, r) = match consume_quoted(rest, ",\"subject\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (predicate, r) = match consume_quoted(rest, ",\"predicate\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    FactRetracted(subject, predicate)
+  } else if kind == "dep" || kind == "undep" {
+    let (task_id, r) = match consume_quoted(rest, ",\"taskId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (dependency, r) = match consume_quoted(rest, ",\"dependency\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    if kind == "dep" {
+      DependencyAdded(task_id, dependency)
+    } else {
+      DependencyRemoved(task_id, dependency)
+    }
+  } else if kind == "task" {
+    let (task_id, r) = match consume_quoted(rest, ",\"taskId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (field, r) = match consume_quoted(rest, ",\"field\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (value, r) = match consume_quoted(rest, ",\"value\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    TaskFieldSet(task_id, field, value)
+  } else if kind == "decision" {
+    let (decision_id, r) = match consume_quoted(rest, ",\"decisionId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (question, r) = match consume_quoted(rest, ",\"question\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (choice, r) = match consume_quoted(rest, ",\"choice\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (rationale, r) = match consume_quoted(rest, ",\"rationale\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let mut supersedes : String? = None
+    match rest.strip_prefix(",\"supersedes\":\"") {
+      Some(value) => {
+        let (sv, tail) = match take_quoted(value) {
+          Some(pair) => pair
+          None => return None
+        }
+        supersedes = Some(sv.to_owned())
+        rest = tail
+      }
+      None => ()
+    }
+    DecisionAdded(decision_id, question, choice, rationale, supersedes)
+  } else if kind == "ddep" {
+    let (decision_id, r) = match consume_quoted(rest, ",\"decisionId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (dependency, r) = match consume_quoted(rest, ",\"dependency\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    DecisionDepends(decision_id, dependency)
+  } else if kind == "observation" {
+    let (observation_id, r) = match consume_quoted(rest, ",\"observationId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (tool, r) = match consume_quoted(rest, ",\"tool\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (status, r) = match consume_quoted(rest, ",\"status\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (summary, r) = match consume_quoted(rest, ",\"summary\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (task_id, r) = match consume_quoted(rest, ",\"taskId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let mut output_ref : String? = None
+    match rest.strip_prefix(",\"outputRef\":\"") {
+      Some(value) => {
+        let (sv, tail) = match take_quoted(value) {
+          Some(pair) => pair
+          None => return None
+        }
+        output_ref = Some(sv.to_owned())
+        rest = tail
+      }
+      None => ()
+    }
+    ObservationAdded(observation_id, tool, status, summary, task_id, output_ref)
+  } else if kind == "artifact" {
+    let (artifact_id, r) = match consume_quoted(rest, ",\"artifactId\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (name, r) = match consume_quoted(rest, ",\"name\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (uri, r) = match consume_quoted(rest, ",\"uri\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (content_hash, r) = match consume_quoted(rest, ",\"contentHash\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    ArtifactAdded(artifact_id, name, uri, content_hash)
+  } else if kind == "merge-strategy" {
+    let (field, r) = match consume_quoted(rest, ",\"field\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    let (strategy, r) = match consume_quoted(rest, ",\"strategy\":\"") {
+      Some(pair) => pair
+      None => return None
+    }
+    rest = r
+    MergeStrategySet(field, strategy)
+  } else {
     return None
-  }
-  rest = match rest.strip_prefix(",\"subject\":\"") {
-    Some(value) => value
-    None => return None
-  }
-  let (subject_sv, r5) = match take_quoted(rest) {
-    Some(pair) => pair
-    None => return None
-  }
-  let subject = subject_sv.to_owned()
-  rest = r5
-  rest = match rest.strip_prefix(",\"predicate\":\"") {
-    Some(value) => value
-    None => return None
-  }
-  let (predicate_sv, r6) = match take_quoted(rest) {
-    Some(pair) => pair
-    None => return None
-  }
-  let predicate = predicate_sv.to_owned()
-  rest = r6
-  rest = match rest.strip_prefix(",\"object\":\"") {
-    Some(value) => value
-    None => return None
-  }
-  let (object_sv, r7) = match take_quoted(rest) {
-    Some(pair) => pair
-    None => return None
-  }
-  let object = object_sv.to_owned()
-  rest = r7
-  let mut valid_from : String? = None
-  let mut valid_to : String? = None
-  let mut source : String? = None
-  match rest.strip_prefix(",\"validFrom\":\"") {
-    Some(value) => {
-      let (sv, tail) = match take_quoted(value) {
-        Some(pair) => pair
-        None => return None
-      }
-      valid_from = Some(sv.to_owned())
-      rest = tail
-    }
-    None => ()
-  }
-  match rest.strip_prefix(",\"validTo\":\"") {
-    Some(value) => {
-      let (sv, tail) = match take_quoted(value) {
-        Some(pair) => pair
-        None => return None
-      }
-      valid_to = Some(sv.to_owned())
-      rest = tail
-    }
-    None => ()
-  }
-  match rest.strip_prefix(",\"source\":\"") {
-    Some(value) => {
-      let (sv, tail) = match take_quoted(value) {
-        Some(pair) => pair
-        None => return None
-      }
-      source = Some(sv.to_owned())
-      rest = tail
-    }
-    None => ()
-  }
-  // confidence 为 Double，走标准解析（罕见，避免手写浮点）
-  match rest.strip_prefix(",\"confidence\":") {
-    Some(_) => return None
-    None => ()
   }
   match rest.strip_prefix("}") {
     Some(_) => ()
@@ -197,7 +363,7 @@ fn decode_fact_fast(line : StringView) -> Event? {
     id: id,
     author: author,
     clock: clock,
-    kind: FactSet(subject, predicate, object, valid_from, valid_to, source, None),
+    kind: kind_event,
   }
   // 与标准解析末尾一致：非法事件回落标准解析（由其返回 E_INVALID_EVENT）
   if !valid_event(event) {
@@ -214,7 +380,7 @@ pub fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
     if text.is_empty() {
       continue
     }
-    let event = match decode_fact_fast(text) {
+    let event = match decode_event_fast(text) {
       Some(value) => value
       None =>
         match decode_event_jsonl(text) {
