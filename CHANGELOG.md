@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循语义化版本（SemVer）。
 
+## [Unreleased]
+
+### Added
+
+- **存储加密 `encryptBox`**：本地落盘加密，core 一条纯 MoonBit ChaCha20-Poly1305 实现（RFC 8439 向量全过，经 Python cryptography 交叉验证），零第三方依赖、覆盖 Native / Wasm / JS / 浏览器四平台
+  - KDF：PBKDF2-HMAC-SHA256（默认 100k 迭代，`LOOMBOX_KDF_ITERATIONS` 可调）；passphrase → key 派生，key 永不落盘，salt 明文存 `box.json`
+  - 密文格式：`events.jsonl` 行级 AEAD（每行独立 nonce，保留协议 v2 O(增量) 追加路径）；`box.snapshot` / `checkpoint.*` 整文件容器加密（`LOOMBOX-ENC1` 头）；`box.json` 保留明文（`list` 不受影响）
+  - AAD 绑定 `{taskId}:{文件类型}`，防密文跨盒/跨文件移植；`stateHash` 契约不变（密文落盘、明文哈希）
+  - API：bridge 新增 `derive_key` / `encrypt_text` / `decrypt_text` / `encrypt_lines` / `decrypt_lines` 五个工具 op（不触碰 BoxCache）；CLI `create --encrypt` / `encrypt-box` / `decrypt-box`；Python SDK `encrypt=True` / `encrypt_box()` / `decrypt_box()`；JS SDK `encryptBox()` / `decryptBox()`（fork 自动继承加密并换新 salt）
+  - 错误码：`E_CRYPTO_FAILED`（错 key/篡改）、`E_KEY_REQUIRED`（加密盒未提供 key）；转换用临时文件 + 原子替换，中途崩溃不破坏原数据
+  - 测试：core 21 个新测试（RFC 8439/4231/7914 向量 + roundtrip/篡改/错 key/AAD/边界，350→371）；JS 3 个加密用例（26→29）；`scripts/encrypt_box_test.py` 六场景端到端，挂入 `run_all_tests.sh`（六套平台链）；Python/JS 跨 SDK 同一加密盒互操作实测通过
+
+### Fixed
+
+- Python/JS SDK `_update_cache_state` 在 one-shot 模式误标 bridge 缓存：后续调用省略 data，而 one-shot 每次新进程无 BoxCache，bridge 用空盒覆盖真实状态（stateHash 全零/丢事件）——此前验证链全部跑 persistent 模式未暴露，加密测试以 `LOOMBOX_BRIDGE_PERSISTENT=0` 首次触发
+
 ## [0.3.0] - 2026-12-08
 
 ### Added

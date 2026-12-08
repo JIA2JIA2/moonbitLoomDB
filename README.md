@@ -131,8 +131,32 @@ box.merge(other)              # 自动传 otherTaskId，跨 taskId 时 rewrite t
 | `merge <taskA> <taskB>` | 合并两盒（同 taskId CRDT 收敛 / 跨 taskId 自动 rewrite task kind 归 taskA） |
 | `fork <task> <new_task>` | fork 新盒（事件 task kind 自动 rewrite） |
 | `snapshot <task>` | 增量 checkpoint（checkpoint.json + delta） |
+| `create <task> --encrypt` | 建盒即加密（key 来自 `--key`/`LOOMBOX_KEY`/交互输入） |
+| `encrypt-box <task>` | 明文盒就地转加密盒 |
+| `decrypt-box <task>` | 加密盒就地转明文盒 |
 | `batch <file>` | 批处理：一个进程顺序执行多条子命令（`-` 读 stdin，`--keep-going` 跑全部行，`--json` 逐行结果） |
 | `path <task>` | 输出 events.jsonl 路径 |
+
+### 存储加密（encryptBox）
+
+本地落盘加密，core 一条纯 MoonBit ChaCha20-Poly1305 实现（RFC 8439）覆盖 Native / Wasm / JS / 浏览器四平台：
+
+```bash
+export LOOMBOX_KEY="我的口令"          # 或每条命令加 --key（交互输入亦可）
+loombox create issue-42 --encrypt      # 建盒即加密
+loombox set issue-42 goal "..."        # 读写透明：CLI/SDK 自动加解密
+loombox encrypt-box plain-box          # 存量明文盒就地转换
+loombox decrypt-box issue-42           # 反向转换
+```
+
+- **密文范围**：`events.jsonl`（行级 AEAD，每行独立 nonce，保留协议 v2 O(增量) 追加）、`box.snapshot` / `checkpoint.*`（整文件容器加密）；`box.json` 保留明文（含 scheme/salt/iterations 标记）——`list` 能力不受影响
+- **密钥管理**：key 由 passphrase 经 PBKDF2-HMAC-SHA256（默认 100k 迭代，`LOOMBOX_KDF_ITERATIONS` 可调）派生，**永不落盘**；salt 明文存 `box.json`（per-box 独立，fork 时换新 salt）
+- **AAD 绑定**：密文行的附加认证数据 = `{taskId}:{文件类型}`，防止密文跨盒/跨文件移植
+- **stateHash 契约不变**：加密只发生在持久化边界，内存态与 hash 始终是明文语义（密文落盘、明文哈希）
+- **错误码**：错 key / 篡改 → `E_CRYPTO_FAILED`；加密盒未提供 key → `E_KEY_REQUIRED`
+- **安全边界**：本加密防「磁盘窃取」；同机进程（bridge 子进程 stdin 传 key）与内存转储不在防护范围；`box.json` 中的 task/agent 名可见
+
+JS SDK 同套语义：`LoomBox.create(task, { encrypt: true, passphrase })` / `await box.encryptBox(passphrase)` / `await box.decryptBox()`；Python SDK：`LoomBox.create(task, encrypt=True, passphrase=...)` / `box.encrypt_box()`。
 
 ### MCP Server
 
@@ -569,15 +593,16 @@ bash scripts/build_wasm.sh --gc
 ## 测试与验收
 
 ```
-moon test -p loomdb              # 350 tests · 全过（含跨 taskId merge 集成测试 + 需求 1 编号碰撞/完成保护验收测试）
+moon test -p loomdb              # 371 tests · 全过（含 ChaCha20-Poly1305/HMAC/PBKDF2 RFC 向量与加密格式测试）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
+python3 scripts/encrypt_box_test.py  # 存储加密端到端（CLI/SDK/转换/错 key/fork/互操作）
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
 python3 scripts/two_agent_test.py   # 两个最小 Agent 并发操作 · 9 断言 · pytest 友好
 python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
 python3 scripts/benchmark.py      # 200 facts · persistent vs one-shot 性能对比（12-57× 提升）
 bash scripts/build_wasm.sh       # wasm 编译 + selftest + bridge moonrun 冒烟 + gzip ≤ 500KB
 bash scripts/build_wasm.sh --gc  # 追加 wasm-gc release 产物（两段式，link -O0）
-sh scripts/run_all_tests.sh      # 聚合入口：核心 + 五套平台链一条命令跑完
+sh scripts/run_all_tests.sh      # 聚合入口：核心 + 六套平台链一条命令跑完
 ```
 
 按 [LoomDB 需求清单 v1.0](LoomDB_需求清单-评审版.md) 的 **103 项需求**全部「已验收」，覆盖 M0 内核 → M1 记忆闭环 → M2 解释回溯 → M3 协作行动 → M4 检索安全接入五个里程碑。
@@ -586,7 +611,6 @@ sh scripts/run_all_tests.sh      # 聚合入口：核心 + 五套平台链一条
 
 | 项 | 重评条件 |
 |---|---|
-| 存储加密 `encryptBox` | M4 验收后 |
 | VS Code 侧边栏插件 | M3 + M4 验收后 |
 | Web DevTools 可视化 | M2 验收后 |
 | 多语言 SDK（Rust / Go） | M1 验收后 |
