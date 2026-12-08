@@ -57,15 +57,166 @@ fn bool_field(fields : Map[String, @json.Json], key : String) -> Bool? {
 }
 
 ///|
+/// 取引号内字符串：以第一个 '"' 为界，返回 (值视图, 该引号之后视图)。
+/// 仅用于「无转义」行（值内不可能出现未转义 '"'），故首个 '"' 即值收尾。
+fn take_quoted(rest : StringView) -> (StringView, StringView)? {
+  rest.split_once("\"")
+}
+
+///|
+/// fact 快路径：event_json 产出的「无转义纯文本」fact 行直接构造 Event，跳过
+/// @json.parse 的 Json 树/Map 分配（解析占 rebuild ~75%）。返回 None 表示需回落
+/// 标准解析：含 '\' 转义、confidence 字段、非 fact kind、字段顺序/结构异常等。
+/// 正确性：无 '\' 保证值内无转义引号/换行，take_quoted 的首个 '"' 即值边界；其余异常一律回落。
+fn decode_fact_fast(line : StringView) -> Event? {
+  if line.contains_char('\\') {
+    return None
+  }
+  let mut rest = match line.strip_prefix("{\"id\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (id_sv, r1) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let id = id_sv.to_owned()
+  rest = r1
+  rest = match rest.strip_prefix("\",\"author\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (author_sv, r2) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let author = author_sv.to_owned()
+  rest = r2
+  rest = match rest.strip_prefix("\",\"clock\":") {
+    Some(value) => value
+    None => return None
+  }
+  let (clock_sv, r3) = match rest.split_once(",") {
+    Some(pair) => pair
+    None => return None
+  }
+  let clock = match parse_int(clock_sv.to_owned()) {
+    Some(value) => value
+    None => return None
+  }
+  rest = r3
+  rest = match rest.strip_prefix("\"kind\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (kind_sv, r4) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let kind = kind_sv.to_owned()
+  rest = r4
+  if kind != "fact" {
+    return None
+  }
+  rest = match rest.strip_prefix(",\"subject\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (subject_sv, r5) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let subject = subject_sv.to_owned()
+  rest = r5
+  rest = match rest.strip_prefix(",\"predicate\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (predicate_sv, r6) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let predicate = predicate_sv.to_owned()
+  rest = r6
+  rest = match rest.strip_prefix(",\"object\":\"") {
+    Some(value) => value
+    None => return None
+  }
+  let (object_sv, r7) = match take_quoted(rest) {
+    Some(pair) => pair
+    None => return None
+  }
+  let object = object_sv.to_owned()
+  rest = r7
+  let mut valid_from : String? = None
+  let mut valid_to : String? = None
+  let mut source : String? = None
+  match rest.strip_prefix(",\"validFrom\":\"") {
+    Some(value) => {
+      let (sv, tail) = match take_quoted(value) {
+        Some(pair) => pair
+        None => return None
+      }
+      valid_from = Some(sv.to_owned())
+      rest = tail
+    }
+    None => ()
+  }
+  match rest.strip_prefix(",\"validTo\":\"") {
+    Some(value) => {
+      let (sv, tail) = match take_quoted(value) {
+        Some(pair) => pair
+        None => return None
+      }
+      valid_to = Some(sv.to_owned())
+      rest = tail
+    }
+    None => ()
+  }
+  match rest.strip_prefix(",\"source\":\"") {
+    Some(value) => {
+      let (sv, tail) = match take_quoted(value) {
+        Some(pair) => pair
+        None => return None
+      }
+      source = Some(sv.to_owned())
+      rest = tail
+    }
+    None => ()
+  }
+  // confidence 为 Double，走标准解析（罕见，避免手写浮点）
+  match rest.strip_prefix(",\"confidence\":") {
+    Some(_) => return None
+    None => ()
+  }
+  match rest.strip_prefix("}") {
+    Some(_) => ()
+    None => return None
+  }
+  let event : Event = {
+    id: id,
+    author: author,
+    clock: clock,
+    kind: FactSet(subject, predicate, object, valid_from, valid_to, source, None),
+  }
+  Some(event)
+}
+
+///|
 pub fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
   let events : Array[Event] = []
   for line in data.split("\n") {
-    if line.trim().is_empty() {
+    let text = line.trim()
+    if text.is_empty() {
       continue
     }
-    let event = match decode_event_jsonl(line.trim()) {
-      Ok(value) => value
-      Err(error) => return Err(error)
+    let event = match decode_fact_fast(text) {
+      Some(value) => value
+      None =>
+        match decode_event_jsonl(text) {
+          Ok(value) => value
+          Err(error) => return Err(error)
+        }
     }
     events.push(event)
   }
