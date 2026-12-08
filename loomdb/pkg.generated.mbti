@@ -2,15 +2,41 @@
 package "JIA2JIA2/loomdb/loomdb"
 
 // Values
+pub fn aead_decrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]?
+
+pub fn aead_encrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]
+
+pub fn base64_decode(String) -> Array[UInt32]?
+
+pub fn base64_encode(Array[UInt32]) -> String
+
+pub fn chacha20_block(Array[UInt32], UInt32, Array[UInt32]) -> Array[UInt32]
+
 pub fn create_box(String, template? : String, agent_id? : String) -> Result[Box, LoomError]
 
 pub fn create_templated_box(String, String, agent_id? : String) -> Result[Box, LoomError]
 
 pub fn decode_events_jsonl(String) -> Result[Array[Event], LoomError]
 
+pub fn decrypt_container_text(String, String, String) -> Result[String, LoomError]
+
+pub fn decrypt_event_line(String, String, String) -> Result[String, LoomError]
+
+pub fn derive_key_hex(String, String, Int32) -> Result[String, LoomError]
+
 pub fn encode_event(Event) -> String
 
+pub fn encrypt_container_text(String, String, String, String) -> Result[String, LoomError]
+
+pub fn encrypt_event_line(String, String, String, String) -> Result[String, LoomError]
+
 pub fn event_json(Event) -> String
+
+pub fn hex_decode(String) -> Array[UInt32]?
+
+pub fn hex_encode(Array[UInt32]) -> String
+
+pub fn hmac_sha256(Array[UInt32], Array[UInt32]) -> Array[UInt32]
 
 pub fn import_box(String, String, rebuild? : Bool) -> Result[Box, LoomError]
 
@@ -28,6 +54,10 @@ pub fn new_store() -> Store
 
 pub fn pack_events(Array[Event]) -> EventPack
 
+pub fn pbkdf2_hmac_sha256(Array[UInt32], Array[UInt32], Int32, Int32) -> Array[UInt32]
+
+pub fn poly1305_tag(Array[UInt32], Array[UInt32]) -> Array[UInt32]
+
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
 
 pub fn rewrite_event_for_task(Event, String, String) -> Event
@@ -41,6 +71,8 @@ pub fn snapshot_since_clock_jsonl(String, Int32?) -> String
 pub fn unpack_box(String, agent_id? : String) -> Result[Box, LoomError]
 
 pub fn unpack_events(EventPack) -> Result[Array[Event], LoomError]
+
+pub fn utf8_decode(Array[UInt32]) -> String?
 
 pub fn verify_event(Event, String, String) -> Bool
 
@@ -528,6 +560,8 @@ pub(all) enum LoomError {
   IntegrityFailed
   BridgeRestarted
   InvalidAgentId
+  CryptoFailed
+  KeyRequired
 }
 pub fn LoomError::code(Self) -> String
 

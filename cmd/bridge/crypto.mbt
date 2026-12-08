@@ -60,7 +60,7 @@ fn decrypt_lines(
 
 ///|
 /// 行号 → 4 字节大端 hex（8 字符）。行号 > u32 上限时拒绝（事件数不可能达到）。
-fn hex_u32_be(value : Int) -> String {
+fn hex_u32_be(value : Int32) -> String {
   let counter = value.reinterpret_as_uint()
   @loomdb.hex_encode([
     (counter >> 24) & 0xFFU,
@@ -72,9 +72,13 @@ fn hex_u32_be(value : Int) -> String {
 
 ///|
 /// 加密工具 op 分发：run() 在加载 box 之前调用（本组 op 不需要 box）。
-fn crypto_op(op : String, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
+fn crypto_op(
+  op : String,
+  input : @json.Json,
+) -> Result[@json.Json, @loomdb.LoomError] {
   if op == "derive_key" {
-    match @loomdb.derive_key_hex(
+    match
+      @loomdb.derive_key_hex(
         field_string(input, "passphrase"),
         field_string(input, "salt"),
         field_int(input, "iterations"),
@@ -83,7 +87,8 @@ fn crypto_op(op : String, input : @json.Json) -> Result[@json.Json, @loomdb.Loom
       Err(error) => Err(error)
     }
   } else if op == "encrypt_text" {
-    match @loomdb.encrypt_container_text(
+    match
+      @loomdb.encrypt_container_text(
         field_string(input, "key"),
         field_string(input, "nonce"),
         field_string(input, "aad"),
@@ -93,7 +98,8 @@ fn crypto_op(op : String, input : @json.Json) -> Result[@json.Json, @loomdb.Loom
       Err(error) => Err(error)
     }
   } else if op == "decrypt_text" {
-    match @loomdb.decrypt_container_text(
+    match
+      @loomdb.decrypt_container_text(
         field_string(input, "key"),
         field_string(input, "aad"),
         field_string(input, "data"),
@@ -102,7 +108,8 @@ fn crypto_op(op : String, input : @json.Json) -> Result[@json.Json, @loomdb.Loom
       Err(error) => Err(error)
     }
   } else if op == "encrypt_lines" {
-    match encrypt_lines(
+    match
+      encrypt_lines(
         field_string(input, "key"),
         field_string(input, "nonceSeed"),
         field_string(input, "aad"),
@@ -112,7 +119,8 @@ fn crypto_op(op : String, input : @json.Json) -> Result[@json.Json, @loomdb.Loom
       Err(error) => Err(error)
     }
   } else {
-    match decrypt_lines(
+    match
+      decrypt_lines(
         field_string(input, "key"),
         field_string(input, "aad"),
         field_string(input, "data"),

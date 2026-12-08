@@ -12,7 +12,7 @@
   - AAD 绑定 `{taskId}:{文件类型}`，防密文跨盒/跨文件移植；`stateHash` 契约不变（密文落盘、明文哈希）
   - API：bridge 新增 `derive_key` / `encrypt_text` / `decrypt_text` / `encrypt_lines` / `decrypt_lines` 五个工具 op（不触碰 BoxCache）；CLI `create --encrypt` / `encrypt-box` / `decrypt-box`；Python SDK `encrypt=True` / `encrypt_box()` / `decrypt_box()`；JS SDK `encryptBox()` / `decryptBox()`（fork 自动继承加密并换新 salt）
   - 错误码：`E_CRYPTO_FAILED`（错 key/篡改）、`E_KEY_REQUIRED`（加密盒未提供 key）；转换用临时文件 + 原子替换，中途崩溃不破坏原数据
-  - 测试：core 21 个新测试（RFC 8439/4231/7914 向量 + roundtrip/篡改/错 key/AAD/边界，350→371）；JS 3 个加密用例（26→29）；`scripts/encrypt_box_test.py` 六场景端到端，挂入 `run_all_tests.sh`（六套平台链）；Python/JS 跨 SDK 同一加密盒互操作实测通过
+  - 测试：core 16 个新测试（RFC 8439/4231/7914 向量 + roundtrip/篡改/错 key/AAD/边界，350→366）；JS 3 个加密用例（26→29）；`scripts/encrypt_box_test.py` 六场景端到端，挂入 `run_all_tests.sh`（六套平台链）；Python/JS 跨 SDK 同一加密盒互操作实测通过
 
 ### Fixed
 

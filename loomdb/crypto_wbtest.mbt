@@ -6,17 +6,24 @@
 
 ///|
 /// 断言 Result 为 E_CRYPTO_FAILED（LoomError 未派生 Eq，用 code() 比较）
-fn expect_crypto_failed(result : Result[String, LoomError], context : String) -> Unit {
+fn expect_crypto_failed(
+  result : Result[String, LoomError],
+  context : String,
+) -> Unit {
   match result {
     Err(CryptoFailed) => ()
-    Err(_) => abort("expected E_CRYPTO_FAILED but got other LoomError (" + context + ")")
-    Ok(value) => abort("expected E_CRYPTO_FAILED but got: " + value + " (" + context + ")")
+    Err(_) =>
+      abort(
+        "expected E_CRYPTO_FAILED but got other LoomError (" + context + ")",
+      )
+    Ok(value) =>
+      abort("expected E_CRYPTO_FAILED but got: " + value + " (" + context + ")")
   }
 }
 
 ///|
 test "chacha20_block matches RFC 8439 §2.3.2" {
-  let key = Array::makei(32, fn(i : Int) { as_uint(i) })
+  let key = Array::makei(32, fn(i : Int32) { as_uint(i) })
   let nonce = hex_decode("000000090000004a00000000").unwrap()
   let keystream = chacha20_block(key, 1U, nonce)
   assert_eq(
@@ -27,7 +34,7 @@ test "chacha20_block matches RFC 8439 §2.3.2" {
 
 ///|
 test "chacha20_xor matches RFC 8439 §2.4.2" {
-  let key = Array::makei(32, fn(i : Int) { as_uint(i) })
+  let key = Array::makei(32, fn(i : Int32) { as_uint(i) })
   let nonce = hex_decode("000000000000004a00000000").unwrap()
   let plaintext = utf8_encode(
     "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.",
@@ -46,7 +53,9 @@ test "chacha20_xor matches RFC 8439 §2.4.2" {
 
 ///|
 test "poly1305_tag matches RFC 8439 §2.5.2" {
-  let key = hex_decode("85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b").unwrap()
+  let key = hex_decode(
+    "85d6be7857556d337f4452fe42d506a80103808afb0db2fd4abff6af4149f51b",
+  ).unwrap()
   let tag = poly1305_tag(key, utf8_encode("Cryptographic Forum Research Group"))
   assert_eq(hex_encode(tag), "a8061dc1305136c6c22b8baf0c0127a9")
 }
@@ -81,7 +90,10 @@ test "aead empty plaintext roundtrip" {
   let nonce = hex_decode("070000004042434445464747").unwrap()
   let encrypted = aead_encrypt(key, nonce, [], [])
   assert_eq(encrypted.length(), 16) // 仅 tag
-  assert_eq(utf8_decode(aead_decrypt(key, nonce, [], encrypted).unwrap()).unwrap(), "")
+  assert_eq(
+    utf8_decode(aead_decrypt(key, nonce, [], encrypted).unwrap()).unwrap(),
+    "",
+  )
 }
 
 ///|
@@ -94,7 +106,12 @@ test "hmac_sha256 matches RFC 4231 case 1/2" {
   )
   // Case 2: key = "Jefe", data = "what do ya want for nothing?"
   assert_eq(
-    hex_encode(hmac_sha256(utf8_encode("Jefe"), utf8_encode("what do ya want for nothing?"))),
+    hex_encode(
+      hmac_sha256(
+        utf8_encode("Jefe"),
+        utf8_encode("what do ya want for nothing?"),
+      ),
+    ),
     "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843",
   )
 }
@@ -103,7 +120,12 @@ test "hmac_sha256 matches RFC 4231 case 1/2" {
 test "hmac_sha256 key longer than block size (RFC 4231 case 6)" {
   let key = Array::make(131, 0xaaU)
   assert_eq(
-    hex_encode(hmac_sha256(key, utf8_encode("Test Using Larger Than Block-Size Key - Hash Key First"))),
+    hex_encode(
+      hmac_sha256(
+        key,
+        utf8_encode("Test Using Larger Than Block-Size Key - Hash Key First"),
+      ),
+    ),
     "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54",
   )
 }
@@ -128,13 +150,19 @@ test "pbkdf2_hmac_sha256 matches RFC 7914 §11 vectors" {
 
 ///|
 test "hex/base64 encode-decode roundtrip" {
-  let bytes = Array::makei(256, fn(i : Int) { as_uint(i) })
+  let bytes = Array::makei(256, fn(i : Int32) { as_uint(i) })
   assert_eq(hex_decode(hex_encode(bytes)).unwrap(), bytes)
   assert_eq(base64_decode(base64_encode(bytes)).unwrap(), bytes)
   // 中文与 emoji 的 UTF-8 字节
   let text = "记忆盒 Memory 🧠"
-  assert_eq(base64_decode(base64_encode(utf8_encode(text))).unwrap(), utf8_encode(text))
-  assert_eq(hex_decode(hex_encode(utf8_encode(text))).unwrap(), utf8_encode(text))
+  assert_eq(
+    base64_decode(base64_encode(utf8_encode(text))).unwrap(),
+    utf8_encode(text),
+  )
+  assert_eq(
+    hex_decode(hex_encode(utf8_encode(text))).unwrap(),
+    utf8_encode(text),
+  )
   // 非法输入
   assert_eq(hex_decode("0z"), None)
   assert_eq(hex_decode("abc"), None)
@@ -155,15 +183,25 @@ test "utf8_decode rejects invalid sequences" {
 
 ///|
 test "derive_key_hex is deterministic and salt-dependent" {
-  let x = derive_key_hex("correct horse", "00112233445566778899aabbccddeeff", 1000)
-  let y = derive_key_hex("correct horse", "00112233445566778899aabbccddeeff", 1000)
+  let x = derive_key_hex(
+    "correct horse", "00112233445566778899aabbccddeeff", 1000,
+  )
+  let y = derive_key_hex(
+    "correct horse", "00112233445566778899aabbccddeeff", 1000,
+  )
   match (x, y) {
     (Ok(value_x), Ok(value_y)) => assert_eq(value_x, value_y)
     _ => abort("expected both Ok")
   }
-  let a = derive_key_hex("correct horse", "00112233445566778899aabbccddeeff", 1000).unwrap()
-  let b = derive_key_hex("correct horse", "ffeeddccbbaa99887766554433221100", 1000).unwrap()
-  let c = derive_key_hex("wrong horse", "00112233445566778899aabbccddeeff", 1000).unwrap()
+  let a = derive_key_hex(
+    "correct horse", "00112233445566778899aabbccddeeff", 1000,
+  ).unwrap()
+  let b = derive_key_hex(
+    "correct horse", "ffeeddccbbaa99887766554433221100", 1000,
+  ).unwrap()
+  let c = derive_key_hex(
+    "wrong horse", "00112233445566778899aabbccddeeff", 1000,
+  ).unwrap()
   assert_eq(a.length(), 64) // 32 字节
   assert_not_eq(a, b)
   assert_not_eq(a, c)
@@ -173,7 +211,9 @@ test "derive_key_hex is deterministic and salt-dependent" {
 
 ///|
 test "container text roundtrip with multi-line unicode plaintext" {
-  let key = derive_key_hex("passphrase", "00112233445566778899aabbccddeeff", 100).unwrap()
+  let key = derive_key_hex(
+    "passphrase", "00112233445566778899aabbccddeeff", 100,
+  ).unwrap()
   let nonce = "0123456789abcdef01234567"
   let aad = "issue-42:snapshot"
   let plaintext = "LOOMDB1\ntask|issue-42\nfact|svc|status|ok\n中文值 🧠\n"
@@ -181,42 +221,81 @@ test "container text roundtrip with multi-line unicode plaintext" {
   assert_eq(encrypted.split("\n").count(), 2)
   assert_eq(decrypt_container_text(key, aad, encrypted).unwrap(), plaintext)
   // AAD 不匹配 → 拒绝
-  expect_crypto_failed(decrypt_container_text(key, "issue-42:events", encrypted), "wrong-aad")
+  expect_crypto_failed(
+    decrypt_container_text(key, "issue-42:events", encrypted),
+    "wrong-aad",
+  )
   // 错 key → 拒绝
   let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 100).unwrap()
-  expect_crypto_failed(decrypt_container_text(wrong, aad, encrypted), "wrong-key")
+  expect_crypto_failed(
+    decrypt_container_text(wrong, aad, encrypted),
+    "wrong-key",
+  )
   // 篡改密文 1 字节 → tag 校验失败
   let lines : Array[StringView] = Array::from_iter(encrypted.split("\n"))
   let body = lines[1].to_owned()
   let body_tampered = body[0:8].to_owned() + "9" + body[9:].to_owned()
   let tampered = lines[0].to_owned() + "\n" + body_tampered
-  expect_crypto_failed(decrypt_container_text(key, aad, tampered), "tampered-body")
+  expect_crypto_failed(
+    decrypt_container_text(key, aad, tampered),
+    "tampered-body",
+  )
   // 非 LOOMBOX-ENC1 输入 → 拒绝
-  expect_crypto_failed(decrypt_container_text(key, aad, "plain text"), "no-magic")
-  expect_crypto_failed(decrypt_container_text(key, aad, "LOOMBOX-ENC1 {}"), "bad-header")
+  expect_crypto_failed(
+    decrypt_container_text(key, aad, "plain text"),
+    "no-magic",
+  )
+  expect_crypto_failed(
+    decrypt_container_text(key, aad, "LOOMBOX-ENC1 {}"),
+    "bad-header",
+  )
 }
 
 ///|
 test "event line roundtrip and failure paths" {
-  let key = derive_key_hex("passphrase", "00112233445566778899aabbccddeeff", 100).unwrap()
+  let key = derive_key_hex(
+    "passphrase", "00112233445566778899aabbccddeeff", 100,
+  ).unwrap()
   let nonce = "fedcba9876543210fedcba99"
   let aad = "issue-42:events"
-  let line = encrypt_event_line(key, nonce, aad, "{\"event\":1,\"中文\":\"值\"}").unwrap()
+  let line = encrypt_event_line(
+    key, nonce, aad, "{\"event\":1,\"中文\":\"值\"}",
+  ).unwrap()
   assert_eq(line.split(":").count(), 3)
-  assert_eq(decrypt_event_line(key, aad, line).unwrap(), "{\"event\":1,\"中文\":\"值\"}")
+  assert_eq(
+    decrypt_event_line(key, aad, line).unwrap(),
+    "{\"event\":1,\"中文\":\"值\"}",
+  )
   // AAD 不匹配 / 错 key / 非法格式
-  expect_crypto_failed(decrypt_event_line(key, "other:events", line), "wrong-aad")
+  expect_crypto_failed(
+    decrypt_event_line(key, "other:events", line),
+    "wrong-aad",
+  )
   let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 100).unwrap()
   expect_crypto_failed(decrypt_event_line(wrong, aad, line), "wrong-key")
-  expect_crypto_failed(decrypt_event_line(key, aad, "PLAIN {\"event\":1}"), "plain-line")
-  expect_crypto_failed(decrypt_event_line(key, aad, "ENC1:nonhex:YWJj"), "bad-nonce")
-  expect_crypto_failed(decrypt_event_line(key, aad, "ENC1:0123456789abcdef012345:!!!"), "bad-body")
+  expect_crypto_failed(
+    decrypt_event_line(key, aad, "PLAIN {\"event\":1}"),
+    "plain-line",
+  )
+  expect_crypto_failed(
+    decrypt_event_line(key, aad, "ENC1:nonhex:YWJj"),
+    "bad-nonce",
+  )
+  expect_crypto_failed(
+    decrypt_event_line(key, aad, "ENC1:0123456789abcdef012345:!!!"),
+    "bad-body",
+  )
 }
 
 ///|
 test "wrong nonce length rejected" {
-  let key = derive_key_hex("passphrase", "00112233445566778899aabbccddeeff", 100).unwrap()
-  expect_crypto_failed(encrypt_event_line(key, "0123456789abcdef0123", "aad", "data"), "short-nonce")
+  let key = derive_key_hex(
+    "passphrase", "00112233445566778899aabbccddeeff", 100,
+  ).unwrap()
+  expect_crypto_failed(
+    encrypt_event_line(key, "0123456789abcdef0123", "aad", "data"),
+    "short-nonce",
+  )
   expect_crypto_failed(
     encrypt_container_text(key, "0123456789abcdef0123456701", "aad", "data"),
     "long-nonce",
@@ -225,7 +304,7 @@ test "wrong nonce length rejected" {
 
 ///|
 test "aead rejects tampered ciphertext byte (authenticity)" {
-  let key = Array::makei(32, fn(i : Int) { as_uint(i + 0x80) })
+  let key = Array::makei(32, fn(i : Int32) { as_uint(i + 0x80) })
   let nonce = hex_decode("070000004041424344454647").unwrap()
   let plaintext = utf8_encode("attack at dawn")
   let encrypted = aead_encrypt(key, nonce, [], plaintext)
@@ -238,7 +317,7 @@ test "aead rejects tampered ciphertext byte (authenticity)" {
 
 ///|
 test "same key different nonce produces different ciphertext" {
-  let key = Array::makei(32, fn(i : Int) { as_uint(i + 0x80) })
+  let key = Array::makei(32, fn(i : Int32) { as_uint(i + 0x80) })
   let n1 = hex_decode("070000004041424344454647").unwrap()
   let n2 = hex_decode("070000004041424344454648").unwrap()
   let plaintext = utf8_encode("attack at dawn")

@@ -30,15 +30,15 @@ const ENC_ALGO : String = "chacha20-poly1305"
 
 ///|
 /// AEAD 密文长度下限：Poly1305 tag（16 字节）
-const AEAD_TAG_LENGTH : Int = 16
+const AEAD_TAG_LENGTH : Int32 = 16
 
 ///|
 /// nonce 长度：12 字节（24 hex 字符）
-const NONCE_LENGTH : Int = 12
+const NONCE_LENGTH : Int32 = 12
 
 ///|
 /// key 长度：32 字节（64 hex 字符）
-const KEY_LENGTH : Int = 32
+const KEY_LENGTH : Int32 = 32
 
 // ──────────────────────────────────────────────────────────────
 // 编码辅助
@@ -51,8 +51,8 @@ pub fn hex_encode(bytes : Array[UInt32]) -> String {
   let sb = StringBuilder()
   for byte in bytes {
     let b = byte & 0xFFU
-    sb.write_char(table[((b >> 4) & 15U).to_int()])
-    sb.write_char(table[(b & 15U).to_int()])
+    sb.write_char(table[((b >> 4) & 15U).reinterpret_as_int()])
+    sb.write_char(table[(b & 15U).reinterpret_as_int()])
   }
   sb.to_string()
 }
@@ -106,24 +106,24 @@ pub fn base64_encode(bytes : Array[UInt32]) -> String {
   let mut i = 0
   while i + 3 <= n {
     let v = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2]
-    sb.write_char(table[((v >> 18) & 63U).to_int()])
-    sb.write_char(table[((v >> 12) & 63U).to_int()])
-    sb.write_char(table[((v >> 6) & 63U).to_int()])
-    sb.write_char(table[(v & 63U).to_int()])
+    sb.write_char(table[((v >> 18) & 63U).reinterpret_as_int()])
+    sb.write_char(table[((v >> 12) & 63U).reinterpret_as_int()])
+    sb.write_char(table[((v >> 6) & 63U).reinterpret_as_int()])
+    sb.write_char(table[(v & 63U).reinterpret_as_int()])
     i = i + 3
   }
   let remaining = n - i
   if remaining == 1 {
     let v = bytes[i] << 16
-    sb.write_char(table[((v >> 18) & 63U).to_int()])
-    sb.write_char(table[((v >> 12) & 63U).to_int()])
+    sb.write_char(table[((v >> 18) & 63U).reinterpret_as_int()])
+    sb.write_char(table[((v >> 12) & 63U).reinterpret_as_int()])
     sb.write_char('=')
     sb.write_char('=')
   } else if remaining == 2 {
     let v = (bytes[i] << 16) | (bytes[i + 1] << 8)
-    sb.write_char(table[((v >> 18) & 63U).to_int()])
-    sb.write_char(table[((v >> 12) & 63U).to_int()])
-    sb.write_char(table[((v >> 6) & 63U).to_int()])
+    sb.write_char(table[((v >> 18) & 63U).reinterpret_as_int()])
+    sb.write_char(table[((v >> 12) & 63U).reinterpret_as_int()])
+    sb.write_char(table[((v >> 6) & 63U).reinterpret_as_int()])
     sb.write_char('=')
   }
   sb.to_string()
@@ -230,7 +230,10 @@ pub fn utf8_decode(bytes : Array[UInt32]) -> String? {
 
 ///|
 /// HMAC-SHA256（RFC 2104）。key 会被复制，调用方数组不被修改。
-pub fn hmac_sha256(key : Array[UInt32], message : Array[UInt32]) -> Array[UInt32] {
+pub fn hmac_sha256(
+  key : Array[UInt32],
+  message : Array[UInt32],
+) -> Array[UInt32] {
   let block_size = 64
   let k : Array[UInt32] = key.copy()
   if k.length() > block_size {
@@ -297,7 +300,7 @@ pub fn pbkdf2_hmac_sha256(
 
 ///|
 /// 小端 4 字节 → 32 位字
-fn le_word(bytes : Array[UInt32], offset : Int) -> UInt32 {
+fn le_word(bytes : Array[UInt32], offset : Int32) -> UInt32 {
   bytes[offset] |
   (bytes[offset + 1] << 8) |
   (bytes[offset + 2] << 16) |
@@ -329,10 +332,10 @@ fn push_le64(out : Array[UInt32], value : Int32) -> Unit {
 /// rotl(v, n) = rotr(v, 32 - n)。
 fn chacha20_quarter_round(
   state : Array[UInt32],
-  a : Int,
-  b : Int,
-  c : Int,
-  d : Int,
+  a : Int32,
+  b : Int32,
+  c : Int32,
+  d : Int32,
 ) -> Unit {
   state[a] = state[a] + state[b]
   state[d] = rotate_right(state[d] ^ state[a], 16)
@@ -352,11 +355,22 @@ pub fn chacha20_block(
   nonce : Array[UInt32],
 ) -> Array[UInt32] {
   let state : Array[UInt32] = [
-    0x61707865U, 0x3320646eU, 0x79622d32U, 0x6b206574U,
-    le_word(key, 0), le_word(key, 4), le_word(key, 8), le_word(key, 12),
-    le_word(key, 16), le_word(key, 20), le_word(key, 24), le_word(key, 28),
+    0x61707865U,
+    0x3320646eU,
+    0x79622d32U,
+    0x6b206574U,
+    le_word(key, 0),
+    le_word(key, 4),
+    le_word(key, 8),
+    le_word(key, 12),
+    le_word(key, 16),
+    le_word(key, 20),
+    le_word(key, 24),
+    le_word(key, 28),
     counter,
-    le_word(nonce, 0), le_word(nonce, 4), le_word(nonce, 8),
+    le_word(nonce, 0),
+    le_word(nonce, 4),
+    le_word(nonce, 8),
   ]
   let working = state.copy()
   for _ in 0..<10 {
@@ -392,7 +406,11 @@ fn chacha20_xor(
   let mut offset = 0
   while offset < out.length() {
     let keystream = chacha20_block(key, counter, nonce)
-    let limit = if offset + 64 < out.length() { offset + 64 } else { out.length() }
+    let limit = if offset + 64 < out.length() {
+      offset + 64
+    } else {
+      out.length()
+    }
     for index in offset..<limit {
       out[index] = out[index] ^ keystream[index - offset]
     }
@@ -405,7 +423,10 @@ fn chacha20_xor(
 ///|
 /// Poly1305 MAC（RFC 8439 §2.5）。poly1305-donna 32-bit 风格的 26-bit limb
 /// 实现，乘法经 UInt64（每块乘积和 < 2^56，无溢出）。
-pub fn poly1305_tag(key : Array[UInt32], message : Array[UInt32]) -> Array[UInt32] {
+pub fn poly1305_tag(
+  key : Array[UInt32],
+  message : Array[UInt32],
+) -> Array[UInt32] {
   let t0 = le_word(key, 0).to_uint64()
   let t1 = le_word(key, 4).to_uint64()
   let t2 = le_word(key, 8).to_uint64()
@@ -568,8 +589,8 @@ pub fn aead_encrypt(
     mac.push(b)
   }
   pad_to_block(mac)
-  push_le64(mac, as_uint(aad.length()).to_int())
-  push_le64(mac, as_uint(ciphertext.length()).to_int())
+  push_le64(mac, as_uint(aad.length()).reinterpret_as_int())
+  push_le64(mac, as_uint(ciphertext.length()).reinterpret_as_int())
   let tag = poly1305_tag(poly_key, mac)
   let out = ciphertext
   for b in tag {
@@ -613,8 +634,8 @@ pub fn aead_decrypt(
     mac.push(b)
   }
   pad_to_block(mac)
-  push_le64(mac, as_uint(aad.length()).to_int())
-  push_le64(mac, as_uint(ct_len).to_int())
+  push_le64(mac, as_uint(aad.length()).reinterpret_as_int())
+  push_le64(mac, as_uint(ct_len).reinterpret_as_int())
   let expected = poly1305_tag(poly_key, mac)
   let mut diff : UInt32 = 0U
   for i in 0..<AEAD_TAG_LENGTH {
@@ -643,13 +664,25 @@ pub fn derive_key_hex(
   }
   match hex_decode(salt_hex) {
     Some(salt) =>
-      Ok(hex_encode(pbkdf2_hmac_sha256(utf8_encode(passphrase), salt, iterations, KEY_LENGTH)))
+      Ok(
+        hex_encode(
+          pbkdf2_hmac_sha256(
+            utf8_encode(passphrase),
+            salt,
+            iterations,
+            KEY_LENGTH,
+          ),
+        ),
+      )
     None => Err(CryptoFailed)
   }
 }
 
 ///|
-fn parse_key_nonce(key_hex : String, nonce_hex : String) -> (Array[UInt32], Array[UInt32])? {
+fn parse_key_nonce(
+  key_hex : String,
+  nonce_hex : String,
+) -> (Array[UInt32], Array[UInt32])? {
   let key = match hex_decode(key_hex) {
     Some(value) => value
     None => return None
@@ -675,9 +708,19 @@ pub fn encrypt_container_text(
 ) -> Result[String, LoomError] {
   match parse_key_nonce(key_hex, nonce_hex) {
     Some((key, nonce)) => {
-      let encrypted = aead_encrypt(key, nonce, utf8_encode(aad), utf8_encode(plaintext))
-      let header = ENC_CONTAINER_MAGIC + " " + "{\"algo\":\"" + ENC_ALGO +
-        "\",\"nonce\":\"" + nonce_hex + "\"}"
+      let encrypted = aead_encrypt(
+        key,
+        nonce,
+        utf8_encode(aad),
+        utf8_encode(plaintext),
+      )
+      let header = ENC_CONTAINER_MAGIC +
+        " " +
+        "{\"algo\":\"" +
+        ENC_ALGO +
+        "\",\"nonce\":\"" +
+        nonce_hex +
+        "\"}"
       Ok(header + "\n" + base64_encode(encrypted))
     }
     None => Err(CryptoFailed)
@@ -743,7 +786,12 @@ pub fn encrypt_event_line(
 ) -> Result[String, LoomError] {
   match parse_key_nonce(key_hex, nonce_hex) {
     Some((key, nonce)) => {
-      let encrypted = aead_encrypt(key, nonce, utf8_encode(aad), utf8_encode(plaintext))
+      let encrypted = aead_encrypt(
+        key,
+        nonce,
+        utf8_encode(aad),
+        utf8_encode(plaintext),
+      )
       Ok(ENC1_LINE_PREFIX + nonce_hex + ":" + base64_encode(encrypted))
     }
     None => Err(CryptoFailed)

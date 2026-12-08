@@ -593,7 +593,7 @@ bash scripts/build_wasm.sh --gc
 ## 测试与验收
 
 ```
-moon test -p loomdb              # 371 tests · 全过（含 ChaCha20-Poly1305/HMAC/PBKDF2 RFC 向量与加密格式测试）
+moon test -p loomdb              # 366 tests · 全过（含 ChaCha20-Poly1305/HMAC/PBKDF2 RFC 向量与加密格式 16 项测试）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/encrypt_box_test.py  # 存储加密端到端（CLI/SDK/转换/错 key/fork/互操作）
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
