@@ -14,9 +14,10 @@ curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 
 # 编译 & 跑测试
 git clone <repo-url> moonbitLoomDB && cd moonbitLoomDB
-moon test -p loomdb           # 338 单元测试全过
-bash scripts/build_wasm.sh    # → dist/loomdb.wasm
-bash scripts/build_bridge.sh  # → dist/loombox-bridge
+moon test -p loomdb           # 350 单元测试全过
+bash scripts/build_wasm.sh    # → dist/loomdb.wasm + dist/loombox-bridge.wasm（含 moonrun 运行冒烟）
+bash scripts/build_wasm.sh --gc  # 追加 wasm-gc release 产物 dist/loombox-bridge-gc.wasm（link -O0 绕过工具链 ICE，见下）
+bash scripts/build_bridge.sh  # → dist/loombox-bridge（native bridge）
 python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
 python3 scripts/multi_agent_demo.py  # 3 场景 23 断言（跨 taskId merge + fork 幂等）
 python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
@@ -78,35 +79,37 @@ python3 platform/cli/loombox.py batch /tmp/cmds.txt
 
 ### Node.js / TypeScript SDK
 
+> **0.3.0 破坏性变更**：JS SDK 常驻 bridge 化后，node 无阻塞 IPC，**实例方法全部 async**，调用方须 `await`。SDK 为单进程独占假设（对齐 Python SDK）：外部进程改写 `events.jsonl` 后须重开实例或置 `LOOMBOX_BRIDGE_PERSISTENT=0`；空闲 30s 自动回收 bridge 子进程防孤儿。
+
 ```typescript
 import { LoomBox } from "./bindings/loomdb-sdk.mjs";
 
-const box = LoomBox.create("issue-42", { agent: "planner" });
-box.fact("repo", "tool", "pnpm");                        // 写事实
-box.observe("pytest", "fail", "64/64 ok");                // 记观测
-box.decide("build tool?", "pnpm", "fast install");        // 记决策
-box.artifact("lockfile", "pnpm-lock.yaml", "sha256:abc"); // 记产物
+const box = LoomBox.create("issue-42", { agent: "planner" }); // 同步（本地元数据）
+await box.fact("repo", "tool", "pnpm");                       // 写事实（0.3.0 起 await）
+await box.observe("pytest", "fail", "64/64 ok");              // 记观测
+await box.decide("build tool?", "pnpm", "fast install");      // 记决策
+await box.artifact("lockfile", "pnpm-lock.yaml", "sha256:abc"); // 记产物
 
-box.context();       // 上下文包（状态 / 事实 / 决策 / 观测 / 产物）
-box.why("repo#tool");// 问来由 → 依赖链
-box.next();          // 下一步动作
-box.health();        // 健康度（矛盾事实 / 过期决策 / 未关联观测）
-box.check();         // CI 检查（有矛盾则退出码非零）
-box.merge(other);    // 与另一盒合并（同 taskId → CRDT 收敛；跨 taskId → 自动 rewrite task kind）
-box.timeline();      // 事件时间线
-box.causal();        // 因果图（DAG，无环、无悬挂边）
-box.audit();         // 审计导出 JSON
-box.fork("new-task");// fork 自当前盒，所有事件 task kind 自动 rewrite
+await box.context();       // 上下文包（状态 / 事实 / 决策 / 观测 / 产物）
+await box.why("repo#tool");// 问来由 → 依赖链
+await box.next();          // 下一步动作
+await box.health();        // 健康度（矛盾事实 / 过期决策 / 未关联观测）
+box.check();               // CI 检查（同步，读本地状态）
+await box.merge(other);    // 与另一盒合并（同 taskId → CRDT 收敛；跨 taskId → 自动 rewrite task kind）
+await box.timeline();      // 事件时间线
+await box.causal();        // 因果图（DAG，无环、无悬挂边）
+await box.audit();         // 审计导出 JSON
+await box.fork("new-task");// fork 自当前盒，所有事件 task kind 自动 rewrite
 ```
 
-Python SDK 完全对称（见 `platform/sdk/python/loomdb.py`）：
+Python SDK 保持同步 API，完全对称（见 `platform/sdk/python/loomdb.py`）：
 
 ```python
 box.fork("new-task")          # → 新 LoomBox 实例，自动写 box.json + events.jsonl
 box.merge(other)              # 自动传 otherTaskId，跨 taskId 时 rewrite task kind
 ```
 
-完整签名见 [`bindings/loomdb-sdk.d.ts`](bindings/loomdb-sdk.d.ts)。
+完整签名见 [`bindings/loomdb-sdk.d.ts`](bindings/loomdb-sdk.d.ts)（与 0.3.0 异步实现一致）。
 
 ### CLI 速查表
 
@@ -202,14 +205,21 @@ python3 scripts/benchmark.py   # 跑自己的 benchmark
 
 **两阶段传输**：payload JSON + events JSONL 分离，events 永远走 stdin（不嵌 argv）。
 
+**协议版本演进**（能力探测双向兼容，旧 bridge 忽略未知字段自动降级）：
+
+| 版本 | 机制 | 收益 |
+|---|---|---|
+| **v2**（0.2.0） | `apply` 增量响应 `appendedEvents`，调用方 O(增量) 追加写盘，替代全量覆盖 | 根治写路径 O(N²) |
+| **v3**（0.3.0） | `protocolVersion>=3` 的 apply 响应**总带完整 LOOMDB1 快照**；SDK 保存后，后续 cache miss / reload 传快照走 `import_box` 直接反序列化 | 2000 事件 import **1.55×**、传输 **−75%**（644KB→158KB），stateHash 等价校验通过；Python SDK 零改动受益 |
+
 ```
 request stream（persistent 模式 stdin）:
-  {"op":"apply","taskId":"t","data":"@@stdin",...}\n   ← payload JSON，data 换成 magic token
+  {"op":"apply","taskId":"t","data":"@@stdin","protocolVersion":3,...}\n   ← payload JSON，data 换成 magic token
   {"id":"...","type":"FactSet",...}\n                  ← events JSONL（多行）
   {"id":"...","type":"ObservationAdded",...}\n
   __END__\n                                           ← 独立一行分隔符
 
-response: {"ok":true,"events":"...","stateHash":"..."}\n
+response: {"ok":true,"appendedEvents":"...","snapshot":"LOOMDB1...","stateHash":"..."}\n
 
 one-shot 模式：
   argv:  bridge.exe '{"op":"apply","taskId":"t","data":"@@stdin",...}'
@@ -512,39 +522,38 @@ merge 时 `sdk-fork-base-a#3 ≠ sdk-fork-base-b#3` → `merge_events` 按 `even
 
 | Target | 命令 | 产物 | 用途 | CI 状态 |
 |---|---|---|---|---|
-| **Native** | `moon build cmd/bridge --target native --release` | `_build/native/.../bridge.exe` | CLI、Node 文件系统后端 | ✅ release |
-| **Wasm** | `moon build --target wasm --release` | `_build/wasm/.../bridge.wasm` | 浏览器 IndexedDB / OPFS | ✅ release |
-| **Wasm-GC** | `moon build --target wasm-gc`（debug） | `_build/wasm-gc/.../bridge.wasm` | 浏览器 GC proposal，体积更小 | ⚠️ 见下 |
+| **Native** | `moon build cmd/bridge --target native --release` | `dist/loombox-bridge` | CLI、MCP、Python SDK 后端 | ✅ release |
+| **Wasm** | `moon build --target wasm --release` | `dist/loomdb.wasm` + `dist/loombox-bridge.wasm` | 浏览器 IndexedDB / OPFS / moonrun 宿主（含运行冒烟） | ✅ release |
+| **Wasm-GC** | `bash scripts/build_wasm.sh --gc`（两段式，link -O0） | `dist/loombox-bridge-gc.wasm` | 浏览器 GC proposal，体积更小 | ✅ 两段式（见下） |
 | **JS** | `moon build --target js --release` | `_build/js/.../bridge.js` | Node.js 纯 JS，MCP Server 宿主 | ✅ release |
 
 4 种 target 在同一 runner 上交叉编译（见 [GitHub Actions](.github/workflows/ci.yml)）。
 
 ### Wasm-GC 当前 workaround
 
-moonc v1.0.0-rc1（1.0 Release Candidate）在 `--target wasm-gc --release` 的 link-core 阶段触发编译器内部错误：
+moonc v1.0.0-rc1（1.0 Release Candidate）在 `--target wasm-gc --release` 的 link-core **优化阶段**触发编译器内部错误：
 
 ```
 Error: File "moonc.ml", line 470030, characters 14-20: Assertion failed
 ```
 
-**根因定位**：ICE 只在 release 优化阶段触发，debug 构建正常通过（loomdb 单包 + bridge 全部 OK）。因此 CI 做如下区分：
+**终局（2026-12-08）**：`moonc link-core -O0` 完全绕过（`-no-dedup` 无效）；debug 直链正常。`build_wasm.sh --gc` 用两段式产出 **wasm-gc release 产物**：
 
-```yaml
-if [ target = "wasm-gc" ]; then
-  moon build --target wasm-gc              # debug → 通过 ✅
-else
-  moon build --target $target --release    # release → 通过 ✅
-fi
+```bash
+bash scripts/build_wasm.sh --gc
+# moon build --target wasm-gc --release  → .core 产物（link ICE 已知，脚本校验产物存在）
+# moonc link-core <release bundles> + loomdb.core + bridge.core -O0
+# → dist/loombox-bridge-gc.wasm
 ```
 
-debug vs release wasm-gc **功能完全等价**（同一 backend，只是缺了优化 pass + 带 debug 符号），bridge.wasm 体积差异约 2-3×（debug ≈ 600KB vs release 预计 250KB）。等 moonbit 1.0 正式版修掉这个 ICE → 加回 `--release` 即可。
+运行时边界：moonrun 仅支持 wasm MVP（对 `dist/loombox-bridge.wasm` 完全可用，主链已含运行冒烟）；wasm-gc 产物需 GC 宿主（浏览器 / 升级后 moonrun）执行。升级 moonc（> v1.0.0-rc1）后可移除两段式与 `-O0`。
 
 **已确认**：
+- ✅ wasm-gc release 两段式（`--gc`，link -O0）→ 通过，产出 dist/loombox-bridge-gc.wasm
+- ❌ wasm-gc release 单段（moon 直接链接）→ moonc ICE（`link-core Assertion failed`）
 - ✅ wasm-gc debug → 通过
-- ❌ wasm-gc release → moonc ICE（`link-core Assertion failed`）
-- ✅ native release → 通过
-- ✅ wasm release → 通过
-- ✅ js release → 通过
+- ✅ wasm release（含 bridge moonrun 冒烟）→ 通过
+- ✅ native release / js release → 通过
 
 ### 平台适配
 
@@ -560,13 +569,15 @@ debug vs release wasm-gc **功能完全等价**（同一 backend，只是缺了�
 ## 测试与验收
 
 ```
-moon test -p loomdb              # 281 tests · 全过（含 7 个跨 taskId merge 集成测试）
+moon test -p loomdb              # 350 tests · 全过（含跨 taskId merge 集成测试 + 需求 1 编号碰撞/完成保护验收测试）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/multi_agent_demo.py  # Planner / Executor 协作链 · Lamport 冲突 · 三路合并
 python3 scripts/two_agent_test.py   # 两个最小 Agent 并发操作 · 9 断言 · pytest 友好
 python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
 python3 scripts/benchmark.py      # 200 facts · persistent vs one-shot 性能对比（12-57× 提升）
-bash scripts/build_wasm.sh       # wasm 编译 + selftest + gzip ≤ 500KB
+bash scripts/build_wasm.sh       # wasm 编译 + selftest + bridge moonrun 冒烟 + gzip ≤ 500KB
+bash scripts/build_wasm.sh --gc  # 追加 wasm-gc release 产物（两段式，link -O0）
+sh scripts/run_all_tests.sh      # 聚合入口：核心 + 五套平台链一条命令跑完
 ```
 
 按 [LoomDB 需求清单 v1.0](LoomDB_需求清单-评审版.md) 的 **103 项需求**全部「已验收」，覆盖 M0 内核 → M1 记忆闭环 → M2 解释回溯 → M3 协作行动 → M4 检索安全接入五个里程碑。
@@ -602,6 +613,9 @@ moonbitLoomDB/
 ├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试 & benchmark
 │   ├── build_wasm.sh
 │   ├── build_bridge.sh
+│   ├── run_all_tests.sh    # 聚合验证入口：核心 + 五套平台链一条命令（bridge 缺失自动重建）
+│   ├── run_mcp_test.sh
+│   ├── run_js_test.sh
 │   ├── platform_smoke.py
 │   ├── multi_agent_demo.py # Planner + Executor 跨 taskId merge 演示
 │   ├── two_agent_test.py   # 两 Agent 并发集成测试（threading + 9 断言）
@@ -609,6 +623,7 @@ moonbitLoomDB/
 │   ├── profile_bridge.py  # bridge 内部耗时分解
 │   ├── loombridge.sh      # Bridge 长驻进程管理（start/stop/restart/status/ping/logs/run）
 │   └── install_systemd.sh  # systemd 用户服务一键安装脚本
+├── CHANGELOG.md             # 版本变更记录（0.1.0 / 0.2.0 / 0.3.0）
 ├── systemd/
 │   └── loombridge.service  # systemd user service（StandardInput=null + Restart=on-failure）
 ├── .github/workflows/ci.yml
@@ -681,13 +696,14 @@ base 盒（status=pending, repo.name=loombot）
   │     fact build.fail_reason=.npmrc → decide fix → set status=blocked
   │
   └── thread=Executor  task_id=...-executor
-        observe ci fail → observe install pass → artifact .npmrc
-        fact env.node_path → set status=in_progress → set status=done
+        observe ci fail → observe ci pass after PATH fix（同工具复测解决）
+        → artifact .npmrc → fact env.node_path → set status=in_progress
+        → set status=done
 
     ↓ merge executor → planner（跨 taskId，自动 rewrite）
 
 最终 Planner 盒:
-  ├── status = "done"        ← Lamport LWW，Executor 最后一次写胜
+  ├── status = "done"        ← Lamport LWW；完成保护要求失败先复测解决
   ├── decisions = 1          ← Planner 写的
   ├── observations = 2       ← Executor 写的（task_id 已 rewrite）
   ├── artifacts = 1          ← Executor 写的
@@ -702,7 +718,7 @@ base 盒（status=pending, repo.name=loombot）
 |---|---|---|
 | 1 | Planner/Executor state_hash 不同 | 各自演化独立 |
 | 2 | merge 落盘后再 open，hash 一致 | merge + rewrite 真正落地 |
-| 3 | 最终 status == "done" | Lamport LWW 冲突裁决正确 |
+| 3 | 最终 status == "done" | Lamport LWW 冲突裁决正确；**完成保护**下失败观测须先同工具复测解决（`ci pass after PATH fix`），否则显式 done 保持 blocked |
 | 4 | decisions ≥ 1, observations ≥ 2 | 两边内容都在 |
 | 5 | build.tool="npm" + env.node_path | fact 合并正确 |
 | 6 | artifacts ≥ 1 | Executor 产物进来了 |
