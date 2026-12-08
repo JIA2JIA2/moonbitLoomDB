@@ -1,7 +1,8 @@
+import { spawn, spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import readline from "node:readline";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..");
@@ -39,21 +40,34 @@ function findBridge(explicit) {
 class Bridge {
   constructor(explicit) {
     this.path = findBridge(explicit);
+    this.proc = null;
+    this.pending = null;
+    this.cacheTasks = new Set(); // bridge BoxCache 内已知 task（命中省略 data 传输）
+    this.usePersistent = process.env.LOOMBOX_BRIDGE_PERSISTENT !== "0";
+    this.queue = Promise.resolve(); // 行协议一次一请求：promise 队列串行化
+    // 空闲自动回收：bridge 对 stdin EOF 不退出（read_until 阻塞，README 已记录），
+    // 宿主存活的空闲场景由 SDK 侧 30s 空闲计时器主动 close，防止孤儿进程累积；
+    // 下一次调用自动 respawn（缓存标记清空，data 重传）。
+    this.idleTimer = null;
   }
 
   // 拆分 payload：data/otherData 非空时替换为 "@@stdin" 标记并作为独立 stdin 段传输
   // （每段以独立行 __END__ 结束，data 段在前、otherData 段在后——与 bridge 协议一致）。
-  // 大数据因此不嵌 argv，规避 E2BIG；空数据则整个字段不传。
   // 同时声明 protocolVersion=2：bridge 下 apply 仅回传 appendedEvents 增量；
   // 旧 bridge 忽略未知字段，仍回全量 events（能力探测降级）。
+  // BoxCache 命中（非 reload）时省略 data：bridge 用内存 box 服务请求。
+  // 注意：SDK 常驻模式为单进程独占假设（对齐 Python SDK）——外部进程改写
+  // events.jsonl 后请置 LOOMBOX_BRIDGE_PERSISTENT=0 或重开实例。
   _prepare(payload) {
     const prepared = {
       ...payload,
       protocolVersion: payload.protocolVersion ?? 2,
     };
     const segments = [];
+    const taskId = typeof prepared.taskId === "string" ? prepared.taskId : "";
     const data = prepared.data;
-    if (typeof data === "string" && data.trim()) {
+    const hasEvents = typeof data === "string" && data.trim().length > 0;
+    if (hasEvents && (prepared.reload || !this.cacheTasks.has(taskId))) {
       prepared.data = "@@stdin";
       segments.push(data);
     } else {
@@ -70,6 +84,135 @@ class Bridge {
   }
 
   call(payload) {
+    const run = this.queue.then(() =>
+      this.usePersistent ? this._callPersistent(payload) : this._callOneShot(payload),
+    );
+    this.queue = run.catch(() => {}); // 队列不因单次失败卡死
+    return run;
+  }
+
+  async _callPersistent(payload) {
+    this._ensureRunning();
+    try {
+      const result = await this._request(payload);
+      this._updateCacheState(payload.taskId);
+      return result;
+    } catch (error) {
+      // 仅桥接级故障回退 one-shot；应用级错误（权限/校验等）如实抛出，
+      // 避免回退重发导致丢 data 或重复 apply。与 Python SDK 语义一致。
+      if (error instanceof LoomError && error.code === "E_BRIDGE_FAILED") {
+        this.close();
+        this.usePersistent = false;
+        return this._callOneShot(payload);
+      }
+      throw error;
+    }
+  }
+
+  _ensureRunning() {
+    // exitCode（正常退出）与 signalCode（被信号杀死）都为 null 才算存活：
+    // SIGKILL 后 exitCode 保持 null，仅查它会误复用死进程导致请求挂死
+    const proc = this.proc;
+    const alive =
+      proc && proc.exitCode === null && proc.signalCode === null && !proc.killed;
+    if (alive) return;
+    // 新进程 BoxCache 为空：本地缓存标记必须失效，否则会错误省略 data
+    // 导致 bridge 用空 box 覆盖真实状态
+    this.cacheTasks.clear();
+    this.proc = spawn(this.path, [], { stdio: ["pipe", "pipe", "pipe"] });
+    this._unref(); // 空闲时不阻塞宿主进程退出；请求在途时动态 ref（见 _request）
+    this.proc.stderr.resume(); // 错误经响应行协议传递，stderr 仅防缓冲堆积
+    const rl = readline.createInterface({ input: this.proc.stdout });
+    rl.on("line", (line) => {
+      if (!line.trim() || !this.pending) return;
+      const pending = this.pending;
+      this.pending = null;
+      this._unref();
+      let result;
+      try {
+        result = JSON.parse(line);
+      } catch (error) {
+        pending.reject(new LoomError("E_BRIDGE_FAILED", `bad json: ${line.trim()}`));
+        return;
+      }
+      if (!result.ok) {
+        pending.reject(new LoomError(result.code || "E_BRIDGE_FAILED"));
+        return;
+      }
+      pending.resolve(result);
+    });
+    this.proc.on("error", () => this._failPending("spawn failed"));
+    this.proc.on("close", () => this._failPending("bridge exited"));
+    this.proc.stdin.on("error", () => this._failPending("stdin write failed")); // EPIPE
+  }
+
+  _failPending(reason) {
+    if (!this.pending) return;
+    const pending = this.pending;
+    this.pending = null;
+    this._unref();
+    pending.reject(new LoomError("E_BRIDGE_FAILED", reason));
+  }
+
+  _ref() {
+    clearTimeout(this.idleTimer); // 请求在途：取消空闲回收
+    this.idleTimer = null;
+    const proc = this.proc;
+    if (!proc) return;
+    proc.ref();
+    if (proc.stdin) proc.stdin.ref();
+    if (proc.stdout) proc.stdout.ref();
+  }
+
+  _unref() {
+    const proc = this.proc;
+    if (!proc) return;
+    proc.unref();
+    if (proc.stdin) proc.stdin.unref();
+    if (proc.stdout) proc.stdout.unref();
+    if (proc.stderr) proc.stderr.unref(); // 不 unref 会让宿主进程挂住不退出
+    // 空闲 30s 后自动 close：bridge 对 stdin EOF 不退出，防止孤儿进程累积
+    clearTimeout(this.idleTimer);
+    this.idleTimer = setTimeout(() => this.close(), 30000);
+    if (this.idleTimer.unref) this.idleTimer.unref(); // 计时器不阻塞宿主退出
+  }
+
+  close() {
+    clearTimeout(this.idleTimer);
+    this.idleTimer = null;
+    const proc = this.proc;
+    if (!proc) return;
+    this.proc = null;
+    this.pending = null;
+    // bridge 对 stdin EOF 不退出，必须显式发 exit 行（end 兜底）
+    try {
+      proc.stdin.write("exit\n");
+      proc.stdin.end();
+    } catch {
+      proc.kill();
+    }
+    const timer = setTimeout(() => proc.kill(), 500);
+    proc.once("exit", () => clearTimeout(timer));
+  }
+
+  _request(payload) {
+    return new Promise((resolveRequest, rejectRequest) => {
+      const [request, segments] = this._prepare(payload);
+      const body = segments.length
+        ? `${request}\n${segments.map((segment) => `${segment}\n__END__\n`).join("")}`
+        : `${request}\n`;
+      this.pending = { resolve: resolveRequest, reject: rejectRequest };
+      this._ref(); // 在途请求撑住 event loop，等待响应
+      this.proc.stdin.write(body);
+    });
+  }
+
+  _updateCacheState(taskId) {
+    // cache hit / 首次 miss 都标记：miss 时 data 已传、bridge 已缓存，下次省略
+    if (taskId) this.cacheTasks.add(taskId);
+  }
+
+  _callOneShot(payload) {
     const [request, segments] = this._prepare(payload);
     const input = segments.length
       ? segments.map((segment) => `${segment}\n__END__\n`).join("")
@@ -93,6 +236,7 @@ class Bridge {
       throw new LoomError("E_BRIDGE_FAILED", error.message);
     }
     if (!result.ok) throw new LoomError(result.code || "E_BRIDGE_FAILED");
+    this._updateCacheState(payload.taskId);
     return result;
   }
 }
@@ -287,8 +431,8 @@ export class LoomBox {
       : this.events();
   }
 
-  _apply(ops) {
-    const result = this.bridge.call({
+  async _apply(ops) {
+    const result = await this.bridge.call({
       op: "apply",
       taskId: this.task,
       agentId: this.agent,
@@ -310,64 +454,65 @@ export class LoomBox {
     return result;
   }
 
-  stateHash() {
+  async stateHash() {
     // 轻量只读 op：bridge 命中缓存后 O(1)，避免全量 events/snapshot 序列化
-    return this.bridge.call({
+    const result = await this.bridge.call({
       op: "state_hash",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
-    }).stateHash;
+    });
+    return result.stateHash;
   }
 
-  set(field, value) {
+  async set(field, value) {
     return this._apply([{ op: "set_task", field, value }]);
   }
 
-  fact(subject, predicate, object, source) {
+  async fact(subject, predicate, object, source) {
     const op = { op: "put_fact", subject, predicate, object };
     if (source) op.source = source;
     return this._apply([op]);
   }
 
-  observe(tool, status, summary, outputRef) {
+  async observe(tool, status, summary, outputRef) {
     const op = { op: "add_observation", tool, status, summary };
     if (outputRef) op.outputRef = outputRef;
     return this._apply([op]);
   }
 
-  decide(question, choice, rationale, options = {}) {
+  async decide(question, choice, rationale, options = {}) {
     const op = { op: "add_decision", question, choice, rationale };
     if (options.supersedes) op.supersedes = options.supersedes;
     if (options.dependsOn) op.dependsOn = options.dependsOn;
     return this._apply([op]);
   }
 
-  artifact(name, uri, contentHash) {
+  async artifact(name, uri, contentHash) {
     return this._apply([{ op: "add_artifact", name, uri, contentHash }]);
   }
 
-  retractFact(subject, predicate) {
+  async retractFact(subject, predicate) {
     return this._apply([{ op: "retract_fact", subject, predicate }]);
   }
 
-  retractObservation(observationId) {
+  async retractObservation(observationId) {
     return this._apply([{ op: "retract_observation", observationId }]);
   }
 
-  retractArtifact(artifactId) {
+  async retractArtifact(artifactId) {
     return this._apply([{ op: "retract_artifact", artifactId }]);
   }
 
-  retractDecision(decisionId) {
+  async retractDecision(decisionId) {
     return this._apply([{ op: "retract_decision", decisionId }]);
   }
 
-  clearField(field) {
+  async clearField(field) {
     return this._apply([{ op: "clear_task_field", field }]);
   }
 
-  policy(key, value, options = {}) {
+  async policy(key, value, options = {}) {
     return this._apply([
       {
         op: "set_policy",
@@ -379,21 +524,21 @@ export class LoomBox {
     ]);
   }
 
-  permission(agent, access) {
+  async permission(agent, access) {
     return this._apply([{ op: "set_permission", agent, access }]);
   }
 
-  sensitive(field, sensitive = true) {
+  async sensitive(field, sensitive = true) {
     return this._apply([{ op: "set_sensitive", field, sensitive: !!sensitive }]);
   }
 
-  visibility(field, agent, visible = true) {
+  async visibility(field, agent, visible = true) {
     return this._apply([
       { op: "set_field_visibility", field, agent, visible: !!visible },
     ]);
   }
 
-  context(options = {}) {
+  async context(options = {}) {
     const payload = {
       op: "context",
       taskId: this.task,
@@ -403,69 +548,76 @@ export class LoomBox {
     if (options.view) payload.view = options.view;
     if (options.asOf) payload.asOf = options.asOf;
     if (options.sort) payload.sort = options.sort;
-    return this.bridge.call(payload).context;
+    const result = await this.bridge.call(payload);
+    return result.context;
   }
 
-  why(field) {
-    return this.bridge.call({
+  async why(field) {
+    const result = await this.bridge.call({
       op: "why",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
       field,
-    }).why;
+    });
+    return result.why;
   }
 
-  next(options = {}) {
-    return this.bridge.call({
+  async next(options = {}) {
+    const result = await this.bridge.call({
       op: "next",
       taskId: this.task,
       agentId: options.agent || this.agent,
       data: this._data(),
-    }).actions;
+    });
+    return result.actions;
   }
 
-  health() {
-    return this.bridge.call({
+  async health() {
+    const result = await this.bridge.call({
       op: "health",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
-    }).health;
+    });
+    return result.health;
   }
 
   check() {
     return this.health();
   }
 
-  timeline() {
-    return this.bridge.call({
+  async timeline() {
+    const result = await this.bridge.call({
       op: "timeline",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
-    }).timeline;
+    });
+    return result.timeline;
   }
 
-  causal() {
-    return this.bridge.call({
+  async causal() {
+    const result = await this.bridge.call({
       op: "causal",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
-    }).edges;
+    });
+    return result.edges;
   }
 
-  audit() {
-    return this.bridge.call({
+  async audit() {
+    const result = await this.bridge.call({
       op: "audit",
       taskId: this.task,
       agentId: this.agent,
       data: this._data(),
-    }).audit;
+    });
+    return result.audit;
   }
 
-  snapshot(clock) {
+  async snapshot(clock) {
     const payload = {
       op: "snapshot",
       taskId: this.task,
@@ -474,7 +626,7 @@ export class LoomBox {
       reload: true,
     };
     if (clock !== undefined && clock !== null) payload.clock = clock;
-    const result = this.bridge.call(payload);
+    const result = await this.bridge.call(payload);
     const cpClock = Number(result.clock);
     this.store.writeCheckpoint(
       this.task,
@@ -492,7 +644,7 @@ export class LoomBox {
     };
   }
 
-  restoreFromCheckpoint() {
+  async restoreFromCheckpoint() {
     if (!this.store.hasCheckpoint(this.task)) {
       throw new LoomError("E_NO_CHECKPOINT", this.task);
     }
@@ -501,7 +653,7 @@ export class LoomBox {
       "utf8",
     );
     const delta = this.store.deltaEvents(this.task);
-    const result = this.bridge.call({
+    const result = await this.bridge.call({
       op: "restore_checkpoint",
       taskId: this.task,
       agentId: this.agent,
@@ -519,8 +671,8 @@ export class LoomBox {
     };
   }
 
-  merge(other) {
-    const result = this.bridge.call({
+  async merge(other) {
+    const result = await this.bridge.call({
       op: "merge",
       taskId: this.task,
       agentId: this.agent,
@@ -533,14 +685,14 @@ export class LoomBox {
     return result;
   }
 
-  fork(newTaskId) {
+  async fork(newTaskId) {
     if (!newTaskId || newTaskId === this.task) {
       throw new LoomError(
         "E_INVALID_ARGUMENT",
         `newTaskId must differ from ${this.task}`,
       );
     }
-    const result = this.bridge.call({
+    const result = await this.bridge.call({
       op: "fork",
       taskId: this.task,
       agentId: this.agent,
