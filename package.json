@@ -1,0 +1,11 @@
+{
+  "name": "loomdb",
+  "private": true,
+  "description": "LoomDB JS-side test dependencies only (SDK itself has no runtime deps)",
+  "scripts": {
+    "test": "sh scripts/run_js_test.sh"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.2.2"
+  }
+}

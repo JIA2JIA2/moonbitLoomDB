@@ -26,3 +26,5 @@ dist/
 .codeartsdoer/
 .security/
 .loombox*/
+node_modules/
+__pycache__/
