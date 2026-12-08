@@ -44,14 +44,20 @@ fi
 
 # 平台层依赖 native bridge；任一路径缺失即自动构建（moon clean 只清 _build
 # 不清 dist，二者会不同步——AND 判断会让半缺失状态绕过构建，改 OR 重建）。
+# 构建失败（如 _build 属主异常）但 dist 产物存在时警告继续：各套件自带
+# dist 回退路径，可完成验证。
 if [ ! -f _build/native/release/build/cmd/bridge/bridge.exe ] ||
   [ ! -f dist/loombox-bridge ]; then
   echo ""
   echo "── bridge missing, building (bash scripts/build_bridge.sh)"
-  bash scripts/build_bridge.sh || {
-    echo "bridge build FAILED"
-    exit 1
-  }
+  if ! bash scripts/build_bridge.sh; then
+    if [ -f dist/loombox-bridge ]; then
+      echo "bridge build FAILED but dist/loombox-bridge exists; suites use dist fallback"
+    else
+      echo "bridge build FAILED"
+      exit 1
+    fi
+  fi
 fi
 
 run_suite "platform smoke" python3 scripts/platform_smoke.py

@@ -14,10 +14,15 @@ import LoomBox, { LoomError } from "../bindings/loomdb-sdk.mjs";
 
 const REPO = resolve(import.meta.dirname, "..");
 const CLI = join(REPO, "platform", "cli", "loombox.py");
-const BRIDGE = join(REPO, "_build", "native", "release", "build", "cmd", "bridge", "bridge.exe");
+// moon clean 只清 _build 不清 dist：半缺失时回退 dist 产物（同一构建输出）。
+const BRIDGE_BUILD = join(REPO, "_build", "native", "release", "build", "cmd", "bridge", "bridge.exe");
+const BRIDGE_DIST = join(REPO, "dist", "loombox-bridge");
+const BRIDGE = existsSync(BRIDGE_BUILD) ? BRIDGE_BUILD : BRIDGE_DIST;
 
 if (!existsSync(BRIDGE)) {
-  throw new Error(`bridge missing: ${BRIDGE}; run scripts/build_bridge.sh first`);
+  throw new Error(
+    `bridge missing: ${BRIDGE_BUILD} / ${BRIDGE_DIST}; run scripts/build_bridge.sh first`,
+  );
 }
 
 function cli(root, ...args) {

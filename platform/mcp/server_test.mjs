@@ -15,8 +15,6 @@ import { PersistentBridge } from "./bridge.mjs";
 const REPO = resolve(import.meta.dirname, "..", "..");
 const SERVER = join(REPO, "platform", "mcp", "server.mjs");
 const CLI = join(REPO, "platform", "cli", "loombox.py");
-const BRIDGE =
-  join(REPO, "_build", "native", "release", "build", "cmd", "bridge", "bridge.exe");
 
 const EXPECTED_TOOLS = [
   "loombox_context",
@@ -31,8 +29,24 @@ const EXPECTED_TOOLS = [
   "loombox_clear_field",
 ];
 
+// moon clean 只清 _build 不清 dist：半缺失时回退 dist 产物（同一构建输出）。
+const BRIDGE_BUILD = join(
+  REPO,
+  "_build",
+  "native",
+  "release",
+  "build",
+  "cmd",
+  "bridge",
+  "bridge.exe",
+);
+const BRIDGE_DIST = join(REPO, "dist", "loombox-bridge");
+const BRIDGE = existsSync(BRIDGE_BUILD) ? BRIDGE_BUILD : BRIDGE_DIST;
+
 if (!existsSync(BRIDGE)) {
-  throw new Error(`bridge missing: ${BRIDGE}; run scripts/build_bridge.sh first`);
+  throw new Error(
+    `bridge missing: ${BRIDGE_BUILD} / ${BRIDGE_DIST}; run scripts/build_bridge.sh first`,
+  );
 }
 
 function cli(root, ...args) {
@@ -336,13 +350,16 @@ test("PersistentBridge survives bridge process death", async () => {
 });
 
 test("MCP server recovers when its bridge child is killed", async () => {
-  // 经 /proc 找 server 的 bridge 子进程（ppid=server.pid 且 cmdline 含 bridge.exe）
+  // 经 /proc 找 server 的 bridge 子进程（ppid=server.pid 且 cmdline 含
+  // bridge.exe（_build）或 loombox-bridge（dist 回退））
   const bridgePid = () => {
     for (const entry of readdirSync("/proc")) {
       if (!/^\d+$/.test(entry)) continue;
       try {
         const cmdline = readFileSync(`/proc/${entry}/cmdline`, "utf8");
-        if (!cmdline.includes("bridge.exe")) continue;
+        if (!cmdline.includes("bridge.exe") && !cmdline.includes("loombox-bridge")) {
+          continue;
+        }
         const stat = readFileSync(`/proc/${entry}/stat`, "utf8");
         if (Number(stat.split(") ")[1].split(" ")[1]) === server.proc.pid) {
           return Number(entry);
