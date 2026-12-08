@@ -14,12 +14,14 @@ curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 
 # 编译 & 跑测试
 git clone <repo-url> moonbitLoomDB && cd moonbitLoomDB
-moon test -p loomdb           # 281 单元测试全过
+moon test -p loomdb           # 338 单元测试全过
 bash scripts/build_wasm.sh    # → dist/loomdb.wasm
 bash scripts/build_bridge.sh  # → dist/loombox-bridge
 python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
 python3 scripts/multi_agent_demo.py  # 3 场景 23 断言（跨 taskId merge + fork 幂等）
 python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
+sh scripts/run_mcp_test.sh  # MCP 协议级回归（18 用例 · 真实 bridge 后端）
+sh scripts/run_js_test.sh   # JS 侧运行时回归（25 用例 · wasm ABI + SDK + IndexedDB）
 python3 scripts/benchmark.py       # 性能 benchmark（200 facts · 12-57× 提升）
 bash scripts/loombridge.sh start  # 后台 daemon 化 bridge（可选，Python SDK 已内置 persistent）
 
@@ -31,6 +33,13 @@ python3 platform/cli/loombox.py context issue-42      # 取上下文包
 python3 platform/cli/loombox.py why     issue-42 repo # 问来由
 python3 platform/cli/loombox.py next    issue-42      # 看下一步动作
 python3 platform/cli/loombox.py check   issue-42      # CI 检查（有矛盾则退出码非零）
+# 批处理：一个进程顺序执行多条子命令（复用常驻 bridge，摊薄 spawn 成本）
+cat > /tmp/cmds.txt <<'EOF'
+set issue-42 status in_progress
+fact issue-42 repo buildTool pnpm --source tool:scanner
+--json context issue-42
+EOF
+python3 platform/cli/loombox.py batch /tmp/cmds.txt
 ```
 
 ---
@@ -109,11 +118,17 @@ box.merge(other)              # 自动传 otherTaskId，跨 taskId 时 rewrite t
 | `decide <task> <q> <choice> <rationale>` | 记决策 |
 | `artifact <task> <name> <uri> <hash>` | 记产物 |
 | `set/policy/permission` | 任务字段 / 策略 / 权限 |
+| `retract-fact/-observation/-artifact/-decision <task>` | 撤回对应记忆 |
+| `clear-field <task> <field>` | 清空任务字段 |
 | `events <task>` | 原始事件 JSONL |
 | `context/why/next` | 取上下文 / 问来由 / 看下一步 |
 | `timeline/causal/audit` | 时间线 / 因果图 / 审计导出 |
 | `check <task>` | 矛盾检测（退出码非零 = 有问题） |
 | `merge <taskA> <taskB>` | 合并两盒（同 taskId CRDT 收敛 / 跨 taskId 自动 rewrite task kind 归 taskA） |
+| `fork <task> <new_task>` | fork 新盒（事件 task kind 自动 rewrite） |
+| `snapshot <task>` | 增量 checkpoint（checkpoint.json + delta） |
+| `batch <file>` | 批处理：一个进程顺序执行多条子命令（`-` 读 stdin，`--keep-going` 跑全部行，`--json` 逐行结果） |
+| `path <task>` | 输出 events.jsonl 路径 |
 
 ### MCP Server
 
@@ -126,8 +141,12 @@ Agent 通过 MCP 协议调用 LoomDB：
 | `loombox_why` | 问来由 → 源头事件依赖链 |
 | `loombox_check` | 盒子健康检查 |
 | `loombox_list` | 列出所有盒子 |
+| `loombox_retract_fact/-observation/-artifact/-decision` | 撤回对应记忆 |
+| `loombox_clear_field` | 清空任务字段 |
 
 启动：`node platform/mcp/server.mjs`（MCP 客户端配置 `command: node, args: ["./platform/mcp/server.mjs"]`）。
+
+Server 直连**常驻 bridge**（与 Python SDK 同款协议：BoxCache 缓存 + stdin 段传输 + 外部写感知），工具调用中位数 **70.26ms → 0.66ms（107×）**；bridge 子进程崩溃自动恢复；回归 `sh scripts/run_mcp_test.sh`（18 用例）。
 
 ---
 
@@ -170,6 +189,8 @@ health()                16ms       0.28ms        57×
 state_hash()            20ms       1.53ms        13×
 causal()                17ms       0.22ms        77×
 merge(200+200)          28ms       10.9ms        2.6×
+MCP tools/call          70.26ms    0.66ms        107×   ← server 直连常驻 bridge（0.2.0）
+CLI batch ×20           1319ms     74ms          17.9×  ← batch 子命令一次进程（0.2.0）
 ```
 
 ```bash

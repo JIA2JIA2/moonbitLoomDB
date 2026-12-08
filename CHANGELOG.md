@@ -1,0 +1,44 @@
+# Changelog
+
+本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循语义化版本（SemVer）。
+
+## [0.2.0] - 2026-12-08
+
+### Added
+
+- **协议 v2**：`apply` 增量响应 `appendedEvents`（能力探测双向兼容，旧 bridge 回退全量），根治写路径全量覆盖写盘的 O(N²)（6006b11）
+- **轻量 `state_hash` op**：bridge 命中缓存后 O(1)，求哈希不再导出整份 events/snapshot（238028a）
+- **CLI `batch` 子命令**：一个进程内顺序执行多条子命令，复用同一常驻 bridge；20 条写操作 1319ms → 74ms（17.9×），与逐条执行 stateHash 等价（1c375cb）
+- **JS SDK 接入协议 v2 + stdin 段传输**：`data`/`otherData` 不再嵌 argv（解除 data 侧 E2BIG），`apply` 增量追加写盘，旧协议自动降级全量覆盖（b1f077f）；`stateHash()` 改走轻量 `state_hash` op（4caf4fc）
+- **MCP Server 直连常驻 bridge**：工具调用中位数 70.26ms → 0.66ms（107×），含 BoxCache、外部写感知（磁盘指纹）、崩溃自动恢复；落盘职责对照 Python SDK 语义（0ed9c6e）
+- **测试体系**：MCP 协议级回归 18 用例——握手/工具枚举/全流程读写/错误路径/崩溃恢复（2aac5f4）；JS 侧运行时回归 25 用例——wasm ABI（`dist/loomdb.wasm` selftest）、JS SDK（含与 Python CLI 的 stateHash 跨实现等价性）、IndexedDB 存储层（fake-indexeddb）（2fbd9f3）；平台层五套验证链（smoke / multi_agent / two_agent / MCP / JS）
+
+### Fixed
+
+- `escape_field` / `json_escape` 无转义快速路径，fact 事件快路径前缀与 `valid_event` 校验修正（0781623、1d7983e、434fe08、e2734af）
+- `apply`/`merge` 省略 snapshot 时同时排除 template，避免恢复丢 template（4832653）
+- JS SDK `saveSnapshot` 无快照时删除陈旧 `box.snapshot`，对齐 Python `save_snapshot(None)` 语义，防止 `_data()` 误用过期快照（ad5a234）
+- `why` 从目标字段构建因果子图，不再罗列全部决策与观测（addebdc）
+
+### Performance
+
+- 导出 / 渲染 / JSONL 字符串批量拼接，消除 O(n²)（3c69b0b、232c4cb、aaca334）
+- 碰撞消解与动作查询改 origin/display 辅助索引（198ed0a、b407825）
+- bridge 缓存命中省略请求 data 传输（1eaf578）；`otherData` 改走独立 stdin 段（e46f18d）；merge 无 compact 基座省略 snapshot 响应（ed47f96）；merge other 侧 lazy import 与 `split_tokens` 省中间数组（11d9b05）；rebuild 写回有序事件（ab249e9）；rebuild 惰性计算 state_hash（2a53e87）
+
+### Changed
+
+- **merge 无 compact 基座时省略 snapshot 响应**：破坏性响应契约，bridge 与 SDK 须同版本；有 base（compact 后）仍照常返回（ed47f96、91cdc07）
+
+### Reverted
+
+- 事件 JSONL fact 无转义快路径整体回退：真实 verbose 格式收益仅 ~6-9%，易错解析器性价比不足（0781623 → e39cf0b）
+
+## [0.1.0] - 2026-11-30
+
+### Added
+
+- 事件溯源多 Agent 记忆内核（MoonBit）：五类记忆（事实 / 状态 / 决策 / 观测 / 产物）、Lamport 时钟、CRDT 三路合并、确定性 `stateHash = sha256(replay(events))`
+- 一份源码编译 Native / Wasm / Wasm-GC / JS 四端；native bridge（JSON 行协议 + BoxCache）
+- Python SDK（常驻 bridge + 事件缓存 + 快照优先加载）、CLI（loombox.py）、MCP Server、JS SDK + IndexedDB 存储适配层
+- 完整快照 / 增量 checkpoint、字段级脱敏、agent 权限、完整性校验与期望哈希验证
