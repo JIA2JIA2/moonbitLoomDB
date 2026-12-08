@@ -705,6 +705,7 @@ pub fn encrypt_container_text(
   nonce_hex : String,
   aad : String,
   plaintext : String,
+  clock : Int32,
 ) -> Result[String, LoomError] {
   match parse_key_nonce(key_hex, nonce_hex) {
     Some((key, nonce)) => {
@@ -720,7 +721,11 @@ pub fn encrypt_container_text(
         ENC_ALGO +
         "\",\"nonce\":\"" +
         nonce_hex +
-        "\"}"
+        // P0-c：容器头 JSON 明文携带 clock，SDK 断电一致性检测可 O(头)
+        // 读取，无需解密整个快照（密文 payload 不含 clock 字段）。
+        "\",\"clock\":" +
+        clock.to_string() +
+        "}"
       Ok(header + "\n" + base64_encode(encrypted))
     }
     None => Err(CryptoFailed)

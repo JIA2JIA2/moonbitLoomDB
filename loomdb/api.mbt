@@ -586,6 +586,9 @@ pub fn Box::export_text(self : Box) -> String {
     Some(name) => parts.push("template|" + escape_field(name) + "\n")
     None => ()
   }
+  // P0-c 快照时钟头：SDK 断电一致性检测用（events.jsonl 尾行 clock 与此
+  // 对比，落后则回退 events 直载）。import 对旧快照（无此行）兼容。
+  parts.push("clock|" + self.clock.to_string() + "\n")
   parts.push(self.export_base_text())
   for event in ordered {
     parts.push("event|" + encode_event(event) + "\n")
@@ -641,6 +644,23 @@ pub fn import_box(
       start = start + 1
     }
   }
+  // P0-c 快照时钟头（可选行，旧快照无此行）：仅校验与事件 max_clock 一致
+  // 性时使用；当前解析容忍缺失，不做硬校验（base/compact 的 clock 语义
+  // 另行处理）。
+  let mut snapshot_clock : Int32 = 0
+  if start < lines.length() {
+    let candidate = split_tokens(lines[start].to_owned())
+    if candidate.length() == 2 && candidate[0] == "clock" {
+      match parse_int(candidate[1]) {
+        Some(value) => {
+          snapshot_clock = value
+          start = start + 1
+        }
+        None => ()
+      }
+    }
+  }
+  ignore(snapshot_clock)
   let events : Array[Event] = []
   let mut max_clock = 0
   let mut base_state : BoxBase? = None

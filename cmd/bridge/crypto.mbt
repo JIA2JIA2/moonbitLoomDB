@@ -93,6 +93,7 @@ fn crypto_op(
         field_string(input, "nonce"),
         field_string(input, "aad"),
         field_string(input, "data"),
+        field_int(input, "clock"),
       ) {
       Ok(cipher) => Ok(ok_response(false, [("cipher", jstr(cipher))]))
       Err(error) => Err(error)

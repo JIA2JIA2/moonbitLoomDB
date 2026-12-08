@@ -113,3 +113,32 @@ test "apply_events_incremental reversed input also maintains fast-path fields" {
   assert_eq(inc.state_hash(), merged.state_hash())
 }
 
+
+///|
+test "LOOMDB1 clock header roundtrip and legacy snapshot compatibility" {
+  // P0-c：export_text 带 clock| 头；import 兼容旧快照（无 clock 行）
+  let box = unwrap_box(create_box("clock-hdr", agent_id="agent:planner"))
+  unwrap_event(box.put_fact("s1", "p1", "v1"))
+  unwrap_event(box.put_fact("s2", "p2", "v2"))
+  let text = box.snapshot()
+  let lines : Array[String] = []
+  for sv in text.split("\n") {
+    lines.push(sv.to_owned())
+  }
+  assert_eq(lines[0], "LOOMDB1")
+  assert_eq(lines[1], "task|clock-hdr")
+  assert_eq(lines[2], "clock|2")
+  // 含 clock 头的快照往返
+  let restored = unwrap_box(import_box(text, "agent:planner"))
+  assert_eq(restored.state_hash(), box.state_hash())
+  // 旧快照（无 clock 行）兼容：手工移除 clock 行后仍可导入
+  let legacy_lines : Array[String] = []
+  for line in lines {
+    if line != "clock|2" {
+      legacy_lines.push(line)
+    }
+  }
+  let legacy = legacy_lines.join("\n")
+  let restored_legacy = unwrap_box(import_box(legacy, "agent:planner"))
+  assert_eq(restored_legacy.state_hash(), box.state_hash())
+}

@@ -52,7 +52,6 @@ test "sorted_events merge path equals reference sort across shapes" {
       let _ = i
       events.push(make_probe_event(i + 1, "agent:a", i + 1))
     }
-    let used_clocks : Map[Int32, Int32] = Map([])
     for j in 0..<m {
       // 伪随机 clock（可能与主体重叠制造同 clock 不同 author 并列）
       let (next_seed, raw) = lcg(seed)
