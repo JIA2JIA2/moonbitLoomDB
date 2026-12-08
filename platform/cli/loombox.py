@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import shlex
 import sys
 from pathlib import Path
 
@@ -186,6 +189,84 @@ def command_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def command_batch(args: argparse.Namespace) -> int:
+    """批处理：一个进程内顺序执行多条子命令，复用同一常驻 bridge。
+
+    输入为脚本文件（'-' 表示 stdin）：每行一条子命令，空行与 '#' 注释跳过。
+    行内可带子命令自身参数（全局 flag 须置于子命令前，如 `--json why t f`）。
+    默认 fail-fast（首条失败即停）；--keep-going 执行全部行并返回非零若有失败。
+    --json 时每条命令输出一行紧凑 JSON 结果，文本输出并入 output 字段。
+    """
+    if args.file == "-":
+        text = sys.stdin.read()
+    else:
+        text = Path(args.file).read_text(encoding="utf-8")
+
+    statements: list[tuple[int, str]] = []
+    for lineno, raw in enumerate(text.splitlines(), 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        statements.append((lineno, line))
+    if not statements:
+        parser_error("batch input is empty")
+
+    parser = build_parser()
+    default_root_str = str(default_root())
+    failures = 0
+    for index, (lineno, line) in enumerate(statements):
+        result: dict[str, object]
+        try:
+            out = io.StringIO()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                line_args = parser.parse_args(shlex.split(line))
+                # 行内未显式指定 root 时继承 batch 全局值；bridge 复用常驻实例
+                if line_args.root == default_root_str:
+                    line_args.root = args.root
+                line_args.bridge = args.bridge
+                line_args.json = line_args.json or args.json
+                ret = int(line_args.func(line_args))
+            if ret != 0:
+                raise LoomError(
+                    "E_COMMAND_FAILED",
+                    f"exit {ret}: {err.getvalue().strip() or out.getvalue().strip()}",
+                )
+            result = {"index": index, "line": lineno, "ok": True}
+            if args.json:
+                result["output"] = out.getvalue()
+            else:
+                sys.stdout.write(out.getvalue())
+        except SystemExit:
+            # argparse 语法错误（usage 已被重定向捕获；此处精简为一行）
+            failures += 1
+            result = {
+                "index": index,
+                "line": lineno,
+                "ok": False,
+                "code": "E_INVALID_ARGUMENT",
+                "message": f"invalid command: {line}",
+            }
+            if not args.json:
+                print(f"loombox batch: line {lineno}: {result['message']}", file=sys.stderr)
+        except LoomError as error:
+            failures += 1
+            result = {
+                "index": index,
+                "line": lineno,
+                "ok": False,
+                "code": error.code,
+                "message": error.message,
+            }
+            if not args.json:
+                print(f"loombox batch: line {lineno}: {error}", file=sys.stderr)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, separators=(",", ":")))
+        if failures and not args.keep_going:
+            return 1
+    return 1 if failures else 0
+
+
 def parser_error(message: str) -> None:
     print(f"loombox: {message}", file=sys.stderr)
     raise SystemExit(2)
@@ -301,6 +382,13 @@ def build_parser() -> argparse.ArgumentParser:
     path = sub.add_parser("path")
     path.add_argument("task")
     path.set_defaults(func=command_path)
+
+    batch = sub.add_parser("batch", help="run multiple subcommands in one process")
+    batch.add_argument("file", help="script file with one subcommand per line ('-' for stdin)")
+    batch.add_argument(
+        "--keep-going", action="store_true", help="run all lines even after a failure"
+    )
+    batch.set_defaults(func=command_batch)
     return parser
 
 
