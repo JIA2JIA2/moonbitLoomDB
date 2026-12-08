@@ -134,6 +134,13 @@ class MinimalAgent:
                     action.payload["status"],
                     action.payload["summary"],
                 )
+            case "retract":
+                obs_id = find_observation_id(
+                    box.events(), action.payload["tool"], action.payload["status"]
+                )
+                check(obs_id is not None,
+                      f"retract: 未找到观测 {action.payload}")
+                box.retract_observation(obs_id)
             case "decide":
                 box.decide(
                     action.payload["question"],
@@ -176,9 +183,12 @@ def executor_plan() -> list[AgentAction]:
         AgentAction("observe", {"tool": "ci", "status": "fail",
                                 "summary": "Exit code 127: npm not found"},
                     "observe ci failure"),
-        AgentAction("observe", {"tool": "install", "status": "pass",
-                                "summary": "npm install ok after PATH fix"},
-                    "observe install pass"),
+        # 修复 PATH 后同工具复测通过：失败视为已解决（保留追溯），随后的
+        # 显式 done 生效（v1.4 验收「无关成功不能将任务判为完成」的配套
+        # 完成路径）。跨工具的成功不计入解决。
+        AgentAction("observe", {"tool": "ci", "status": "pass",
+                                "summary": "npm ci ok after PATH fix"},
+                    "observe ci pass after PATH fix"),
         AgentAction("artifact", {"name": ".npmrc", "uri": ".npmrc",
                                  "content_hash": "sha256:9f3a"},
                     "add artifact: .npmrc"),
@@ -218,6 +228,21 @@ def find_fact(facts: list[dict[str, Any]], subj: str, pred: str) -> str | None:
         if fact.get("subject") == subj and fact.get("predicate") == pred:
             return fact.get("object")
     return None
+
+
+def find_observation_id(events_jsonl: str, tool: str, status: str) -> str | None:
+    """从事件 JSONL 中找到匹配 tool/status 的观测 ID（取最后一条）。"""
+    found: str | None = None
+    for line in events_jsonl.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        event = json.loads(line)
+        if (event.get("kind") == "observation"
+                and event.get("tool") == tool
+                and event.get("status") == status):
+            found = event.get("observationId")
+    return found
 
 
 # ============================================================================

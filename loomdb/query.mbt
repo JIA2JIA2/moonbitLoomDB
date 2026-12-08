@@ -13,9 +13,20 @@ fn Box::field_state(
 ///|
 fn Box::status_of(self : Box, task_id : String) -> String {
   match self.field_state(task_id, "status") {
-    Some(state) => state.value
+    Some(state) =>
+      // 完成保护（v1.4 验收「无关成功不能将任务判为完成」）：存在未解决
+      // 失败观测时，显式 done 不能把任务判为完成，回落 blocked 供
+      // blockers()/next() 继续驱动修复。失败经 retract_observation 撤回
+      // 或同 author 同 tool 复测成功（事件日志仍可追溯）后，done 恢复
+      // 生效。规则对称且确定性：单盒与合并语义一致，同事件集重放结果
+      // 不变。
+      if state.value == "done" && self.has_unresolved_failure(task_id) {
+        "blocked"
+      } else {
+        state.value
+      }
     None =>
-      if self.has_failed_observation(task_id) {
+      if self.has_unresolved_failure(task_id) {
         "blocked"
       } else {
         "open"
@@ -24,17 +35,63 @@ fn Box::status_of(self : Box, task_id : String) -> String {
 }
 
 ///|
-fn Box::has_failed_observation(self : Box, task_id : String) -> Bool {
+/// 未解决失败观测：存在失败观测，且未被 retract 撤回、也未被同 author
+/// 同 tool 的后继成功观测复测解决。解决判定只认「同一作者、同一工具、
+/// 事件时钟更大」的复测（修复后回写成功观测的自然闭环）；跨 author 的
+/// 成功观测不计入解决——保证无关成功不会遮掉失败（v1.4 验收 4），
+/// 保守偏 blocked。存储键形态为 event.id（author#clock）、消解键
+/// （author#o{clock}）或旧数据（o{clock}），时钟取末段数字。
+fn Box::has_unresolved_failure(self : Box, task_id : String) -> Bool {
   for id in self.observation_ids {
     match self.observations.get(id) {
       Some(observation) =>
         if observation.task_id == task_id && failed_status(observation.status) {
-          return true
+          let fail_clock = observation_key_clock(id)
+          let fail_author = storage_key_author(id)
+          let mut resolved = false
+          for other in self.observation_ids {
+            match self.observations.get(other) {
+              Some(check) =>
+                if check.task_id == task_id &&
+                  check.tool == observation.tool &&
+                  !failed_status(check.status) &&
+                  storage_key_author(other) == fail_author &&
+                  observation_key_clock(other) > fail_clock {
+                  resolved = true
+                }
+              None => ()
+            }
+          }
+          if !resolved {
+            return true
+          }
         }
       None => ()
     }
   }
   false
+}
+
+///|
+/// 观测存储键的事件时钟：末段为 "{clock}"（event.id）或 "o{clock}"
+/// （消解 fallback / 旧逻辑编号）。
+fn observation_key_clock(key : String) -> Int32 {
+  let parts = Array::from_iter(key.split("#"))
+  let last = parts.length() - 1
+  if last >= 0 {
+    let segment = parts[last].to_owned()
+    match parse_int(segment) {
+      Some(value) => return value
+      None =>
+        if segment.has_prefix("o") {
+          match parse_int(segment[1:].to_owned()) {
+            Some(value) => return value
+            None => ()
+          }
+        }
+    }
+  }
+  0
 }
 
 ///|

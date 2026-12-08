@@ -190,7 +190,11 @@ test "scene2 acceptance: full loop merge then blockers then fix write-back then 
   }
   // done 动作不在 next() 的待办输出里（next 过滤 done）。
   assert_false(reopened_fix_done)
-  assert_eq(expect(reopened.blockers("issue-exec")).length(), 1)
+  // 完成保护 + 复测解决：complete_action 已回写同工具（pytest）成功观测，
+  // 失败视为已解决 → 阻塞解除（未显式置状态时回落 open）；失败观测本身
+  // 仍留存于观测视图与事件日志中可追溯（上方 reopened_fail 已断言）。
+  assert_eq(expect(reopened.blockers("issue-exec")).length(), 0)
+  assert_eq(reopened_ctx.status, "open")
 
   // 快照路径：保存 → 重新打开。
   let store = @loomdb.new_store()
@@ -282,27 +286,36 @@ test "scene2 acceptance: explicit done at same lamport keeps blocked state" {
 }
 
 ///|
-/// 行为固化（边界）：成功方显式 done 且 Lamport 更高时，任务状态字段按
-/// LWW 裁决为 done——这是 v1.3 表格「Lamport 定先后」的既有协作语义
-/// （显式生命周期写入可 reopen/complete 任务，blockers_test:32 已固化
-/// 显式 open 清除阻塞）。但失败观测的事件与上下文证据仍完整保留，
-/// 不会从日志中消失。
-test "scene2 acceptance: explicit done with higher lamport wins status but keeps failure evidence" {
+/// 完成保护（v1.4 验收「无关成功不能将任务判为完成」）：成功方显式
+/// set_task(status=done) 且 Lamport 更高时，只要失败观测未解决，任务仍
+/// 判为 blocked、blockers() 可查；失败经 retract_observation 撤回（事件
+/// 仍可追溯）后 done 恢复生效。单盒与合并语义一致，重放稳定。
+test "scene2 acceptance: unresolved failure keeps task blocked despite explicit done" {
   let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))
   let executor = expect(base.fork("issue-exec", agent_id="agent:executor"))
   let planner = expect(base.fork("issue-plan", agent_id="agent:planner"))
-  let _ = expect(executor.add_observation("pytest", "fail", "64/64 ok"))
+  let failed = expect(executor.add_observation("pytest", "fail", "64/64 ok"))
+  let failed_id = match failed.kind {
+    ObservationAdded(id, _, _, _, _, _) => id
+    _ => abort("expected observation event")
+  }
   let _ = expect(executor.set_task("issue-exec", "status", "blocked"))
   let _ = expect(planner.add_observation("lint", "pass", "lint clean"))
   let _ = expect(planner.set_task("issue-plan", "status", "done"))
-  // planner 侧多一次状态写入，使 done 事件的 Lamport 严格高于 blocked。
+  // planner 侧多两次状态写入，使 done 事件的 Lamport 严格高于 blocked。
   let _ = expect(planner.set_task("issue-plan", "priority", "P0"))
   let _ = expect(planner.set_task("issue-plan", "status", "done"))
   let merged = expect(@loomdb.merge_to_box(executor, planner))
+  // 未解决失败存在：更高 Lamport 的显式 done 不能把任务判为完成。
   let ctx = expect(merged.context("agent:observer", "issue-exec"))
-  // LWW：更高 Lamport 的显式 done 胜出（协作语义，非编号碰撞缺陷）。
-  assert_eq(ctx.status, "done")
-  // 失败观测证据仍完整保留在日志与上下文中，可追溯。
+  assert_eq(ctx.status, "blocked")
+  let blockers = expect(merged.blockers("issue-exec"))
+  assert_eq(blockers.length(), 1)
+  // 消解后的失败观测 ID：executor 的 o1 与 planner 的 o1 同号，合并后
+  // 按 author#o{clock} 消解，blockers 精确指向失败观测的存储实体。
+  assert_eq(blockers[0].observation_id, "agent:executor#o1")
+  assert_eq(blockers[0].summary, "64/64 ok")
+  // 观测证据完整保留。
   assert_eq(ctx.observations.length(), 2)
   let mut fail_traced = false
   for observation in ctx.observations {
@@ -311,10 +324,61 @@ test "scene2 acceptance: explicit done with higher lamport wins status but keeps
     }
   }
   assert_true(fail_traced)
+  // 反向合并对称：相同事件集无论方向，完成保护同样生效。
+  let backward = expect(@loomdb.merge_to_box(planner, executor))
+  let backward_ctx = expect(backward.context("agent:observer", "issue-plan"))
+  assert_eq(backward_ctx.status, "blocked")
+  assert_eq(expect(backward.blockers("issue-plan")).length(), 1)
+  // 失败解决（retract；事件日志仍可追溯）后，显式 done 恢复生效。
+  let _ = expect(merged.retract_observation(failed_id))
+  assert_eq(expect(merged.context("agent:observer", "issue-exec")).status, "done")
+  assert_eq(expect(merged.blockers("issue-exec")).length(), 0)
   let mut fail_event_traced = false
   for event in merged.events() {
     match event.kind {
       ObservationAdded(_, _, "fail", "64/64 ok", _, _) => fail_event_traced = true
+      _ => ()
+    }
+  }
+  assert_true(fail_event_traced)
+}
+
+///|
+/// 单盒完成保护与重放稳定：agent 自己显式 done 但失败观测未解决时仍
+/// blocked；retract 后 done 生效；export/import 重放后结论一致。
+test "scene2 acceptance: explicit done with unresolved failure stays blocked locally" {
+  let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
+  let failed = expect(box.add_observation("pytest", "fail", "3 failed"))
+  let failed_id = match failed.kind {
+    ObservationAdded(id, _, _, _, _, _) => id
+    _ => abort("expected observation event")
+  }
+  let _ = expect(box.set_task("issue-42", "status", "done"))
+  let ctx = expect(box.context("agent:planner", "issue-42"))
+  assert_eq(ctx.status, "blocked")
+  assert_eq(expect(box.blockers("issue-42")).length(), 1)
+  let actions = expect(box.next("agent:planner", "issue-42"))
+  let mut regression_seen = false
+  for action in actions {
+    if action.key == "write-regression-test" {
+      regression_seen = true
+      assert_true(action.reason.contains("3 failed"))
+    }
+  }
+  assert_true(regression_seen)
+  // 重放稳定：规则是纯派生读取，往返后结论一致。
+  let restored = expect(@loomdb.import_box(box.export_text(), "agent:copy"))
+  assert_eq(restored.state_hash(), box.state_hash())
+  assert_eq(expect(restored.context("agent:copy", "issue-42")).status, "blocked")
+  assert_eq(expect(restored.blockers("issue-42")).length(), 1)
+  // 失败解决（retract）后 done 生效，失败事件仍可追溯。
+  let _ = expect(box.retract_observation(failed_id))
+  assert_eq(expect(box.context("agent:planner", "issue-42")).status, "done")
+  assert_eq(expect(box.blockers("issue-42")).length(), 0)
+  let mut fail_event_traced = false
+  for event in box.events() {
+    match event.kind {
+      ObservationAdded(_, _, "fail", "3 failed", _, _) => fail_event_traced = true
       _ => ()
     }
   }
