@@ -61,6 +61,7 @@ if [ ! -f _build/native/release/build/cmd/bridge/bridge.exe ] ||
 fi
 
 run_suite "platform smoke" python3 scripts/platform_smoke.py
+run_suite "encrypt box e2e" python3 scripts/encrypt_box_test.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "two_agent test" python3 scripts/two_agent_test.py
 run_suite "mcp regression" sh scripts/run_mcp_test.sh

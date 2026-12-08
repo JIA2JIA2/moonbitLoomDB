@@ -307,3 +307,117 @@ test("error paths surface LoomError codes", async () => {
     (error) => error instanceof LoomError && error.code === "E_NO_CHECKPOINT",
   );
 });
+
+// ── 存储加密（encryptBox）专项 ──────────────────────────────
+
+test("encrypted box: create with encrypt, transparent read/write, reopen parity", async () => {
+  const encRoot = mkdtempSync(join(tmpdir(), "loomdb-enc-"));
+  const passphrase = "sdk-enc-密钥-测试";
+  try {
+    const encBox = LoomBox.create("enc-issue-1", {
+      root: encRoot,
+      encrypt: true,
+      passphrase,
+    });
+    await encBox.set("goal", "机密目标");
+    await encBox.fact("svc", "status", "ok");
+    const hashBefore = await encBox.stateHash();
+    // 磁盘是密文（行级 ENC1 / 容器 LOOMBOX-ENC1）
+    const rawEvents = readFileSync(encBox.eventsPath, "utf8");
+    assert.ok(rawEvents.startsWith("ENC1:"), "events.jsonl must be encrypted on disk");
+    await encBox.snapshot();
+    // checkpoint.json 总是落盘（v2 协议下小盒 bridge 可能省略 box.snapshot）
+    assert.ok(
+      readFileSync(encBox.store.checkpointPath("enc-issue-1"), "utf8").startsWith(
+        "LOOMBOX-ENC1 ",
+      ),
+      "checkpoint.json must be container-encrypted",
+    );
+    if (existsSync(encBox.store.snapshotPath("enc-issue-1"))) {
+      assert.ok(
+        readFileSync(encBox.store.snapshotPath("enc-issue-1"), "utf8").startsWith(
+          "LOOMBOX-ENC1 ",
+        ),
+        "box.snapshot must be container-encrypted when present",
+      );
+    }
+    // 重开自动解密：stateHash 与明文语义一致
+    const reopened = LoomBox.open("enc-issue-1", { root: encRoot, passphrase });
+    assert.equal(await reopened.stateHash(), hashBefore);
+    assert.equal(
+      reopened.events().split(/\r?\n/).filter((line) => line.trim()).length,
+      2,
+    );
+    // 加密态追加写（O(增量) 路径）后仍可解密读回
+    await reopened.set("goal", "机密目标二");
+    const hashAfter = await reopened.stateHash();
+    const again = LoomBox.open("enc-issue-1", { root: encRoot, passphrase });
+    assert.equal(await again.stateHash(), hashAfter);
+    // 错 key 拒绝（E_CRYPTO_FAILED 而非静默错读）
+    await assert.rejects(
+      () => LoomBox.open("enc-issue-1", { root: encRoot, passphrase: "wrong" }).stateHash(),
+      (error) => error instanceof LoomError && error.code === "E_CRYPTO_FAILED",
+    );
+    // fork 继承加密（新 salt 隔离）
+    const forked = await again.fork("enc-issue-1-fork");
+    assert.ok(
+      readFileSync(forked.eventsPath, "utf8").startsWith("ENC1:"),
+      "fork of an encrypted box must stay encrypted",
+    );
+    assert.notEqual(
+      forked.store.encryptionMeta("enc-issue-1-fork").salt,
+      again.store.encryptionMeta("enc-issue-1").salt,
+    );
+  } finally {
+    rmSync(encRoot, { recursive: true, force: true });
+  }
+});
+
+test("encryptBox/decryptBox in-place conversion preserves stateHash", async () => {
+  const convRoot = mkdtempSync(join(tmpdir(), "loomdb-conv-"));
+  const passphrase = "convert-pass";
+  try {
+    const box = LoomBox.create("conv-issue", { root: convRoot });
+    await box.set("goal", "g1");
+    await box.fact("svc", "status", "ok");
+    const hashPlain = await box.stateHash();
+    // 明文 → 加密
+    const encResult = await box.encryptBox(passphrase);
+    assert.equal(encResult.scheme, "LOOMBOX-ENC1");
+    assert.ok(readFileSync(box.eventsPath, "utf8").startsWith("ENC1:"));
+    const reopened = LoomBox.open("conv-issue", { root: convRoot, passphrase });
+    assert.equal(await reopened.stateHash(), hashPlain);
+    // 加密 → 明文（往返）
+    await reopened.decryptBox();
+    assert.ok(!readFileSync(box.eventsPath, "utf8").startsWith("ENC1:"));
+    const finalBox = LoomBox.open("conv-issue", { root: convRoot });
+    assert.equal(await finalBox.stateHash(), hashPlain);
+    // 已加密盒再 encryptBox 报错；明文盒 decryptBox 报错
+    await finalBox.encryptBox(passphrase);
+    await assert.rejects(
+      () => LoomBox.open("conv-issue", { root: convRoot, passphrase }).encryptBox(passphrase),
+      (error) => error instanceof LoomError && error.code === "E_INVALID_ARGUMENT",
+    );
+    await assert.rejects(
+      () => LoomBox.create("conv-plain", { root: convRoot }).decryptBox(),
+      (error) => error instanceof LoomError && error.code === "E_INVALID_ARGUMENT",
+    );
+  } finally {
+    rmSync(convRoot, { recursive: true, force: true });
+  }
+});
+
+test("encrypted box: no passphrase surfaces E_KEY_REQUIRED", async () => {
+  const noKeyRoot = mkdtempSync(join(tmpdir(), "loomdb-nokey-"));
+  const savedKey = process.env.LOOMBOX_KEY;
+  delete process.env.LOOMBOX_KEY;
+  try {
+    LoomBox.create("nokey-issue", { root: noKeyRoot, encrypt: true });
+    assert.fail("create with encrypt without key must fail");
+  } catch (error) {
+    assert.equal(error.code, "E_KEY_REQUIRED");
+  } finally {
+    if (savedKey !== undefined) process.env.LOOMBOX_KEY = savedKey;
+    rmSync(noKeyRoot, { recursive: true, force: true });
+  }
+});

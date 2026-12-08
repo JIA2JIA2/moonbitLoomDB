@@ -1,11 +1,38 @@
 import { spawn, spawnSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import readline from "node:readline";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, "..");
+
+// ── 存储加密（encryptBox）默认参数：salt 必存 box.json（明文），
+// key 由 passphrase 经 PBKDF2 派生、永不落盘。与 Python SDK 对齐。
+const ENC_SCHEME = "LOOMBOX-ENC1";
+const ENC_ALGO = "chacha20-poly1305";
+const ENC_KDF = "pbkdf2-hmac-sha256";
+const DEFAULT_KDF_ITERATIONS = 100000; // native bridge 实测 100k 约 0.25s（一次性派生）
+
+function defaultPassphrase() {
+  return process.env.LOOMBOX_KEY || null;
+}
+
+function defaultKdfIterations() {
+  const raw = process.env.LOOMBOX_KDF_ITERATIONS;
+  const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_KDF_ITERATIONS;
+}
 
 export class LoomError extends Error {
   constructor(code, message = "") {
@@ -208,8 +235,34 @@ class Bridge {
   }
 
   _updateCacheState(taskId) {
-    // cache hit / 首次 miss 都标记：miss 时 data 已传、bridge 已缓存，下次省略
-    if (taskId) this.cacheTasks.add(taskId);
+    // 仅持久模式可标记缓存：one-shot 每次都是新进程（无 BoxCache），若标记
+    // 会导致后续调用省略 data，bridge 用空盒覆盖真实状态（对齐 Python SDK）。
+    if (!taskId || !this.usePersistent) return;
+    this.cacheTasks.add(taskId);
+  }
+
+  // 同步 one-shot 调用：FileStore 的加密读写挂钩（同步 API）专用，
+  // 不走常驻进程——加密盒的加解密/KDF 频次低且与 bridge 协议无关。
+  callSync(payload) {
+    const proc = spawnSync(this.path, [JSON.stringify(payload)], {
+      encoding: "utf8",
+      maxBuffer: 64 * 1024 * 1024,
+    });
+    if (proc.error) throw new LoomError("E_BRIDGE_FAILED", proc.error.message);
+    const lines = String(proc.stdout || "")
+      .split(/\r?\n/)
+      .filter((line) => line.trim());
+    if (!lines.length) {
+      throw new LoomError("E_BRIDGE_FAILED", "bridge returned no output");
+    }
+    let result;
+    try {
+      result = JSON.parse(lines[lines.length - 1]);
+    } catch (error) {
+      throw new LoomError("E_BRIDGE_FAILED", error.message);
+    }
+    if (!result.ok) throw new LoomError(result.code || "E_BRIDGE_FAILED");
+    return result;
   }
 
   _callOneShot(payload) {
@@ -241,9 +294,105 @@ class Bridge {
   }
 }
 
+class BridgeCrypto {
+  // 加密 passphrase → key 派生（bridge derive_key op），带进程内缓存。
+  // key 派生是纯函数（PBKDF2-HMAC-SHA256），同 (passphrase, salt, iterations)
+  // 恒等——缓存只省 bridge 往返。key 不落盘。
+  constructor(bridge) {
+    this.bridge = bridge;
+    this.keys = new Map();
+  }
+
+  keyFor(passphrase, salt, iterations) {
+    const cacheKey = `${passphrase}\u0000${salt}\u0000${iterations}`;
+    if (!this.keys.has(cacheKey)) {
+      const result = this.bridge.callSync({
+        op: "derive_key",
+        passphrase,
+        salt,
+        iterations: Number(iterations),
+      });
+      this.keys.set(cacheKey, result.key);
+    }
+    return this.keys.get(cacheKey);
+  }
+}
+
 class FileStore {
-  constructor(root = ".loombox") {
+  constructor(root = ".loombox", passphrase = null) {
     this.root = resolve(String(root));
+    this.passphrase = passphrase !== null ? passphrase : defaultPassphrase();
+    this.cryptoBridge = null;
+    this.crypto = null;
+  }
+
+  // ── 加密（encryptBox）内部设施 ──────────────────────────────
+
+  attachCryptoBridge(bridge) {
+    this.cryptoBridge = bridge;
+    this.crypto = null;
+  }
+
+  ensureCrypto() {
+    if (!this.crypto) {
+      this.crypto = new BridgeCrypto(this.cryptoBridge || new Bridge());
+      this.cryptoBridge = this.crypto.bridge;
+    }
+    return this.crypto;
+  }
+
+  encryptionMeta(task) {
+    if (!existsSync(this.metadataPath(task))) return null;
+    try {
+      const meta = JSON.parse(readFileSync(this.metadataPath(task), "utf8"));
+      return meta.encryption || null;
+    } catch {
+      return null;
+    }
+  }
+
+  newEncryptionMeta(iterations) {
+    return {
+      scheme: ENC_SCHEME,
+      algo: ENC_ALGO,
+      kdf: ENC_KDF,
+      salt: randomBytes(16).toString("hex"),
+      iterations: iterations || defaultKdfIterations(),
+    };
+  }
+
+  requireKey(task, encMeta) {
+    if (!this.passphrase) {
+      throw new LoomError(
+        "E_KEY_REQUIRED",
+        `box ${task} is encrypted; set LOOMBOX_KEY or pass passphrase`,
+      );
+    }
+    return this.ensureCrypto().keyFor(
+      this.passphrase,
+      encMeta.salt,
+      Number(encMeta.iterations || DEFAULT_KDF_ITERATIONS),
+    );
+  }
+
+  static aad(task, kind) {
+    // AAD 绑定盒身份与文件类型：防止密文行/文件跨盒、跨文件移植。
+    return `${task}:${kind}`;
+  }
+
+  looksEncrypted(text) {
+    return text.startsWith(`${ENC_SCHEME} `) || text.startsWith("ENC1:");
+  }
+
+  writeAtomic(path, content) {
+    // 先写临时文件再原子替换：转换途中崩溃不会破坏原文件。
+    const tmp = `${path}.tmp-enc`;
+    writeFileSync(tmp, content, "utf8");
+    renameSync(tmp, path);
+  }
+
+  setMetadata(task, meta) {
+    this.writeAtomic(this.metadataPath(task), `${JSON.stringify(meta, null, 2)}\n`);
   }
 
   taskDir(task) {
@@ -261,16 +410,20 @@ class FileStore {
     return join(this.taskDir(task), "box.json");
   }
 
-  create(task, agent) {
+  create(task, agent, encrypt = false) {
     if (existsSync(this.metadataPath(task))) {
       throw new LoomError("E_BOX_EXISTS", task);
     }
+    if (encrypt && !this.passphrase) {
+      throw new LoomError(
+        "E_KEY_REQUIRED",
+        "create with encrypt requires LOOMBOX_KEY or passphrase",
+      );
+    }
     mkdirSync(this.taskDir(task), { recursive: true });
-    writeFileSync(
-      this.metadataPath(task),
-      `${JSON.stringify({ task, agent }, null, 2)}\n`,
-      "utf8",
-    );
+    const meta = { task, agent };
+    if (encrypt) meta.encryption = this.newEncryptionMeta();
+    writeFileSync(this.metadataPath(task), `${JSON.stringify(meta, null, 2)}\n`, "utf8");
     writeFileSync(this.eventsPath(task), "", "utf8");
   }
 
@@ -281,15 +434,63 @@ class FileStore {
     return JSON.parse(readFileSync(this.metadataPath(task), "utf8"));
   }
 
+  // ── 读写加解密挂钩（明文盒零开销直通）──────────────────────
+
+  readEvents(task, raw) {
+    const enc = this.encryptionMeta(task);
+    if (!enc) return raw;
+    if (!raw.trim()) return "";
+    const key = this.requireKey(task, enc);
+    return this.ensureCrypto().bridge.callSync({
+      op: "decrypt_lines",
+      key,
+      aad: FileStore.aad(task, "events"),
+      data: raw,
+    }).plainData;
+  }
+
+  writeEvents(task, events) {
+    const enc = this.encryptionMeta(task);
+    if (!enc) return events;
+    if (!events.trim()) return events;
+    const key = this.requireKey(task, enc);
+    return `${this.ensureCrypto().bridge.callSync({
+      op: "encrypt_lines",
+      key,
+      nonceSeed: randomBytes(8).toString("hex"),
+      aad: FileStore.aad(task, "events"),
+      data: events,
+    }).cipherData}\n`;
+  }
+
   events(task) {
     if (!existsSync(this.eventsPath(task))) {
       throw new LoomError("E_TASK_NOT_FOUND", task);
     }
-    return readFileSync(this.eventsPath(task), "utf8");
+    return this.readEvents(task, readFileSync(this.eventsPath(task), "utf8"));
   }
 
   saveEvents(task, events) {
-    writeFileSync(this.eventsPath(task), events, "utf8");
+    writeFileSync(this.eventsPath(task), this.writeEvents(task, events), "utf8");
+  }
+
+  appendEvents(task, events) {
+    // 追加写（协议 v2 O(增量) 路径）。加密盒逐行加密后追加。
+    if (!events.trim()) return;
+    const enc = this.encryptionMeta(task);
+    if (!enc) {
+      appendFileSync(this.eventsPath(task), events, "utf8");
+      return;
+    }
+    const key = this.requireKey(task, enc);
+    const cipher = this.ensureCrypto().bridge.callSync({
+      op: "encrypt_lines",
+      key,
+      nonceSeed: randomBytes(8).toString("hex"),
+      aad: FileStore.aad(task, "events"),
+      data: events,
+    }).cipherData;
+    appendFileSync(this.eventsPath(task), `${cipher}\n`, "utf8");
   }
 
   snapshotPath(task) {
@@ -301,7 +502,16 @@ class FileStore {
   }
 
   snapshot(task) {
-    return readFileSync(this.snapshotPath(task), "utf8");
+    const raw = readFileSync(this.snapshotPath(task), "utf8");
+    const enc = this.encryptionMeta(task);
+    if (!enc) return raw;
+    const key = this.requireKey(task, enc);
+    return this.ensureCrypto().bridge.callSync({
+      op: "decrypt_text",
+      key,
+      aad: FileStore.aad(task, "snapshot"),
+      data: raw,
+    }).plain;
   }
 
   saveSnapshot(task, snapshot) {
@@ -312,6 +522,17 @@ class FileStore {
         unlinkSync(this.snapshotPath(task));
       } catch {}
       return;
+    }
+    const enc = this.encryptionMeta(task);
+    if (enc) {
+      const key = this.requireKey(task, enc);
+      snapshot = this.ensureCrypto().bridge.callSync({
+        op: "encrypt_text",
+        key,
+        nonce: randomBytes(12).toString("hex"),
+        aad: FileStore.aad(task, "snapshot"),
+        data: snapshot,
+      }).cipher;
     }
     writeFileSync(this.snapshotPath(task), snapshot, "utf8");
   }
@@ -334,7 +555,32 @@ class FileStore {
   readCheckpoint(task) {
     const path = this.checkpointPath(task);
     if (!existsSync(path)) throw new LoomError("E_NO_CHECKPOINT", task);
-    return JSON.parse(readFileSync(path, "utf8"));
+    let raw = readFileSync(path, "utf8");
+    const enc = this.encryptionMeta(task);
+    if (enc) {
+      const key = this.requireKey(task, enc);
+      raw = this.ensureCrypto().bridge.callSync({
+        op: "decrypt_text",
+        key,
+        aad: FileStore.aad(task, "checkpoint"),
+        data: raw,
+      }).plain;
+    }
+    return JSON.parse(raw);
+  }
+
+  readCheckpointEvents(task) {
+    // checkpoint.events.jsonl 内容（加密盒自动解密）。
+    const raw = readFileSync(this.checkpointEventsPath(task), "utf8");
+    const enc = this.encryptionMeta(task);
+    if (!enc) return raw;
+    const key = this.requireKey(task, enc);
+    return this.ensureCrypto().bridge.callSync({
+      op: "decrypt_lines",
+      key,
+      aad: FileStore.aad(task, "checkpoint-events"),
+      data: raw,
+    }).plainData;
   }
 
   deltaEvents(task) {
@@ -355,11 +601,29 @@ class FileStore {
     mkdirSync(this.taskDir(task), { recursive: true });
     const checkpoint = { task, clock, timestamp: Math.floor(Date.now() / 1000) };
     if (stateHash) checkpoint.stateHash = stateHash;
-    writeFileSync(
-      this.checkpointPath(task),
-      `${JSON.stringify(checkpoint, null, 2)}\n`,
-      "utf8",
-    );
+    const enc = this.encryptionMeta(task);
+    let checkpointText = `${JSON.stringify(checkpoint, null, 2)}\n`;
+    if (enc) {
+      const key = this.requireKey(task, enc);
+      const crypto = this.ensureCrypto();
+      checkpointText = crypto.bridge.callSync({
+        op: "encrypt_text",
+        key,
+        nonce: randomBytes(12).toString("hex"),
+        aad: FileStore.aad(task, "checkpoint"),
+        data: checkpointText,
+      }).cipher;
+      if (checkpointEvents.trim()) {
+        checkpointEvents = `${crypto.bridge.callSync({
+          op: "encrypt_lines",
+          key,
+          nonceSeed: randomBytes(8).toString("hex"),
+          aad: FileStore.aad(task, "checkpoint-events"),
+          data: checkpointEvents,
+        }).cipherData}\n`;
+      }
+    }
+    writeFileSync(this.checkpointPath(task), checkpointText, "utf8");
     writeFileSync(this.checkpointEventsPath(task), checkpointEvents, "utf8");
     return checkpoint;
   }
@@ -396,19 +660,23 @@ export class LoomBox {
 
   static create(task, options = {}) {
     const agent = options.agent || "agent:planner";
-    const store = new FileStore(options.root || ".loombox");
-    store.create(task, agent);
-    return new LoomBox(store, task, agent, new Bridge(options.bridge));
+    const store = new FileStore(options.root || ".loombox", options.passphrase ?? null);
+    store.create(task, agent, !!options.encrypt);
+    const bridge = new Bridge(options.bridge);
+    store.attachCryptoBridge(bridge);
+    return new LoomBox(store, task, agent, bridge);
   }
 
   static open(task, options = {}) {
-    const store = new FileStore(options.root || ".loombox");
+    const store = new FileStore(options.root || ".loombox", options.passphrase ?? null);
     const meta = store.metadata(task);
+    const bridge = new Bridge(options.bridge);
+    store.attachCryptoBridge(bridge);
     return new LoomBox(
       store,
       task,
       options.agent || meta.agent || "agent:planner",
-      new Bridge(options.bridge),
+      bridge,
     );
   }
 
@@ -444,7 +712,7 @@ export class LoomBox {
       // 协议 v2：bridge 只回传本次新增事件 → 追加写盘 O(增量)，写内容与
       // bridge store 尾部严格一致；空串表示本次无新增事件。
       if (appended) {
-        appendFileSync(this.store.eventsPath(this.task), appended, "utf8");
+        this.store.appendEvents(this.task, appended);
       }
     } else {
       // 旧 bridge（无 v2 感知）：回退全量覆盖写盘
@@ -648,10 +916,7 @@ export class LoomBox {
     if (!this.store.hasCheckpoint(this.task)) {
       throw new LoomError("E_NO_CHECKPOINT", this.task);
     }
-    const checkpointEvents = readFileSync(
-      this.store.checkpointEventsPath(this.task),
-      "utf8",
-    );
+    const checkpointEvents = this.store.readCheckpointEvents(this.task);
     const delta = this.store.deltaEvents(this.task);
     const result = await this.bridge.call({
       op: "restore_checkpoint",
@@ -701,14 +966,185 @@ export class LoomBox {
     });
     const dir = this.store.taskDir(newTaskId);
     mkdirSync(dir, { recursive: true });
+    // 源盒加密 → 新盒继承加密属性（新 salt 隔离，iterations/kdf 沿用）。
+    const forkMeta = { task: newTaskId, agent: this.agent };
+    const encSrc = this.store.encryptionMeta(this.task);
+    if (encSrc) {
+      forkMeta.encryption = this.store.newEncryptionMeta(
+        Number(encSrc.iterations || DEFAULT_KDF_ITERATIONS),
+      );
+    }
     writeFileSync(
       join(dir, "box.json"),
-      `${JSON.stringify({ task: newTaskId, agent: this.agent }, null, 2)}\n`,
+      `${JSON.stringify(forkMeta, null, 2)}\n`,
       "utf8",
     );
     this.store.saveEvents(newTaskId, result.events);
     this.store.saveSnapshot(newTaskId, result.snapshot);
     return new LoomBox(this.store, newTaskId, this.agent, this.bridge);
+  }
+
+  // ── 显式加密 / 解密转换（encryptBox）────────────────────────
+
+  _cryptoHelper(passphrase) {
+    const enc = this.store.newEncryptionMeta();
+    const crypto = this.store.ensureCrypto();
+    const key = crypto.keyFor(passphrase, enc.salt, Number(enc.iterations));
+    return { crypto, enc, key };
+  }
+
+  async encryptBox(passphrase) {
+    // 明文盒 → 加密盒（就地转换，原子写入）。stateHash 语义不变：
+    // 加密只发生在持久化边界，内存态始终明文。
+    if (this.store.encryptionMeta(this.task)) {
+      throw new LoomError("E_INVALID_ARGUMENT", `box ${this.task} is already encrypted`);
+    }
+    const resolved = passphrase || this.store.passphrase;
+    if (!resolved) {
+      throw new LoomError("E_KEY_REQUIRED", "encryptBox requires LOOMBOX_KEY or passphrase");
+    }
+    this.store.passphrase = resolved;
+    const { crypto, enc, key } = this._cryptoHelper(resolved);
+    const eventsPath = this.store.eventsPath(this.task);
+    const snapshotPath = this.store.snapshotPath(this.task);
+    const cpPath = this.store.checkpointPath(this.task);
+    const cpEventsPath = this.store.checkpointEventsPath(this.task);
+    // 读明文（此刻 box.json 尚无标记，读写直通）
+    const eventsPlain = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : "";
+    const snapshotPlain = existsSync(snapshotPath) ? readFileSync(snapshotPath, "utf8") : null;
+    const cpPlain = existsSync(cpPath) ? readFileSync(cpPath, "utf8") : null;
+    const cpEventsPlain =
+      existsSync(cpEventsPath) ? readFileSync(cpEventsPath, "utf8") : null;
+    for (const text of [eventsPlain, snapshotPlain, cpPlain, cpEventsPlain]) {
+      if (text && this.store.looksEncrypted(text)) {
+        throw new LoomError(
+          "E_INVALID_ARGUMENT",
+          `box ${this.task} content looks already encrypted (no marker in box.json)`,
+        );
+      }
+    }
+    const eventsCipher = eventsPlain.trim()
+      ? `${crypto.bridge.callSync({
+          op: "encrypt_lines",
+          key,
+          nonceSeed: randomBytes(8).toString("hex"),
+          aad: FileStore.aad(this.task, "events"),
+          data: eventsPlain,
+        }).cipherData}\n`
+      : "";
+    const snapshotCipher = snapshotPlain !== null
+      ? crypto.bridge.callSync({
+          op: "encrypt_text",
+          key,
+          nonce: randomBytes(12).toString("hex"),
+          aad: FileStore.aad(this.task, "snapshot"),
+          data: snapshotPlain,
+        }).cipher
+      : null;
+    const cpCipher = cpPlain !== null
+      ? crypto.bridge.callSync({
+          op: "encrypt_text",
+          key,
+          nonce: randomBytes(12).toString("hex"),
+          aad: FileStore.aad(this.task, "checkpoint"),
+          data: cpPlain,
+        }).cipher
+      : null;
+    const cpEventsCipher =
+      cpEventsPlain !== null && cpEventsPlain.trim()
+        ? `${crypto.bridge.callSync({
+            op: "encrypt_lines",
+            key,
+            nonceSeed: randomBytes(8).toString("hex"),
+            aad: FileStore.aad(this.task, "checkpoint-events"),
+            data: cpEventsPlain,
+          }).cipherData}\n`
+        : null;
+    // 原子替换：先数据文件，最后 box.json 标记（标记落地即转换完成）
+    this.store.writeAtomic(eventsPath, eventsCipher);
+    if (snapshotCipher !== null) this.store.writeAtomic(snapshotPath, snapshotCipher);
+    if (cpCipher !== null) this.store.writeAtomic(cpPath, cpCipher);
+    if (cpEventsCipher !== null) this.store.writeAtomic(cpEventsPath, cpEventsCipher);
+    const meta = this.store.metadata(this.task);
+    meta.encryption = enc;
+    this.store.setMetadata(this.task, meta);
+    return {
+      task: this.task,
+      scheme: enc.scheme,
+      algo: enc.algo,
+      salt: enc.salt,
+      iterations: enc.iterations,
+    };
+  }
+
+  async decryptBox(passphrase) {
+    // 加密盒 → 明文盒（就地转换，原子写入）。box.json 移除 encryption 标记。
+    const enc = this.store.encryptionMeta(this.task);
+    if (!enc) {
+      throw new LoomError("E_INVALID_ARGUMENT", `box ${this.task} is not encrypted`);
+    }
+    const resolved = passphrase || this.store.passphrase;
+    if (!resolved) {
+      throw new LoomError(
+        "E_KEY_REQUIRED",
+        `box ${this.task} is encrypted; set LOOMBOX_KEY or pass passphrase`,
+      );
+    }
+    const key = this.store
+      .ensureCrypto()
+      .keyFor(resolved, enc.salt, Number(enc.iterations || DEFAULT_KDF_ITERATIONS));
+    const crypto = this.store.ensureCrypto();
+    const eventsPath = this.store.eventsPath(this.task);
+    const snapshotPath = this.store.snapshotPath(this.task);
+    const cpPath = this.store.checkpointPath(this.task);
+    const cpEventsPath = this.store.checkpointEventsPath(this.task);
+    const eventsCipher = existsSync(eventsPath) ? readFileSync(eventsPath, "utf8") : "";
+    const snapshotCipher = existsSync(snapshotPath) ? readFileSync(snapshotPath, "utf8") : null;
+    const cpCipher = existsSync(cpPath) ? readFileSync(cpPath, "utf8") : null;
+    const cpEventsCipher =
+      existsSync(cpEventsPath) ? readFileSync(cpEventsPath, "utf8") : null;
+    const eventsPlain = eventsCipher.trim()
+      ? crypto.bridge.callSync({
+          op: "decrypt_lines",
+          key,
+          aad: FileStore.aad(this.task, "events"),
+          data: eventsCipher,
+        }).plainData
+      : "";
+    const snapshotPlain = snapshotCipher !== null
+      ? crypto.bridge.callSync({
+          op: "decrypt_text",
+          key,
+          aad: FileStore.aad(this.task, "snapshot"),
+          data: snapshotCipher,
+        }).plain
+      : null;
+    const cpPlain = cpCipher !== null
+      ? crypto.bridge.callSync({
+          op: "decrypt_text",
+          key,
+          aad: FileStore.aad(this.task, "checkpoint"),
+          data: cpCipher,
+        }).plain
+      : null;
+    const cpEventsPlain =
+      cpEventsCipher !== null && cpEventsCipher.trim()
+        ? crypto.bridge.callSync({
+            op: "decrypt_lines",
+            key,
+            aad: FileStore.aad(this.task, "checkpoint-events"),
+            data: cpEventsCipher,
+          }).plainData
+        : null;
+    // 原子替换：先移除 box.json 标记（读路径立即回落明文直通），再写明文数据
+    const meta = this.store.metadata(this.task);
+    delete meta.encryption;
+    this.store.setMetadata(this.task, meta);
+    this.store.writeAtomic(eventsPath, eventsPlain);
+    if (snapshotPlain !== null) this.store.writeAtomic(snapshotPath, snapshotPlain);
+    if (cpPlain !== null) this.store.writeAtomic(cpPath, cpPlain);
+    if (cpEventsPlain !== null) this.store.writeAtomic(cpEventsPath, cpEventsPlain);
+    return { task: this.task, decrypted: true };
   }
 }
 
