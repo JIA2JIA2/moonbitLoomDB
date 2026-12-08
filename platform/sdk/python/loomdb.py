@@ -149,6 +149,9 @@ class Bridge:
         - otherData 作为独立 stdin 段传输，避免大字符串嵌入 JSON 行被二次转义
         """
         payload = dict(payload)  # 不修改调用方入参（回退 one-shot 时仍需原始 data）
+        # 声明协议版本：bridge 协议 v2 下 apply 仅回传增量 appendedEvents。
+        # 旧 bridge 忽略未知字段，仍按旧行为返回全量 events（能力探测降级）。
+        payload.setdefault("protocolVersion", 2)
         task_id = payload.get("taskId", "")
         reload_flag = bool(payload.get("reload"))
         segments: list[str] = []
@@ -468,14 +471,25 @@ class LoomBox:
                 "ops": ops,
             }
         )
-        self.store.save_events(self.task, result["events"])
-        self.store.save_snapshot(self.task, result.get("snapshot"))
-        # bridge 返回的 events 就是刚写磁盘的完整内容 → 回填缓存
-        self._events_cache = result["events"]
-        try:
-            self._events_cache_mtime = self.events_path.stat().st_mtime
-        except FileNotFoundError:
+        appended = result.get("appendedEvents")
+        if appended is not None:
+            # 协议 v2：bridge 只回传本次新增事件 → 追加写本地 events.jsonl，O(增量)，
+            # 避免全量覆盖写盘 O(N²)。写入内容与 bridge 的 store 尾部严格一致。
+            if appended:
+                with open(self.events_path, "a", encoding="utf-8") as handle:
+                    handle.write(appended)
+            # 缓存置空：下次 _data() 按需从磁盘读取（bridge cache 命中时不读）
+            self._events_cache = None
             self._events_cache_mtime = 0.0
+        else:
+            # 旧 bridge：回退全量覆盖
+            self.store.save_events(self.task, result["events"])
+            self._events_cache = result["events"]
+            try:
+                self._events_cache_mtime = self.events_path.stat().st_mtime
+            except FileNotFoundError:
+                self._events_cache_mtime = 0.0
+        self.store.save_snapshot(self.task, result.get("snapshot"))
         return result
 
     def set(self, field: str, value: str) -> dict[str, Any]:

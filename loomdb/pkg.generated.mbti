@@ -12,7 +12,7 @@ pub fn encode_event(Event) -> String
 
 pub fn event_json(Event) -> String
 
-pub fn import_box(String, String) -> Result[Box, LoomError]
+pub fn import_box(String, String, rebuild? : Bool) -> Result[Box, LoomError]
 
 pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 
@@ -121,6 +121,15 @@ pub struct Box {
   mut replayed_count : Int32
   mut canonical_cache : String?
   mut reference_index_cache : ReferenceIndex?
+  decision_origin_index : Map[String, Array[String]]
+  decision_display_index : Map[String, Array[String]]
+  observation_origin_index : Map[String, Array[String]]
+  observation_display_index : Map[String, Array[String]]
+  artifact_origin_index : Map[String, Array[String]]
+  artifact_display_index : Map[String, Array[String]]
+  artifact_hash_index : Map[String, Array[String]]
+  action_origin_index : Map[String, Array[String]]
+  action_display_index : Map[String, Array[String]]
 }
 pub fn Box::actions(Self) -> Array[Action]
 pub fn Box::add_action(Self, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
@@ -156,8 +165,10 @@ pub fn Box::events(Self) -> Array[Event]
 pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
 pub fn Box::export_audit(Self) -> String
 pub fn Box::export_events_jsonl(Self) -> String
+pub fn Box::export_events_jsonl_from(Self, Int32) -> String
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
+pub fn Box::has_base(Self) -> Bool
 pub fn Box::health(Self) -> HealthReport
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::increment(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
@@ -200,12 +211,14 @@ pub fn Box::stream_search(Self, String, cursor? : String) -> Result[SearchHit?, 
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
+pub fn Box::timeline_for(Self, String) -> Array[TimelineEntry]
 pub fn Box::verify_events(Self, Array[Event]) -> IntegrityReport
 pub fn Box::verify_integrity(Self) -> IntegrityReport
 pub fn Box::version_vector(Self) -> Array[VersionEntry]
 pub fn Box::why(Self, String, String) -> Result[Explanation, LoomError]
 pub fn Box::why_decision(Self, String) -> Result[DecisionExplanation, LoomError]
 pub fn Box::why_fact(Self, String, String) -> Result[FactExplanation, LoomError]
+pub fn Box::why_for(Self, String, String, String) -> Result[Explanation, LoomError]
 
 type BoxBase
 

@@ -972,3 +972,23 @@ pub fn Box::export_events_jsonl(self : Box) -> String {
     parts.join("\n") + "\n"
   }
 }
+
+///|
+/// 增量导出：仅序列化 stored events[start..]。
+/// 新事件恒 append 末尾且 clock 递增，故 self.events 始终有序，无需 sorted/全量遍历，
+/// 复杂度 O(新增)。供 bridge 的 apply 在协议 v2 下回传 appendedEvents，避免每次写
+/// 全量重导 events（append N 次 → O(N²)）。
+pub fn Box::export_events_jsonl_from(self : Box, start : Int) -> String {
+  let parts : Array[String] = []
+  let n = self.events.length()
+  let mut i = start
+  while i < n {
+    parts.push(event_json(self.events[i]))
+    i = i + 1
+  }
+  if parts.is_empty() {
+    ""
+  } else {
+    parts.join("\n") + "\n"
+  }
+}

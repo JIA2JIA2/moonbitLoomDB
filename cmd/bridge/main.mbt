@@ -674,6 +674,10 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
         }
       _ => @json.Json::array([])
     }
+    // 协议 v2：调用方声明 protocolVersion>=2 时只回传本次新增事件（appendedEvents），
+    // 由 SDK 追加写本地 events.jsonl，避免每次写都全量重导 O(N²)（旧客户端仍拿全量 events）。
+    let proto : Int32 = field_int(input, "protocolVersion")
+    let before : Int = box.stored_event_count().to_int()
     match apply_ops(box, task_id, ops) {
       Ok(_) => ()
       Err(error) => return Err(error)
@@ -684,17 +688,16 @@ fn run(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomE
       Some(_) => true
       None => box.has_base()
     }
-    let extra : Array[(String, @json.Json)] = if snapshot_needed {
-      [
-        ("stateHash", jstr(box.state_hash())),
-        ("events", jstr(box.export_events_jsonl())),
-        ("snapshot", jstr(box.export_text())),
-      ]
+    let extra : Array[(String, @json.Json)] = []
+    extra.push(("stateHash", jstr(box.state_hash())))
+    if proto >= 2 {
+      extra.push(("appendedEvents", jstr(box.export_events_jsonl_from(before))))
+      extra.push(("eventCount", jnum(box.event_count())))
     } else {
-      [
-        ("stateHash", jstr(box.state_hash())),
-        ("events", jstr(box.export_events_jsonl())),
-      ]
+      extra.push(("events", jstr(box.export_events_jsonl())))
+    }
+    if snapshot_needed {
+      extra.push(("snapshot", jstr(box.export_text())))
     }
     Ok(ok_response(cache_hit, extra))
   } else if op == "events" {
