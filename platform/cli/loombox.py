@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import getpass
 import io
 import json
+import os
 import shlex
 import sys
 from pathlib import Path
@@ -20,12 +22,31 @@ def dump(value: object) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False))
 
 
+def resolve_passphrase(args: argparse.Namespace, required: bool = False) -> str | None:
+    """加密 passphrase：--key > LOOMBOX_KEY > 交互输入（required 且 TTY 时）。"""
+    key = getattr(args, "key", None) or os.environ.get("LOOMBOX_KEY")
+    if key:
+        return key
+    if not required:
+        return None
+    if not sys.stdin.isatty():
+        raise LoomError(
+            "E_KEY_REQUIRED",
+            "no passphrase available (set --key or LOOMBOX_KEY)",
+        )
+    key = getpass.getpass("passphrase: ")
+    if not key:
+        raise LoomError("E_KEY_REQUIRED", "passphrase is empty")
+    return key
+
+
 def open_box(args: argparse.Namespace, task: str, agent: str | None = None) -> LoomBox:
     return LoomBox.open(
         task,
         agent=agent or getattr(args, "agent", None),
         root=args.root,
         bridge=args.bridge,
+        passphrase=resolve_passphrase(args),
     )
 
 
@@ -43,8 +64,37 @@ def print_check(task: str, health: dict[str, object]) -> bool:
 
 
 def command_create(args: argparse.Namespace) -> int:
-    box = LoomBox.create(args.task, agent=args.agent, root=args.root, bridge=args.bridge)
-    print(f"created {box.task} ({box.agent}) at {box.events_path}")
+    encrypt = bool(args.encrypt)
+    passphrase = resolve_passphrase(args, required=encrypt)
+    box = LoomBox.create(
+        args.task,
+        agent=args.agent,
+        root=args.root,
+        bridge=args.bridge,
+        encrypt=encrypt,
+        passphrase=passphrase,
+    )
+    suffix = " [encrypted]" if encrypt else ""
+    print(f"created {box.task} ({box.agent}) at {box.events_path}{suffix}")
+    return 0
+
+
+def command_encrypt_box(args: argparse.Namespace) -> int:
+    box = open_box(args, args.task)
+    if args.command == "encrypt-box":
+        result = box.encrypt_box(passphrase=resolve_passphrase(args, required=True))
+        message = (
+            f"encrypted {box.task}: {result['algo']} kdf={result.get('kdf', 'pbkdf2-hmac-sha256')}"
+            if not args.json
+            else result
+        )
+    else:
+        result = box.decrypt_box()
+        message = f"decrypted {box.task}" if not args.json else result
+    if args.json:
+        dump(result)
+    else:
+        print(message)
     return 0
 
 
@@ -145,7 +195,13 @@ def command_check(args: argparse.Namespace) -> int:
 
 def command_merge(args: argparse.Namespace) -> int:
     box = open_box(args, args.task)
-    other = LoomBox.open(args.other, agent=args.agent, root=args.root, bridge=args.bridge)
+    other = LoomBox.open(
+        args.other,
+        agent=args.agent,
+        root=args.root,
+        bridge=args.bridge,
+        passphrase=resolve_passphrase(args),
+    )
     result = box.merge(other)
     if args.json:
         dump(result)
@@ -277,12 +333,31 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--root", default=str(default_root()), help="memory root (default .loombox)")
     parser.add_argument("--bridge", default=None, help="native bridge executable")
     parser.add_argument("--json", action="store_true", help="emit machine-readable JSON")
+    parser.add_argument(
+        "--key",
+        default=None,
+        help="encryption passphrase (falls back to LOOMBOX_KEY; encrypted boxes only)",
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
     create = sub.add_parser("create")
     create.add_argument("task")
     create.add_argument("--agent", default="agent:planner")
+    create.add_argument(
+        "--encrypt",
+        action="store_true",
+        help="create an encrypted box (key from --key/LOOMBOX_KEY/prompt)",
+    )
     create.set_defaults(func=command_create)
+
+    for name, help_text in (
+        ("encrypt-box", "convert a plaintext box to an encrypted box in place"),
+        ("decrypt-box", "convert an encrypted box to a plaintext box in place"),
+    ):
+        command = sub.add_parser(name, help=help_text)
+        command.add_argument("task")
+        command.add_argument("--agent", default=None)
+        command.set_defaults(func=command_encrypt_box)
 
     list_cmd = sub.add_parser("list")
     list_cmd.set_defaults(func=command_list)
