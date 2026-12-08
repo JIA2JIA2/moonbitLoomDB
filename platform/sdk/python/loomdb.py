@@ -195,9 +195,10 @@ class Bridge:
         - otherData 作为独立 stdin 段传输，避免大字符串嵌入 JSON 行被二次转义
         """
         payload = dict(payload)  # 不修改调用方入参（回退 one-shot 时仍需原始 data）
-        # 声明协议版本：bridge 协议 v2 下 apply 仅回传增量 appendedEvents。
+        # 声明协议版本：v4 = v2 增量 apply + v3 预解析快照 + 节流 snapshot
+        # （lastSnapshotClock）+ merge 增量响应 + v4 组合 data（snapshot+delta）。
         # 旧 bridge 忽略未知字段，仍按旧行为返回全量 events（能力探测降级）。
-        payload.setdefault("protocolVersion", 2)
+        payload.setdefault("protocolVersion", 4)
         task_id = payload.get("taskId", "")
         reload_flag = bool(payload.get("reload"))
         segments: list[str] = []
@@ -699,6 +700,9 @@ class LoomBox:
         # 事件缓存：避免每次 bridge.call 都读磁盘 + 传相同字符串
         self._events_cache: str | None = None
         self._events_cache_mtime: float = 0.0
+        # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
+        # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
+        self._last_snapshot_clock = self.store.snapshot_clock(self.task) or 0
 
     @classmethod
     def create(
@@ -775,7 +779,23 @@ class LoomBox:
                 and ev_clock is not None
                 and ev_clock > snap_clock
             ):
-                return self.events()
+                # P0-d v4 组合 data：快照 + delta（JSONL 行）拼接，bridge
+                # 按行首切分（event| 管道行 vs { 开头的 JSONL 行）。加密盒
+                # 容器不可拼接 → 回退 events 全量（慢但正确）。
+                snap_path = self.store.snapshot_path(self.task)
+                head = snap_path.open(encoding="utf-8").readline()
+                if head.startswith(f"{ENC_SCHEME} "):
+                    return self.events()
+                delta_lines = [
+                    line
+                    for line in self.events().splitlines()
+                    if line.strip()
+                    and json.loads(line).get("clock", 0) > (snap_clock or 0)
+                ]
+                snapshot_text = snap_path.read_text(encoding="utf-8")
+                if delta_lines:
+                    return snapshot_text + "\n" + "\n".join(delta_lines)
+                return snapshot_text
             return self.store.snapshot(self.task)
         return self.events()
 
@@ -804,6 +824,7 @@ class LoomBox:
                 "agentId": self.agent,
                 "data": self._request_data(),
                 "ops": ops,
+                "lastSnapshotClock": self._last_snapshot_clock,
             }
         )
         appended = result.get("appendedEvents")
@@ -824,7 +845,12 @@ class LoomBox:
                 self._events_cache_mtime = self.events_path.stat().st_mtime
             except FileNotFoundError:
                 self._events_cache_mtime = 0.0
-        self.store.save_snapshot(self.task, result.get("snapshot"))
+        # P0-d v4 节流：bridge 按阈值决定是否带 snapshot（base/template 盒
+        # 必带）；未带时盘上 snapshot 保留旧版，落后窗口由 _data() 的组合
+        # data（明文盒）/落后回退兜底。
+        if result.get("snapshot") is not None:
+            self.store.save_snapshot(self.task, result.get("snapshot"))
+            self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         return result
 
     def set(self, field: str, value: str) -> dict[str, Any]:
@@ -1104,6 +1130,7 @@ class LoomBox:
         # restore_checkpoint 返回完整 events → 覆盖写磁盘
         self.store.save_events(self.task, result["events"])
         self.store.save_snapshot(self.task, result.get("snapshot"))
+        self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         self._events_cache = result["events"]
         try:
             self._events_cache_mtime = self.events_path.stat().st_mtime

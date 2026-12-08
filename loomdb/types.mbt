@@ -432,6 +432,9 @@ pub(all) struct MergeReport {
   added : Int32
   duplicates : Int32
   state_hash : String
+  // P0-d 新增事件本体（other 侧有而主盒无）：协议 v4 merge 增量响应
+  // 用（O(m) encode 取代 O(N) 全量导出）。顺序为 other 侧输入序。
+  new_events : Array[Event]
 }
 
 ///|

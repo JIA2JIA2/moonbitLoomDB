@@ -1106,6 +1106,18 @@ fn event_refs_json(kind : EventKind) -> String {
 }
 
 ///|
+///|
+/// 事件数组 → JSONL（O(m)，供协议 v4 merge 增量响应编码 new_events）。
+pub fn encode_events_jsonl(events : Array[Event]) -> String {
+  let parts : Array[String] = []
+  for event in events {
+    parts.push(encode_event(event))
+    parts.push("\n")
+  }
+  parts.join("")
+}
+
+///|
 pub fn Box::export_events_jsonl(self : Box) -> String {
   let ordered = sorted_events(self.events)
   let parts : Array[String] = []

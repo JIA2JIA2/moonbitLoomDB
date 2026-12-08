@@ -92,7 +92,8 @@ class Bridge {
   _prepare(payload) {
     const prepared = {
       ...payload,
-      protocolVersion: payload.protocolVersion ?? 2,
+      protocolVersion: payload.protocolVersion ?? 4,
+      lastSnapshotClock: payload.lastSnapshotClock ?? 0,
     };
     const segments = [];
     const taskId = typeof prepared.taskId === "string" ? prepared.taskId : "";
@@ -715,6 +716,8 @@ export class LoomBox {
     this.task = task;
     this.agent = agent;
     this.bridge = bridge;
+    // P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
+    this.lastSnapshotClock = store.snapshotClock(task) ?? 0;
   }
 
   static create(task, options = {}) {
@@ -752,15 +755,33 @@ export class LoomBox {
   }
 
   // 传给 bridge 的加载数据：优先完整快照（含 base），回退旧事件 JSONL。
-  // P0-c 断电一致性：append 落盘后 snapshot 尚未重写的崩溃窗口内，快照
-  // 时钟落后于事件日志——回退 events.jsonl 全量（慢但正确），宁可慢
+  // P0-c 断电一致性 + P0-d v4 组合：快照落后于事件日志（节流窗口）时，
+  // 明文盒拼 snapshot+delta 组合 data（bridge 按行首切分，免全量 JSONL
+  // 解析）；加密盒容器不可拼接 → 回退 events 全量（慢但正确），宁可慢
   // 不可丢事件。
   _data() {
     if (this.store.hasSnapshot(this.task)) {
       const snapClock = this.store.snapshotClock(this.task);
       const evClock = this.store.eventsTailClock(this.task);
       if (snapClock !== null && evClock !== null && evClock > snapClock) {
-        return this.events();
+        const snapPath = this.store.snapshotPath(this.task);
+        const head = readFileSync(snapPath, "utf8").split("\n")[0];
+        if (head.startsWith(`${ENC_SCHEME} `)) {
+          return this.events();
+        }
+        const snapshotText = readFileSync(snapPath, "utf8");
+        const deltaLines = this
+          .events()
+          .split(/\r?\n/)
+          .filter((line) => {
+            if (!line.trim()) return false;
+            const event = JSON.parse(line);
+            return Number(event.clock ?? event.lamport ?? 0) > (snapClock ?? 0);
+          });
+        if (deltaLines.length) {
+          return `${snapshotText}\n${deltaLines.join("\n")}`;
+        }
+        return snapshotText;
       }
       return this.store.snapshot(this.task);
     }
@@ -774,6 +795,7 @@ export class LoomBox {
       agentId: this.agent,
       data: this._data(),
       ops,
+      lastSnapshotClock: this.lastSnapshotClock,
     });
     const appended = result.appendedEvents;
     if (appended !== undefined && appended !== null) {
@@ -786,7 +808,13 @@ export class LoomBox {
       // 旧 bridge（无 v2 感知）：回退全量覆盖写盘
       this.store.saveEvents(this.task, result.events);
     }
-    this.store.saveSnapshot(this.task, result.snapshot);
+    // P0-d v4 节流：bridge 按阈值决定是否带 snapshot（base/template 盒
+    // 必带）；未带时盘上 snapshot 保留旧版，落后窗口由 _data() 的组合
+    // data（明文盒）/落后回退兜底。
+    if (result.snapshot !== undefined && result.snapshot !== null) {
+      this.store.saveSnapshot(this.task, result.snapshot);
+      this.lastSnapshotClock = this.store.eventsTailClock(this.task) ?? 0;
+    }
     return result;
   }
 
@@ -1012,9 +1040,21 @@ export class LoomBox {
       data: this._data(),
       otherData: other._data(),
       otherTaskId: other.task,
+      lastSnapshotClock: this.lastSnapshotClock,
     });
-    this.store.saveEvents(this.task, result.events);
-    this.store.saveSnapshot(this.task, result.snapshot);
+    if (result.appendedEvents !== undefined && result.appendedEvents !== null) {
+      // P0-d v4：merge 增量响应——追加新增事件 O(增量)，全量导出被省略。
+      if (result.appendedEvents) {
+        this.store.appendEvents(this.task, result.appendedEvents);
+      }
+    } else {
+      // 旧协议兼容：全量 events 覆盖写。
+      this.store.saveEvents(this.task, result.events);
+    }
+    if (result.snapshot !== undefined && result.snapshot !== null) {
+      this.store.saveSnapshot(this.task, result.snapshot);
+      this.lastSnapshotClock = this.store.eventsTailClock(this.task) ?? 0;
+    }
     return result;
   }
 

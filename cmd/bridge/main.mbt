@@ -2,6 +2,12 @@
 const DATA_VIA_STDIN : String = "@@stdin"
 
 ///|
+/// P0-d v4 apply 快照导出节流阈值：无 base 盒快照时钟增量达到该值才
+/// 重写 box.snapshot（写放大 O(N)→O(增量)+O(N)/间隔）。落后窗口由 SDK
+/// 组合 data（snapshot+delta）与落后回退兜底。
+const SNAPSHOT_INTERVAL : Int32 = 2000
+
+///|
 /// 从 stdin 读取一段数据（events JSONL 或 otherData 快照），直到独立一行
 /// "__END__"。只剥离行尾换行，保留行内容（otherData 的字段值可能含首尾空格）。
 async fn read_events_from_stdin() -> String {
@@ -221,7 +227,45 @@ fn load_box(
     // 完整快照（LOOMDB1，含 base 段）优先按快照恢复，避免 compact 后丢 base；
     // 兼容旧的事件 JSONL。
     if data.has_prefix("LOOMDB1") {
-      return @loomdb.import_box(data, agent_id)
+      // P0-d v4 组合段：LOOMDB1 快照行（event| 管道格式）+ JSONL delta 行
+      // （{ 开头，SDK 从 events.jsonl 过滤 clock > 快照时钟的行）。按行首
+      // 切分后快照段 import、delta 段增量 apply，免全量 JSONL 解析。
+      let snapshot_lines : Array[String] = []
+      let delta_lines : Array[String] = []
+      let mut saw_delta = false
+      for line in data.split("\n") {
+        let owned = line.to_owned()
+        if owned.is_blank() {
+          continue
+        }
+        if !saw_delta && owned.has_prefix("{") {
+          saw_delta = true
+        }
+        if saw_delta {
+          delta_lines.push(owned)
+        } else {
+          snapshot_lines.push(owned)
+        }
+      }
+      if !saw_delta {
+        return @loomdb.import_box(data, agent_id)
+      }
+      let box = match @loomdb.import_box(snapshot_lines.join("\n"), agent_id) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let delta_events = match @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let before = box.events.length()
+      let _ = box.apply_events_incremental(delta_events)
+      // 严格校验：delta 事件全部被应用（契约 clock > 快照基线由 SDK 的
+      // clock 过滤保证），任何静默跳过都意味着状态不一致，拒绝加载。
+      if box.events.length() - before != delta_events.length() {
+        return Err(@loomdb.InvalidEvent)
+      }
+      return Ok(box)
     }
     return @loomdb.import_events_jsonl(data, task_id, agent_id~)
   }
@@ -698,6 +742,9 @@ fn run(
     // 协议 v2：调用方声明 protocolVersion>=2 时只回传本次新增事件（appendedEvents），
     // 由 SDK 追加写本地 events.jsonl，避免每次写都全量重导 O(N²)（旧客户端仍拿全量 events）。
     let proto : Int32 = field_int(input, "protocolVersion")
+    // P0-d v4：SDK 传盘上 snapshot 的时钟，bridge 按增量阈值节流 snapshot 导出
+    // ——写放大从 O(N)/apply 降为 O(增量) + O(N)/SNAPSHOT_INTERVAL。
+    let last_snapshot_clock : Int32 = field_int(input, "lastSnapshotClock")
     let before : Int32 = box.stored_event_count().to_int()
     match apply_ops(box, task_id, ops) {
       Ok(_) => ()
@@ -711,7 +758,19 @@ fn run(
       // 后续 cache miss / reload 传 LOOMDB1 快照，import_box 直接反序列化状态，
       // 跳过 events JSONL 解析与 rebuild（「预解析缓存」，根治 verbose 解析残余）。
       // v2 及以下客户端不受影响（snapshot_needed 维持原语义）。
-      None => if proto >= 3 { true } else { box.has_base() }
+      // 协议 v4（P0-d）：SDK 节流——base 盒强制；无 base 盒快照时钟增量
+      // ≥ SNAPSHOT_INTERVAL 才导出（0 表示 SDK 无快照/首次，必导）。
+      // 落后窗口由 SDK 的组合 data（snapshot+delta）与落后回退兜底。
+      None =>
+        if proto >= 4 {
+          box.has_base() ||
+          last_snapshot_clock == 0 ||
+          box.clock - last_snapshot_clock >= SNAPSHOT_INTERVAL
+        } else if proto >= 3 {
+          true
+        } else {
+          box.has_base()
+        }
     }
     let extra : Array[(String, @json.Json)] = []
     extra.push(("stateHash", jstr(box.state_hash())))
@@ -723,6 +782,9 @@ fn run(
     }
     if snapshot_needed {
       extra.push(("snapshot", jstr(box.export_text())))
+      if proto >= 4 {
+        extra.push(("snapshotClock", jnum(box.clock)))
+      }
     }
     Ok(ok_response(cache_hit, extra))
   } else if op == "events" {
@@ -801,16 +863,33 @@ fn run(
       Ok(value) => value
       Err(error) => return Err(error)
     }
-    match @loomdb.merge_to_box(box, other) {
-      Ok(merged) => {
+    match @loomdb.merge_to_box_with_report(box, other) {
+      Ok((merged, report)) => {
         cache.set(task_id, merged)
+        // P0-d v4：merge 增量响应——appendedEvents（新增事件 O(m) encode）
+        // 取代全量 events 导出（O(N)），SDK 追加写盘 O(增量)。旧客户端
+        // （≤v3）回全量 events，能力探测非破坏。
         // snapshot(LOOMDB1) 与 events(JSONL) 等价的前提：无 compact 基座且无 template
         // （export_text 含 template 行而 JSONL 不含，省略会丢 template）。否则必须返回。
         let snapshot_needed : Bool = match merged.template() {
           Some(_) => true
           None => merged.has_base()
         }
-        let extra : Array[(String, @json.Json)] = if snapshot_needed {
+        // 协议 v4：appendedEvents = report.new_events（O(m) encode）。
+        let protocol_version : Int32 = field_int(input, "protocolVersion")
+        let extra : Array[(String, @json.Json)] = if protocol_version >= 4 {
+          let new_events_text = @loomdb.encode_events_jsonl(report.new_events)
+          let base = [
+            ("stateHash", jstr(merged.state_hash())),
+            ("appendedEvents", jstr(new_events_text)),
+          ]
+          if snapshot_needed {
+            base.push(("snapshot", jstr(merged.export_text())))
+            base
+          } else {
+            base
+          }
+        } else if snapshot_needed {
           [
             ("stateHash", jstr(merged.state_hash())),
             ("events", jstr(merged.export_events_jsonl())),

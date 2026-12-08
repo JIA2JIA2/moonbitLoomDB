@@ -1180,7 +1180,13 @@ pub fn restore_snapshot(
 }
 
 ///|
-pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
+///|
+/// merge 到 a 并返回合并后的盒与 MergeReport（含 new_events：other 侧有
+/// 而主盒无的事件本体，协议 v4 merge 增量响应用）。merge_to_box 的薄壳。
+pub fn merge_to_box_with_report(
+  a : Box,
+  b : Box,
+) -> Result[(Box, MergeReport), LoomError] {
   if a.template != b.template {
     return Err(TemplateMismatch)
   }
@@ -1205,7 +1211,15 @@ pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
     b.events
   }
   match merged.merge_events(events_to_merge) {
-    Ok(_) => Ok(merged)
+    Ok(report) => Ok((merged, report))
+    Err(error) => Err(error)
+  }
+}
+
+///|
+pub fn merge_to_box(a : Box, b : Box) -> Result[Box, LoomError] {
+  match merge_to_box_with_report(a, b) {
+    Ok((merged, _report)) => Ok(merged)
     Err(error) => Err(error)
   }
 }

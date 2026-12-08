@@ -3331,6 +3331,7 @@ fn Box::merge_events(
   }
   let mut added = 0
   let mut duplicates = 0
+  let new_events : Array[Event] = []
   for event in incoming {
     match known.get(event.id) {
       Some(existing) =>
@@ -3342,6 +3343,7 @@ fn Box::merge_events(
       None => {
         known.set(event.id, event)
         self.events.push(event)
+        new_events.push(event)
         added = added + 1
       }
     }
@@ -3352,7 +3354,12 @@ fn Box::merge_events(
     }
   }
   self.rebuild()
-  Ok({ added, duplicates, state_hash: self.state_hash(), })
+  Ok({
+    added,
+    duplicates,
+    state_hash: self.state_hash(),
+    new_events,
+  })
 }
 
 ///|
