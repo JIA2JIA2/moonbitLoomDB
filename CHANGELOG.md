@@ -26,6 +26,10 @@
   import_box 全量快照（10k 盒 ~60ms），而冷启动路径（state_hash）不消费
   倒排——注入挪到首个消费倒排的读查询前，10k 冷启动 164→79ms 恢复 <100ms
   达标（P0 基线 104ms），context 注入后 2ms 收益保留。
+- **孤儿 bridge 进程治理（三层）**：Python Bridge 30s idle timer（对齐
+  JS/MCP）+ atexit 兜底（__del__ 在 CPython 退出序列不可靠）；bridge 侧
+  served_any 后 EOF 累计 60 次（≈60-70s）自杀——宿主任何死法兜底。实测
+  宿主 kill -9 后 75s 孤儿清零，聚合链后残 15 → 65s 清零。
 
 ### Added
 
