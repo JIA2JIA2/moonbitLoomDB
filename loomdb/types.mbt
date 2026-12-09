@@ -435,6 +435,8 @@ pub(all) struct MergeReport {
   // P0-d 新增事件本体（other 侧有而主盒无）：协议 v4 merge 增量响应
   // 用（O(m) encode 取代 O(N) 全量导出）。顺序为 other 侧输入序。
   new_events : Array[Event]
+  // P1-c 冲突可观测：merge 后 conflict_log 派生视图（同字段/键相邻翻转）
+  conflicts : Array[ConflictEntry]
 }
 
 ///|

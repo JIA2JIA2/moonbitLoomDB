@@ -1014,9 +1014,23 @@ fn run(
         let protocol_version : Int32 = field_int(input, "protocolVersion")
         let extra : Array[(String, @json.Json)] = if protocol_version >= 4 {
           let new_events_text = @loomdb.encode_events_jsonl(report.new_events)
+          // P1-c 冲突可观测：merge 响应带 conflict_log 派生的冲突统计
+          let conflicts_json : Array[@json.Json] = []
+          for entry in report.conflicts {
+            let conflict_obj : Map[String, @json.Json] = Map([])
+            conflict_obj.set("kind", jstr(entry.kind))
+            conflict_obj.set("key", jstr(entry.key))
+            conflict_obj.set("oldValue", jstr(entry.old_value))
+            conflict_obj.set("newValue", jstr(entry.new_value))
+            conflict_obj.set("oldEventId", jstr(entry.old_event_id))
+            conflict_obj.set("newEventId", jstr(entry.new_event_id))
+            conflicts_json.push(@json.Json::object(conflict_obj))
+          }
           let base = [
             ("stateHash", jstr(merged.state_hash())),
             ("appendedEvents", jstr(new_events_text)),
+            ("conflicts", @json.Json::array(conflicts_json)),
+            ("conflictsCount", jnum(report.conflicts.length())),
           ]
           if snapshot_needed {
             base.push(("snapshot", jstr(merged.export_text())))

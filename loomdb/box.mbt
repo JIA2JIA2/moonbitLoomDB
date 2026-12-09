@@ -128,6 +128,8 @@ pub struct Box {
   mut search_index_id_index : Map[String, Int32]
   /// P1-a 倒排索引（3-gram 文本 + kind/field 精确匹配），与 search_index 同生命周期
   mut inverted_index_cache : InvertedIndex?
+  /// P1-c 版本向量增量缓存：author → max clock（None=未初始化）
+  mut agent_clocks_cache : Map[String, Int32]?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
@@ -223,6 +225,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     search_index_cache: None,
     search_index_id_index: Map([]),
     inverted_index_cache: None,
+    agent_clocks_cache: None,
     event_index_cache: None,
     cache_version: 0,
     state_hash_cache: None,
@@ -1167,6 +1170,18 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
   if event.clock > self.replayed_clock {
     self.replayed_clock = event.clock
   }
+  // P1-c 版本向量增量维护：author → max clock O(1)
+  match self.agent_clocks_cache {
+    Some(clocks) =>
+      match clocks.get(event.author) {
+        Some(current) =>
+          if event.clock > current {
+            clocks.set(event.author, event.clock)
+          }
+        None => clocks.set(event.author, event.clock)
+      }
+    None => ()
+  }
 }
 
 ///|
@@ -1400,6 +1415,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.search_index_id_index = Map([])
   self.inverted_index_cache = None
   self.event_index_cache = None
+  self.agent_clocks_cache = None
   self.cache_version = self.cache_version + 1
   self.state_hash_cache = None
   self.canonical_cache = None
@@ -3372,6 +3388,8 @@ fn Box::merge_events(
     duplicates,
     state_hash: self.state_hash(),
     new_events,
+    // P1-c 冲突可观测：merge 后派生 conflict_log（同字段/键相邻翻转统计）
+    conflicts: self.conflict_log(),
   })
 }
 
