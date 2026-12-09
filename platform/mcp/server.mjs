@@ -148,7 +148,7 @@ function taskDir(root, task) {
   return join(root, encodeURIComponent(task));
 }
 
-function readBoxAgent(root, task) {
+export function readBoxAgent(root, task) {
   const metaPath = join(taskDir(root, task), "box.json");
   if (!existsSync(metaPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
   return JSON.parse(readFileSync(metaPath, "utf8")).agent || "agent:planner";
@@ -220,7 +220,7 @@ function eventsLineCountOf(eventsPath) {
     .filter((line) => line.trim()).length;
 }
 
-function dataPath(root, task) {
+export function dataPath(root, task) {
   const snapshotPath = join(taskDir(root, task), "box.snapshot");
   const eventsPath = join(taskDir(root, task), "events.jsonl");
   if (!existsSync(snapshotPath)) {
@@ -247,7 +247,7 @@ function dataPath(root, task) {
 // P2 组合段（对齐 Python/JS _data）：落后窗口返回「快照文本 + delta JSONL」
 // 拼接（bridge 按行首切分），免全量 JSONL 传输；加密盒容器不可拼接 →
 // events 全量（慢但正确）。同步态返回快照原文，无快照返回 events 全量。
-function dataContent(root, task) {
+export function dataContent(root, task) {
   const snapshotPath = join(taskDir(root, task), "box.snapshot");
   const eventsPath = join(taskDir(root, task), "events.jsonl");
   if (!existsSync(snapshotPath)) {
@@ -297,7 +297,7 @@ function fingerprint(root, task) {
   return `${path}:${stat.size}:${stat.mtimeMs}`;
 }
 
-function readDataForRequest(root, task) {
+export function readDataForRequest(root, task) {
   const current = fingerprint(root, task);
   const previous = diskFingerprints.get(task);
   diskFingerprints.set(task, current);
@@ -307,7 +307,7 @@ function readDataForRequest(root, task) {
   return { data: dataContent(root, task), changed: current !== previous };
 }
 
-function updateFingerprint(root, task) {
+export function updateFingerprint(root, task) {
   try {
     diskFingerprints.set(task, fingerprint(root, task));
   } catch {
@@ -342,7 +342,7 @@ function saveSnapshotFile(root, task, snapshot) {
   writeFileSync(path, snapshot, "utf8");
 }
 
-function listBoxes(root) {
+export function listBoxes(root) {
   if (!existsSync(root)) return [];
   return readdirSync(root, { withFileTypes: true })
     .filter((entry) => entry.isDirectory())

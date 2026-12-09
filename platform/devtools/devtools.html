@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<!-- LoomDB Web DevTools · 本地可视化（只读观察镜：context / timeline / why / events） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>LoomDB DevTools</title>
+<style>
+  :root { --bg:#0f1420; --panel:#171e2e; --line:#2a3550; --fg:#dbe4f5; --dim:#8a97b5;
+          --acc:#5b9dff; --ok:#4cc38a; --warn:#e2b34c; --err:#e26d5c; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:14px/1.5 ui-monospace,monospace; display:flex; height:100vh; }
+  aside { width:230px; border-right:1px solid var(--line); padding:14px; overflow:auto; flex-shrink:0; }
+  aside h1 { font-size:15px; margin:0 0 4px; color:var(--acc); }
+  aside .sub { color:var(--dim); font-size:11px; margin-bottom:14px; }
+  .box-item { padding:7px 9px; border-radius:6px; cursor:pointer; color:var(--dim); }
+  .box-item:hover { background:var(--panel); }
+  .box-item.on { background:var(--panel); color:var(--fg); border-left:2px solid var(--acc); }
+  main { flex:1; overflow:auto; padding:18px 22px; }
+  h2 { font-size:14px; color:var(--acc); margin:22px 0 10px; border-bottom:1px solid var(--line); padding-bottom:5px; }
+  h2:first-child { margin-top:0; }
+  .cards { display:grid; grid-template-columns:repeat(auto-fill,minmax(230px,1fr)); gap:10px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .card .k { color:var(--dim); font-size:11px; }
+  .card .v { margin-top:3px; word-break:break-all; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:10px; font-size:11px; background:var(--line); }
+  .pill.ok { color:var(--ok); } .pill.warn { color:var(--warn); } .pill.err { color:var(--err); }
+  .ev { border-left:2px solid var(--line); margin-left:6px; padding:6px 0 6px 14px; }
+  .ev:hover { border-left-color:var(--acc); }
+  .ev .meta { color:var(--dim); font-size:11px; }
+  .ev .body { margin-top:2px; word-break:break-all; }
+  table { width:100%; border-collapse:collapse; }
+  td, th { border:1px solid var(--line); padding:4px 8px; text-align:left; font-size:12px; }
+  th { color:var(--dim); font-weight:normal; }
+  .empty { color:var(--dim); padding:14px; border:1px dashed var(--line); border-radius:8px; text-align:center; }
+  input { background:var(--panel); border:1px solid var(--line); color:var(--fg); padding:6px 9px; border-radius:6px; width:280px; font:inherit; }
+  button { background:var(--panel); border:1px solid var(--line); color:var(--acc); padding:6px 12px; border-radius:6px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--acc); }
+  #err { color:var(--err); padding:10px; }
+</style>
+</head>
+<body>
+<aside>
+  <h1>LoomDB DevTools</h1>
+  <div class="sub">本地只读观察镜</div>
+  <div id="boxes"><div class="empty">加载中…</div></div>
+</aside>
+<main>
+  <div id="err"></div>
+  <section id="view">
+    <div class="empty">← 从左侧选择一个记忆盒</div>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (sel) => document.querySelector(sel);
+let current = null;
+let refreshTimer = null;
+
+function setErr(msg) { $("#err").textContent = msg || ""; }
+async function getJson(url) {
+  const res = await fetch(url);
+  const body = await res.json();
+  if (!res.ok || body.error) throw new Error(body.error + ": " + (body.message || ""));
+  return body;
+}
+function esc(s) { return String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;" }[c])); }
+
+async function loadBoxes() {
+  const { boxes } = await getJson("/api/boxes");
+  const el = $("#boxes");
+  el.innerHTML = boxes.length
+    ? boxes.map((b) => `<div class="box-item" data-task="${esc(b.task)}">${esc(b.task)}</div>`).join("")
+    : `<div class="empty">（无盒子）</div>`;
+  el.querySelectorAll(".box-item").forEach((item) => {
+    item.onclick = () => selectBox(item.dataset.task);
+  });
+  if (!current && boxes.length) selectBox(boxes[0].task);
+}
+
+function pill(status) {
+  const cls = /fail|error|blocked/i.test(status) ? "err" : /done|ok|pass/i.test(status) ? "ok" : "warn";
+  return `<span class="pill ${cls}">${esc(status)}</span>`;
+}
+
+async function selectBox(task) {
+  current = task;
+  setErr("");
+  document.querySelectorAll(".box-item").forEach((i) => i.classList.toggle("on", i.dataset.task === task));
+  await render();
+  clearInterval(refreshTimer);
+  refreshTimer = setInterval(render, 5000); // 5s 自动刷新
+}
+
+async function render() {
+  if (!current) return;
+  try {
+    const [ctx, timeline] = await Promise.all([
+      getJson(`/api/context?task=${encodeURIComponent(current)}`),
+      getJson(`/api/timeline?task=${encodeURIComponent(current)}`),
+    ]);
+    renderContext(ctx);
+    renderTimeline(timeline);
+  } catch (e) { setErr("render: " + e.message); }
+}
+
+function renderContext(ctx) {
+  const facts = (ctx.facts || []);
+  const obs = (ctx.observations || []);
+  const decisions = (ctx.decisions || []);
+  const artifacts = (ctx.artifacts || []);
+  $("#view").innerHTML = `
+    <h2>当前状态 · ${esc(ctx.taskId || current)}</h2>
+    <div class="cards">
+      <div class="card"><div class="k">status</div><div class="v">${pill(ctx.status || "open")}</div></div>
+      <div class="card"><div class="k">owner / priority</div><div class="v">${esc(ctx.owner ?? "—")} / ${esc(ctx.priority ?? "—")}</div></div>
+      <div class="card"><div class="k">facts</div><div class="v">${facts.length}</div></div>
+      <div class="card"><div class="k">observations</div><div class="v">${obs.length}</div></div>
+      <div class="card"><div class="k">decisions</div><div class="v">${decisions.length}</div></div>
+      <div class="card"><div class="k">artifacts</div><div class="v">${artifacts.length}</div></div>
+      ${Object.entries(ctx.slots || {}).map(([k, v]) =>
+        `<div class="card"><div class="k">slot: ${esc(k)}</div><div class="v">${esc(v)}</div></div>`).join("")}
+      ${(ctx.fields || []).map((f) =>
+        `<div class="card"><div class="k">field: ${esc(f.field ?? f.name ?? "?")}</div><div class="v">${esc(f.value ?? "")}</div></div>`).join("")}
+    </div>
+    <h2>事实（facts）</h2>
+    ${facts.length ? `<table><tr><th>subject</th><th>predicate</th><th>object</th></tr>${facts.map((f) =>
+      `<tr><td>${esc(f.subject)}</td><td>${esc(f.predicate)}</td><td>${esc(f.object)}</td></tr>`).join("")}</table>`
+      : `<div class="empty">（无）</div>`}
+    <h2>解释回溯（why）—— 输入字段名查看来源事件链</h2>
+    <div><input id="why-field" placeholder="如 status"><button id="why-go">追溯</button></div>
+    <div id="why-out"></div>
+    <h2>观测 / 决策 / 产物</h2>
+    ${[...obs.map((o) => ({ kind: "observation", o })), ...decisions.map((d) => ({ kind: "decision", o: d })), ...artifacts.map((a) => ({ kind: "artifact", o: a }))]
+      .map(({ kind, o }) => `<div class="ev"><div class="meta">${kind} · <span class="pill ${o.status ? (/pass|ok/i.test(o.status) ? "ok" : /fail/i.test(o.status) ? "err" : "warn") : ""}">${esc(o.status || "")}</span></div><div class="body">${esc(o.summary || o.choice || o.uri || "")}</div></div>`).join("")
+      || `<div class="empty">（无）</div>`}
+  `;
+  $("#why-go").onclick = async () => {
+    const field = $("#why-field").value.trim();
+    if (!field) return;
+    try {
+      const why = await getJson(`/api/why?task=${encodeURIComponent(current)}&field=${encodeURIComponent(field)}`);
+      $("#why-out").innerHTML = `<pre style="white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px;">${esc(JSON.stringify(why, null, 2))}</pre>`;
+    } catch (e) { $("#why-out").innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  };
+}
+
+function renderTimeline(timeline) {
+  $("#view").innerHTML += `<h2>时间线（timeline · 解释回溯 M2）</h2>` +
+    (timeline.length
+      ? timeline.map((t) => `<div class="ev"><div class="meta">clock ${esc(t.clock ?? "?")} · ${esc(t.author ?? "")} · ${esc(t.kind ?? "")}</div><div class="body">${esc(t.summary || t.text || JSON.stringify(t.fields || t))}</div></div>`).join("")
+      : `<div class="empty">（空）</div>`);
+}
+
+loadBoxes().catch((e) => setErr("loadBoxes: " + e.message));
+</script>
+</body>
+</html>

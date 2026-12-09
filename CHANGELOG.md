@@ -4,6 +4,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- **Web DevTools 可视化（P3）**：`platform/devtools/`——Node 本地服务（默认
+  127.0.0.1:7777，LOOMBOX_DEVTOOLS_PORT 可调）+ 单文件前端页（原生 JS 无框
+  架依赖）。只读观察镜四视图：盒列表 / context 概览（status/facts/观测/决策/
+  产物/slots+fields 卡片）/ timeline 时间线（5s 自动刷新）/ why 字段解释回溯
+  （M2）。数据读取复用 MCP server 的 dataContent/双锚/组合段实现（export 导
+  出，不新增第四处落后检测同步点）；外部写感知指纹语义一致。探针
+  scripts/devtools_probe.mjs 9 断言挂聚合链（10→11 套件），套件排 p0 之后
+  （server 被杀时其 bridge 短暂孤儿，避免冷启动采样虚高）。
+
 ### Fixed
 
 - **restore 回归根因**（P2 收尾）：`Box::apply_delta_events` 只 push 不推进分配
