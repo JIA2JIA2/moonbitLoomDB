@@ -63,7 +63,7 @@ test "inverted search equals full scan across random text shapes" {
     // 单词 / 单词前缀 / 含词的长串 三类查询形态
     let query_text = match round % 3 {
       0 => word
-      1 => word.substring(start=0, end=3)
+      1 => word[:3].to_owned()
       _ => word + " extra"
     }
     let inverted = unwrap_hits(box.search(query_text))

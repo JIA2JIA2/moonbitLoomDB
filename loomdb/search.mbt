@@ -816,10 +816,10 @@ fn parse_across_cursor(cursor : String) -> (Int32, String)? {
   }
 }
 
-///|
-fn encode_across_cursor(position : Int32, task_id : String) -> String {
-  position.to_string() + ":" + task_id
-}
+// cursor 编码约定：客户端取末尾 hit 自拼 "position:taskId"（bridge 469 行
+// 注释、SDK docstring 一致）——encode_across_cursor 无调用方（SDK 直接手
+// 拼），已删除避免 unused 警告；parse_across_cursor 保留（query_across
+// 内部分页解析在用）。
 
 ///|
 pub fn Store::query_across(
