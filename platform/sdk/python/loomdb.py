@@ -1292,6 +1292,14 @@ class LoomBox:
             {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["events"]
 
+    def apply(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+        """公开写入口：ops 批量 apply（v2 协议），对齐 Go/Rust SDK 的 apply。
+
+        ops 为 bridge op 字典列表（如 {"op":"put_fact",...}）。Phase 0
+        sync-import 用本方法做 bundle 幂等导入（merge_events 按 id 去重，
+        重复导入无副作用）。"""
+        return self._apply(ops)
+
     def merge(self, other: "LoomBox") -> dict[str, Any]:
         result = self.bridge.call(
             {

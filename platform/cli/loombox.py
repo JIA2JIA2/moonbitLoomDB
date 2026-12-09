@@ -10,6 +10,7 @@ import io
 import json
 import os
 import shlex
+import socket
 import sys
 from pathlib import Path
 
@@ -212,6 +213,111 @@ def command_merge(args: argparse.Namespace) -> int:
 
 def command_path(args: argparse.Namespace) -> int:
     print(FileStore(args.root).events_path(args.task))
+
+
+def command_sync_export(args: argparse.Namespace) -> int:
+    """Phase 0 sync-git：bundle 导出（LOOMSYNC1 头+双锚+events JSONL）。"""
+    box = open_box(args, args.task)
+    events = box.export_events_jsonl()
+    lines = [line for line in events.splitlines() if line.strip()]
+    tail_clock = 0
+    if lines:
+        try:
+            tail_clock = int(json.loads(lines[-1]).get("clock", 0))
+        except (json.JSONDecodeError, ValueError, TypeError):
+            tail_clock = 0
+    head = {
+        "bundle": "LOOMSYNC1",
+        "task": args.task,
+        "fromMachine": socket.gethostname(),
+        "clock": tail_clock,
+        "count": len(lines),
+    }
+    body = json.dumps(head, ensure_ascii=False) + "\n" + "\n".join(lines)
+    if not body.endswith("\n"):
+        body += "\n"
+    Path(args.out).write_text(body, encoding="utf-8")
+    if not args.json:
+        print(f"exported {args.task}: {len(lines)} events (clock={tail_clock}) -> {args.out}")
+    else:
+        dump(head)
+    return 0
+
+
+def command_sync_import(args: argparse.Namespace) -> int:
+    """Phase 0 sync-git：bundle 导入（merge_events 按 id 去重幂等）。
+
+    本地盒不存在时按 bundle task 建盒（新机器首导入）；本地盒存在则
+    open 后走 SDK apply（data=bundle events 全量，重复导入无副作用）。"""
+    bundle_path = Path(args.bundle)
+    if not bundle_path.exists():
+        print(f"loombox: bundle 不存在: {args.bundle}", file=sys.stderr)
+        return 1
+    lines = [
+        line
+        for line in bundle_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    if not lines:
+        print("loombox: bundle 为空", file=sys.stderr)
+        return 1
+    head = json.loads(lines[0])
+    if head.get("bundle") != "LOOMSYNC1":
+        print("loombox: bundle 头非法（期望 LOOMSYNC1）", file=sys.stderr)
+        return 1
+    bundle_task = head.get("task", "")
+    if not bundle_task:
+        print("loombox: bundle 头缺 task", file=sys.stderr)
+        return 1
+    if args.task and args.task != bundle_task:
+        print(
+            f"loombox: bundle task={bundle_task} 与参数 task={args.task} 不一致",
+            file=sys.stderr,
+        )
+        return 1
+    # bundle events 是完整事件 JSONL（非 ops）——纯导入走 data 通道
+    # （bridge load_box 幂等合并，按 id 去重；ops 为空数组）。
+    events_lines = [line for line in lines[1:] if line.strip()]
+    events_data = "\n".join(events_lines)
+    box_json = Path(args.root) / bundle_task / "box.json"
+    if box_json.exists():
+        box = open_box(args, bundle_task)
+    else:
+        box = LoomBox.create(
+            bundle_task,
+            agent=getattr(args, "agent", None) or "agent:planner",
+            root=args.root,
+            bridge=args.bridge,
+            passphrase=resolve_passphrase(args),
+        )
+    payload = {
+        "op": "apply",
+        "taskId": bundle_task,
+        "agentId": box.agent,
+        "data": events_data,
+        "protocolVersion": 2,
+        "ops": [],
+    }
+    result = box.bridge.call(payload)
+    # 纯 data 导入（ops=[]）无 appendedEvents——导入后拉权威视图
+    # （export_events_jsonl，rewrite 后语义）覆盖本地盘面 events.jsonl，
+    # 完成 B 盘面闭环（后续写路径 data=events 全量继续正确）。
+    authoritative = box.export_events_jsonl()
+    if authoritative.strip():
+        ev_file = Path(args.root) / bundle_task / "events.jsonl"
+        ev_file.write_text(
+            authoritative if authoritative.endswith("\n") else authoritative + "\n",
+            encoding="utf-8",
+        )
+    if args.json:
+        dump(result)
+    else:
+        event_count = result.get("eventCount", "")
+        print(
+            f"imported {len(events_lines)} events into {bundle_task}: "
+            f"{result['stateHash']} (eventCount={event_count})"
+        )
+    return 0
     return 0
 
 
@@ -457,6 +563,22 @@ def build_parser() -> argparse.ArgumentParser:
     path = sub.add_parser("path")
     path.add_argument("task")
     path.set_defaults(func=command_path)
+
+    sync_export = sub.add_parser(
+        "sync-export", help="Phase 0 sync-git: export bundle (LOOMSYNC1 head + events JSONL)"
+    )
+    sync_export.add_argument("task")
+    sync_export.add_argument("--out", required=True, help="bundle 输出文件路径")
+    sync_export.add_argument("--agent", default=None)
+    sync_export.set_defaults(func=command_sync_export)
+
+    sync_import = sub.add_parser(
+        "sync-import", help="Phase 0 sync-git: import bundle（幂等，按 id 去重）"
+    )
+    sync_import.add_argument("task", nargs="?", default=None, help="可选，缺省用 bundle 头 task")
+    sync_import.add_argument("--bundle", required=True, help="bundle 输入文件路径")
+    sync_import.add_argument("--agent", default=None)
+    sync_import.set_defaults(func=command_sync_import)
 
     batch = sub.add_parser("batch", help="run multiple subcommands in one process")
     batch.add_argument("file", help="script file with one subcommand per line ('-' for stdin)")

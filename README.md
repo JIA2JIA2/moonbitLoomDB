@@ -618,7 +618,7 @@ M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
 | Web DevTools 可视化 | M2 验收后 | ✅ 已交付（`platform/devtools/`：Node 服务 + 四视图只读页面，探针 9 断言挂链） |
 | VS Code 侧边栏插件 | M3 + M4 验收后 | ✅ 骨架已交付（`vscode-extension/`：TreeView+命令，运行时验证须 VS Code 宿主） |
 | 多语言 SDK（Rust / Go） | M1 验收后 | ✅ 三 SDK 已交付：Shell（`platform/sdk/shell/`，11 断言）/Go（`platform/sdk/go/`，8 断言）/Rust（`platform/sdk/rust/`，9 断言含跨 SDK 互读），全部挂聚合链 |
-| 分布式跨机器同步服务 | 产品形态明确后 | 📄 设计文档已交付（`docs/distributed-sync-design.md` v0.1），实现待产品决策 |
+| 分布式跨机器同步服务 | 产品形态明确后 | ✅ Phase 0（sync-git）已交付：CLI `sync-export`/`sync-import`（bundle=LOOMSYNC1+events JSONL，幂等导入），设计文档 §7.1；Phase 1（静态 Hub）待决策 |
 
 ### 启动 DevTools
 
@@ -626,6 +626,14 @@ M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
 node platform/devtools/server.mjs --root .loombox --port 7777
 # 浏览器打开 http://127.0.0.1:7777/ —— 盒列表 / context / timeline / why 只读可视化
 node scripts/devtools_probe.mjs   # 端到端探针（11 断言：四视图含 health/causal）
+```
+
+### 分布式同步 Phase 0（sync-git）
+
+```bash
+python3 platform/cli/loombox.py --root $A sync-export sync-demo --out /shared/sync-demo.bundle.jsonl
+python3 platform/cli/loombox.py --root $B sync-import --bundle /shared/sync-demo.bundle.jsonl
+bash scripts/sync_git_probe.sh    # 五步金标准探针（收敛+幂等断言）
 ```
 
 ### Shell SDK（轻量集成）

@@ -6,6 +6,15 @@
 
 ### Added
 
+- **分布式同步 Phase 0 交付（P3 · sync-git）**：CLI `sync-export`/
+  `sync-import` 子命令（platform/cli/loombox.py，Python 层 ~120 行，
+  内核/bridge 零改动）——bundle=LOOMSYNC1 头（task/fromMachine/双锚）
+  + events JSONL（export_events_jsonl 权威视图）；导入走 data 通道
+  （bundle events 全量→bridge load_box 幂等合并，ops=[]，无 appended——
+  导入后拉权威视图覆盖本地盘面闭环）；新机器首导入自动建盒。五步
+  金标准探针 scripts/sync_git_probe.sh（A 写→导出→B 导入→B 写→导出→
+  A 导入→事件数/stateHash/幂等）挂聚合链（14→15 套件）。§6-1 tie
+  风险已实证解除（79f6b24）——Phase 0 实现即「§7.1 设计直接执行」。
 - **Web DevTools 可视化（P3）**：`platform/devtools/`——Node 本地服务（默认
   127.0.0.1:7777，LOOMBOX_DEVTOOLS_PORT 可调）+ 单文件前端页（原生 JS 无框
   架依赖）。只读观察镜四视图：盒列表 / context 概览（status/facts/观测/决策/
