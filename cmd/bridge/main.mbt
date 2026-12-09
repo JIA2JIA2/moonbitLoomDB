@@ -1553,6 +1553,15 @@ async fn main {
           // 还没服务过任何 request 且过了 sleep 仍然 EOF → stdin 真关了（不是 /dev/null polling 场景）
           break
         }
+        // P2 孤儿治理：已服务过的持久进程，EOF（宿主死亡/管道关闭）累计
+        // 60 次（每次 sleep 1s ≈ 60s+）后自杀——宿主异常退出（被 kill/
+        // 崩溃）时 SDK 侧清理（__del__ 在 CPython 退出序列不可靠、daemon
+        // idle timer 随宿主死）全部失效的场景兜底，防孤儿进程无限堆积。
+        // 宿主存活的 persistent 模式 stdin 管道保持打开，read_until 阻塞
+        // 不返回 None，不会误伤。
+        if served_any && eof_count >= 60 {
+          break
+        }
         slept_forever = true
       }
     }
