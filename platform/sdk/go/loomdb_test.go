@@ -117,4 +117,3 @@ func TestGoSDKEndToEnd(t *testing.T) {
 		t.Errorf("重开 hash 漂移: %s vs %s", h1, h2)
 	}
 }
-

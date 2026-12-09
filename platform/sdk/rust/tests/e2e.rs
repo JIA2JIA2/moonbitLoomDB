@@ -23,20 +23,33 @@ fn rust_sdk_end_to_end() {
 
     // 1. create
     let task_box = create(root.to_str().unwrap(), "demo-task", "agent:ci").expect("create 失败");
-    assert!(root.join("demo-task").join("box.json").exists(), "box.json 未落盘");
+    assert!(
+        root.join("demo-task").join("box.json").exists(),
+        "box.json 未落盘"
+    );
 
     // 2. list
     let tasks = list(root.to_str().unwrap());
-    assert_eq!(tasks, vec!["demo-task".to_string()], "list 期望 [demo-task]");
+    assert_eq!(
+        tasks,
+        vec!["demo-task".to_string()],
+        "list 期望 [demo-task]"
+    );
 
     // 3. set（写路径：data=events 全量 + appendedEvents 追加）
     let r1 = task_box.set("status", "in-progress").expect("set 失败");
-    assert_eq!(r1.get("ok").and_then(|v| v.as_bool()), Some(true), "set ok!=true");
+    assert_eq!(
+        r1.get("ok").and_then(|v| v.as_bool()),
+        Some(true),
+        "set ok!=true"
+    );
     let ev1 = task_box.events_all();
     assert_eq!(ev1.matches('\n').count(), 1, "set 后盘面应为 1 行");
 
     // 4. fact（appended 追加 → 盘面 2 行）
-    task_box.fact("deploy", "service", "api-gateway").expect("fact 失败");
+    task_box
+        .fact("deploy", "service", "api-gateway")
+        .expect("fact 失败");
     let ev2 = task_box.events_all();
     assert_eq!(ev2.matches('\n').count(), 2, "fact 后盘面应为 2 行");
 
@@ -48,15 +61,24 @@ fn rust_sdk_end_to_end() {
         "context status 期望 in-progress"
     );
     let facts_json = serde_json::to_string(ctx.get("facts").unwrap()).unwrap();
-    assert!(facts_json.contains("api-gateway"), "context facts 缺 api-gateway");
+    assert!(
+        facts_json.contains("api-gateway"),
+        "context facts 缺 api-gateway"
+    );
 
     // 6. timeline
     let tl = task_box.timeline().expect("timeline 失败");
-    assert!(tl.as_array().map(|a| a.len() >= 2).unwrap_or(false), "timeline 长度应 >=2");
+    assert!(
+        tl.as_array().map(|a| a.len() >= 2).unwrap_or(false),
+        "timeline 长度应 >=2"
+    );
 
     // 7. health
     let h = task_box.health().expect("health 失败");
-    assert!(h.get("contradictions").is_some(), "health 缺 contradictions 字段");
+    assert!(
+        h.get("contradictions").is_some(),
+        "health 缺 contradictions 字段"
+    );
 
     // 8. 重开（agent 从 box.json 恢复）+ StateHash 稳定
     let reopened = open(root.to_str().unwrap(), "demo-task");

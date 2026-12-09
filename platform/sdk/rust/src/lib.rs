@@ -36,21 +36,21 @@ fn bridge_path() -> Result<PathBuf, String> {
 }
 
 fn is_exec(p: &str) -> bool {
-    fs::metadata(p)
+    if fs::metadata(p)
         .map(|m| m.is_file())
-        .unwrap_or(false)
-        .then(|| {
+        .unwrap_or(false) { {
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                fs::metadata(p).map(|m| m.permissions().mode() & 0o111 != 0).unwrap_or(false)
+                fs::metadata(p)
+                    .map(|m| m.permissions().mode() & 0o111 != 0)
+                    .unwrap_or(false)
             }
             #[cfg(not(unix))]
             {
                 true
             }
-        })
-        .unwrap_or(false)
+        } } else { false }
 }
 
 fn which(name: &str) -> Result<PathBuf, ()> {
@@ -73,7 +73,9 @@ fn run_bridge(argv_req: &str, stdin_data: Option<&str>) -> Result<Value, String>
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
-        let mut child = cmd.spawn().map_err(|e| format!("loomdb: bridge 启动失败: {e}"))?;
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("loomdb: bridge 启动失败: {e}"))?;
         if let Some(stdin) = child.stdin.as_mut() {
             let _ = stdin.write_all(format!("{data}\n__END__\n").as_bytes());
         }
@@ -93,11 +95,16 @@ fn finish(output: std::process::Output, bridge: &Path) -> Result<Value, String> 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
     if !output.status.success() {
-        return Err(format!("loomdb: bridge 退出异常: {} stderr={}", output.status, stderr.trim()));
+        return Err(format!(
+            "loomdb: bridge 退出异常: {} stderr={}",
+            output.status,
+            stderr.trim()
+        ));
     }
     // 历史教训：取最后一行 JSON（防 stdout 残留行）
     let last = stdout.trim_end().rsplit('\n').next().unwrap_or("");
-    serde_json::from_str(last).map_err(|e| format!("loomdb: bridge 响应解析失败: {e} 行={last} bridge={bridge:?}"))
+    serde_json::from_str(last)
+        .map_err(|e| format!("loomdb: bridge 响应解析失败: {e} 行={last} bridge={bridge:?}"))
 }
 
 /// one-shot 调用：data 非空时走 stdin 段协议（argv 请求行 data:"@@stdin" +
@@ -157,7 +164,10 @@ impl LoomBox {
             "ops": ops,
         });
         let result = call(&payload, &self.events_all())?;
-        let appended = result.get("appendedEvents").and_then(|v| v.as_str()).unwrap_or("");
+        let appended = result
+            .get("appendedEvents")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         self.append_events(appended)?;
         Ok(result)
     }
@@ -169,7 +179,9 @@ impl LoomBox {
 
     /// 写事实（put_fact）。
     pub fn fact(&self, subject: &str, predicate: &str, object: &str) -> Result<Value, String> {
-        self.apply(&[json!({"op": "put_fact", "subject": subject, "predicate": predicate, "object": object})])
+        self.apply(&[
+            json!({"op": "put_fact", "subject": subject, "predicate": predicate, "object": object}),
+        ])
     }
 
     /// 读路径便捷方法：data=events 全量 → bridge op。
@@ -204,21 +216,35 @@ impl LoomBox {
     /// 状态指纹（响应 stateHash 字段）。
     pub fn state_hash(&self) -> Result<String, String> {
         let r = self.read_call("state_hash")?;
-        Ok(r.get("stateHash").and_then(|v| v.as_str()).unwrap_or("").to_string())
+        Ok(r.get("stateHash")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string())
     }
 }
 
 /// 建盒（box.json：task/agent）。
 pub fn create(root: &str, task: &str, agent: &str) -> Result<LoomBox, String> {
-    let agent = if agent.is_empty() { "agent:planner" } else { agent };
+    let agent = if agent.is_empty() {
+        "agent:planner"
+    } else {
+        agent
+    };
     let dir = Path::new(root).join(task);
     if dir.exists() {
         return Err(format!("loomdb: box exists: {task}"));
     }
     fs::create_dir_all(&dir).map_err(|e| format!("loomdb: mkdir 失败: {e}"))?;
-    fs::write(dir.join("box.json"), format!("{{\"task\":{task:?},\"agent\":{agent:?}}}\n"))
-        .map_err(|e| format!("loomdb: box.json 写入失败: {e}"))?;
-    Ok(LoomBox { root: root.to_string(), task: task.to_string(), agent: agent.to_string() })
+    fs::write(
+        dir.join("box.json"),
+        format!("{{\"task\":{task:?},\"agent\":{agent:?}}}\n"),
+    )
+    .map_err(|e| format!("loomdb: box.json 写入失败: {e}"))?;
+    Ok(LoomBox {
+        root: root.to_string(),
+        task: task.to_string(),
+        agent: agent.to_string(),
+    })
 }
 
 /// 打开已有盒（agent 从 box.json 读，缺省 agent:planner）。
@@ -233,7 +259,11 @@ pub fn open(root: &str, task: &str) -> LoomBox {
             }
         }
     }
-    LoomBox { root: root.to_string(), task: task.to_string(), agent }
+    LoomBox {
+        root: root.to_string(),
+        task: task.to_string(),
+        agent,
+    }
 }
 
 /// 列出根目录下的全部任务盒。

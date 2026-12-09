@@ -103,7 +103,7 @@ func (b *Bridge) call(payload map[string]any, data string) (map[string]any, erro
 
 // LoomBox 是本地任务记忆盒的句柄。
 type LoomBox struct {
-	Root   string  // 盒根目录（.loombox）
+	Root   string // 盒根目录（.loombox）
 	Task   string
 	Agent  string
 	Bridge *Bridge // 盒级 bridge（Create/Open 时定位，失败留 nil 到调用时报错）
