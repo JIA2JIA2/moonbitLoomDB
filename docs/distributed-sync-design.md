@@ -127,6 +127,32 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 每个阶段的验收都以「**两副本独立演化 → 各自 merge 对方 → 事件集相等 → stateHash 相等**」为
 金标准（Phase 0 即可全部复用既有 merge/锚/hash 设施，内核零改动）。
 
+### 7.1 Phase 0 实施细节（拍板材料）
+
+**CLI 子命令签名**（platform/cli/loombox.py，Python 层 ~80 行，内核零改动）：
+
+```
+loombox sync-export <task> --out <bundle文件> [--clock <锚>]   # 头(LOOMSYNC1+双锚)+events JSONL
+loombox sync-import <task> --bundle <bundle文件> [--json]      # bundle events → data=全量 → bridge apply（幂等）
+```
+
+**复用面**：
+- 导出：SDK `export_events_jsonl()`（权威视图，含 v4 组合段/rewrite 后语义）+ 双锚
+  （snapshotAnchor 或 events_line_count）
+- 导入：bridge apply（data=bundle events 全量——merge_events 按 id 去重幂等，重复导入无副作用；
+  tie 裁决确定性见 §6-1 实证）
+- 「git-as-transport」=bundle 文件放入 git 管理的交换目录（语义验证不依赖 git 搬运本身——
+  共享目录 cp 亦可跑通全部探针）
+
+**验证脚本**（scripts/sync_git_probe.sh，挂聚合链可选项）：
+1. 目录 A 建 task → 写 N 条 → `sync-export`（bundle v1）
+2. 目录 B `sync-import` → 事件数=N、hash_A_前段 与 B 对齐
+3. 目录 B 追加 M 条 → `sync-export`
+4. 目录 A `sync-import` → **事件数=N+M、A/B stateHash 一致**（金标准）
+5. 重放导入（幂等）→ 事件数不变（幂等性断言）
+
+**工作量**：~80 行 CLI + ~60 行探针；内核/bridge 零改动（纯 SDK/CLI 组合）。
+
 ## 8. 实现预估算力（供决策参考）
 
 - Phase 0：bundle 导出/导入 ~200 行（bridge 新 op 或 SDK 层拼装）+ 探针——内核零改动。
