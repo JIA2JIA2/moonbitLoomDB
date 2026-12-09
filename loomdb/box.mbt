@@ -126,6 +126,8 @@ pub struct Box {
   dependencies : Map[String, DependencyState]
   mut search_index_cache : Array[SearchHit]?
   mut search_index_id_index : Map[String, Int32]
+  /// P1-a 倒排索引（3-gram 文本 + kind/field 精确匹配），与 search_index 同生命周期
+  mut inverted_index_cache : InvertedIndex?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
@@ -220,6 +222,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     dependencies: Map([]),
     search_index_cache: None,
     search_index_id_index: Map([]),
+    inverted_index_cache: None,
     event_index_cache: None,
     cache_version: 0,
     state_hash_cache: None,
@@ -1395,6 +1398,7 @@ fn Box::rebuild(self : Box) -> Unit {
 fn Box::invalidate_caches(self : Box) -> Unit {
   self.search_index_cache = None
   self.search_index_id_index = Map([])
+  self.inverted_index_cache = None
   self.event_index_cache = None
   self.cache_version = self.cache_version + 1
   self.state_hash_cache = None
@@ -1590,13 +1594,20 @@ fn Box::upsert_search_hit(
   index_key : String,
   hit : SearchHit,
 ) -> Unit {
+  println("DBG upsert key=\{index_key} text=\{hit.text} posHint=\{hit.position}")
   match self.search_index_cache {
     Some(hits) =>
       match self.search_index_id_index.get(index_key) {
-        Some(pos) => hits[pos] = hit // LWW 覆盖同 id
+        Some(pos) => {
+          let old_hit = hits[pos]
+          hits[pos] = hit // LWW 覆盖同 id
+          // P1-a 倒排细粒度同步：旧 hit 的 gram/field 移除、新 hit 插入
+          self.inverted_replace_hit(old_hit, hit, pos)
+        }
         None => {
           self.search_index_id_index.set(index_key, hits.length())
           hits.push(hit)
+          self.inverted_insert_hit(hit, hits.length() - 1)
         }
       }
     None => () // 无缓存时跳过，下次 search_index() 会全量构建
@@ -1610,6 +1621,8 @@ fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
       match self.search_index_id_index.get(index_key) {
         Some(pos) => {
           ignore(hits.remove(pos))
+          // P1-a 倒排失效：删除后全量位置前移，惰性重建比逐条维护省
+          self.inverted_index_cache = None
           self.search_index_id_index.remove(index_key)
           // 删除后 pos 之后的所有 index 前移
           for k in self.search_index_id_index.keys() {

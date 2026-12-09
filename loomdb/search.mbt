@@ -1,4 +1,164 @@
 ///|
+///|
+/// P1-a 倒排索引：3-gram 文本倒排（保持 contains 子串语义：查询串的
+/// 全部 3-gram 命中为候选，contains 验证过滤假阳性）+ kind/field|value
+/// 精确匹配倒排。位置数组升序（hits 下标），查询结果序与全量扫描一致。
+pub(all) struct InvertedIndex {
+  gram_positions : Map[String, Array[Int32]]
+  kind_positions : Map[String, Array[Int32]]
+  field_positions : Map[String, Array[Int32]]
+}
+
+///|
+fn build_inverted_index(hits : Array[SearchHit]) -> InvertedIndex {
+  let index = InvertedIndex::{
+    gram_positions: Map([]),
+    kind_positions: Map([]),
+    field_positions: Map([]),
+  }
+  for pos in 0..<hits.length() {
+    index_insert_hit(index, hits[pos], pos)
+  }
+  index
+}
+
+///|
+fn inverted_grams(text : String) -> Array[String] {
+  // P1-a：gram 去重（同一文本中重复 gram 只索引一次，否则位置数组含
+  // 重复下标 → 同一 hit 被查询返回多次）。
+  let seen : Map[String, Bool] = Map([])
+  let grams : Array[String] = []
+  let push_gram = fn(gram : String) -> Unit {
+    match seen.get(gram) {
+      Some(_) => ()
+      None => {
+        seen.set(gram, true)
+        grams.push(gram)
+      }
+    }
+  }
+  let len = text.length()
+  if len < 3 {
+    if len > 0 {
+      push_gram(text)
+    }
+    return grams
+  }
+  let mut i = 0
+  while i + 3 <= len {
+    push_gram(text[i:i + 3].to_owned())
+    i = i + 1
+  }
+  grams
+}
+
+///|
+fn sorted_insert_pos(arr : Array[Int32], value : Int32) -> Unit {
+  arr.push(value)
+  let mut i = arr.length() - 1
+  while i > 0 && arr[i - 1] > arr[i] {
+    let tmp = arr[i]
+    arr[i] = arr[i - 1]
+    arr[i - 1] = tmp
+    i = i - 1
+  }
+}
+
+///|
+fn sorted_remove_pos(arr : Array[Int32], value : Int32) -> Unit {
+  let mut low = 0
+  let mut high = arr.length() - 1
+  while low <= high {
+    let mid = (low + high) / 2
+    match arr[mid].compare(value) {
+      0 => {
+        ignore(arr.remove(mid))
+        return
+      }
+      x if x < 0 => low = mid + 1
+      _ => high = mid - 1
+    }
+  }
+}
+
+///|
+fn index_insert_hit(index : InvertedIndex, hit : SearchHit, pos : Int32) -> Unit {
+  for gram in inverted_grams(hit.text) {
+    match index.gram_positions.get(gram) {
+      Some(arr) => sorted_insert_pos(arr, pos)
+      None => index.gram_positions.set(gram, [pos])
+    }
+  }
+  match index.kind_positions.get(hit.kind) {
+    Some(arr) => sorted_insert_pos(arr, pos)
+    None => index.kind_positions.set(hit.kind, [pos])
+  }
+  for kv in hit.fields {
+    let key = kv.0 + "|" + kv.1
+    match index.field_positions.get(key) {
+      Some(arr) => sorted_insert_pos(arr, pos)
+      None => index.field_positions.set(key, [pos])
+    }
+  }
+}
+
+///|
+fn index_remove_hit(index : InvertedIndex, hit : SearchHit, pos : Int32) -> Unit {
+  for gram in inverted_grams(hit.text) {
+    match index.gram_positions.get(gram) {
+      Some(arr) => sorted_remove_pos(arr, pos)
+      None => ()
+    }
+  }
+  match index.kind_positions.get(hit.kind) {
+    Some(arr) => sorted_remove_pos(arr, pos)
+    None => ()
+  }
+  for kv in hit.fields {
+    match index.field_positions.get(kv.0 + "|" + kv.1) {
+      Some(arr) => sorted_remove_pos(arr, pos)
+      None => ()
+    }
+  }
+}
+
+///|
+fn Box::inverted_index(self : Box) -> InvertedIndex {
+  match self.inverted_index_cache {
+    Some(index) => index
+    None => {
+      let index = build_inverted_index(self.search_index())
+      self.inverted_index_cache = Some(index)
+      index
+    }
+  }
+}
+
+///|
+fn Box::inverted_insert_hit(self : Box, hit : SearchHit, pos : Int32) -> Unit {
+  match self.inverted_index_cache {
+    Some(index) => index_insert_hit(index, hit, pos)
+    None => () // 未构建 → 惰性重建覆盖
+  }
+}
+
+///|
+fn Box::inverted_replace_hit(
+  self : Box,
+  old_hit : SearchHit,
+  new_hit : SearchHit,
+  pos : Int32,
+) -> Unit {
+  match self.inverted_index_cache {
+    Some(index) => {
+      index_remove_hit(index, old_hit, pos)
+      index_insert_hit(index, new_hit, pos)
+    }
+    None => ()
+  }
+}
+
+///|
 fn Box::search_index(self : Box) -> Array[SearchHit] {
   match self.search_index_cache {
     Some(cached) => cached
@@ -189,13 +349,52 @@ pub fn Box::search(
   if text.is_blank() {
     return Err(InvalidQuery)
   }
-  let hits : Array[SearchHit] = []
-  for hit in self.search_index() {
-    if hit.text.contains(text) {
-      hits.push(hit)
+  let hits = self.search_index()
+  // P1-a：3-gram 倒排候选 + contains 验证——候选集与事件数解耦。
+  // 短查询（<3 字符）无 gram 可用 → 全量扫描（原语义）。
+  if text.length() < 3 {
+    let fallback : Array[SearchHit] = []
+    for hit in hits {
+      if hit.text.contains(text) {
+        fallback.push(hit)
+      }
     }
+    return Ok(fallback)
   }
-  Ok(hits)
+  let inverted = self.inverted_index()
+  // 候选 = text 任一 3-gram 的位置数组（取最短者为种子）；某 gram 无命中
+  // → 必无子串命中，直接空结果。
+  let mut seed : Array[Int32]? = None
+  let mut i = 0
+  while i + 3 <= text.length() {
+    let gram = text[i:i + 3].to_owned()
+    match inverted.gram_positions.get(gram) {
+      Some(positions) =>
+        match seed {
+          Some(existing) =>
+            if positions.length() < existing.length() {
+              seed = Some(positions)
+            }
+          None => seed = Some(positions)
+        }
+      None => return Ok([])
+    }
+    i = i + 1
+  }
+  match seed {
+    Some(positions) => {
+      let result : Array[SearchHit] = []
+      for pos in positions {
+        let hit = hits[pos]
+        // gram 命中是超集（gram 位置可不连续），contains 验证过滤假阳性
+        if hit.text.contains(text) {
+          result.push(hit)
+        }
+      }
+      Ok(result)
+    }
+    None => Ok([])
+  }
 }
 
 ///|
@@ -263,9 +462,49 @@ pub fn Box::query(
       }
     None => -1
   }
+  let hits_all = self.search_index()
+  // P1-a：field+value 齐全时走 field 倒排直取（O(命中)），kind 过滤与
+  // 游标在命中集上应用；其余形态保留全量遍历（游标分页语义不变）。
+  let field_key = match options.field {
+    Some(field) =>
+      match options.value {
+        Some(value) => Some(field + "|" + value)
+        None => None
+      }
+    None => None
+  }
+  match field_key {
+    Some(key) => {
+      let hits : Array[SearchHit] = []
+      let inverted = self.inverted_index()
+      let positions = match inverted.field_positions.get(key) {
+        Some(value) => value
+        None => return Ok(hits)
+      }
+      let mut taken = 0
+      for pos in positions {
+        let hit = hits_all[pos]
+        if hit.position <= cursor {
+          continue
+        }
+        match options.kind {
+          Some(kind) => if hit.kind != kind { continue }
+          None => ()
+        }
+        hits.push(hit)
+        taken = taken + 1
+        match limit {
+          Some(maximum) => if taken >= maximum { break }
+          None => ()
+        }
+      }
+      return Ok(hits)
+    }
+    None => ()
+  }
   let hits : Array[SearchHit] = []
   let mut taken = 0
-  for hit in self.search_index() {
+  for hit in hits_all {
     if hit.position <= cursor {
       continue
     }
