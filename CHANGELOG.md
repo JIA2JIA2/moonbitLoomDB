@@ -15,6 +15,12 @@
   金标准探针 scripts/sync_git_probe.sh（A 写→导出→B 导入→B 写→导出→
   A 导入→事件数/stateHash/幂等）挂聚合链（14→15 套件）。§6-1 tie
   风险已实证解除（79f6b24）——Phase 0 实现即「§7.1 设计直接执行」。
+- **分布式同步 Phase 1 交付（P3 · 静态 Hub）**：CLI `sync-push`/`sync-pull`
+  子命令（Hub 目录=对象存储模拟，{hub}/{task}.bundle.jsonl 最新覆盖——
+  Hub 无状态信箱语义）。薄封装 sync-export/import（argparse Namespace
+  复制复用），收敛语义复用 merge_events id 去重幂等+compare_event 全序
+  确定性（§6-1 实证）。探针 scripts/sync_hub_probe.sh 三目录 push/pull
+  交替收敛 9 断言（含多轮收敛与金标准 hash 一致）挂聚合链（15→16 套件）。
 - **Web DevTools 可视化（P3）**：`platform/devtools/`——Node 本地服务（默认
   127.0.0.1:7777，LOOMBOX_DEVTOOLS_PORT 可调）+ 单文件前端页（原生 JS 无框
   架依赖）。只读观察镜四视图：盒列表 / context 概览（status/facts/观测/决策/

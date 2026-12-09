@@ -318,6 +318,27 @@ def command_sync_import(args: argparse.Namespace) -> int:
             f"{result['stateHash']} (eventCount={event_count})"
         )
     return 0
+
+
+def command_sync_push(args: argparse.Namespace) -> int:
+    """Phase 1 静态 Hub：bundle 推送到 Hub 目录（{hub}/{task}.bundle.jsonl，
+    最新覆盖——Hub 无状态信箱语义，merge_events id 去重幂等保证收敛）。"""
+    hub = Path(args.hub)
+    hub.mkdir(parents=True, exist_ok=True)
+    push_args = argparse.Namespace(**vars(args))
+    push_args.out = str(hub / f"{args.task}.bundle.jsonl")
+    return command_sync_export(push_args)
+
+
+def command_sync_pull(args: argparse.Namespace) -> int:
+    """Phase 1 静态 Hub：从 Hub 目录拉 bundle 导入（幂等）。"""
+    bundle = Path(args.hub) / f"{args.task}.bundle.jsonl"
+    if not bundle.exists():
+        print(f"loombox: Hub 中无 {args.task} 的 bundle: {bundle}", file=sys.stderr)
+        return 1
+    pull_args = argparse.Namespace(**vars(args))
+    pull_args.bundle = str(bundle)
+    return command_sync_import(pull_args)
     return 0
 
 
@@ -579,6 +600,20 @@ def build_parser() -> argparse.ArgumentParser:
     sync_import.add_argument("--bundle", required=True, help="bundle 输入文件路径")
     sync_import.add_argument("--agent", default=None)
     sync_import.set_defaults(func=command_sync_import)
+
+    sync_push = sub.add_parser(
+        "sync-push", help="Phase 1 静态 Hub：推送 bundle 到 Hub 目录（最新覆盖）"
+    )
+    sync_push.add_argument("task")
+    sync_push.add_argument("--hub", required=True, help="Hub 目录（对象存储模拟）")
+    sync_push.set_defaults(func=command_sync_push)
+
+    sync_pull = sub.add_parser(
+        "sync-pull", help="Phase 1 静态 Hub：从 Hub 目录拉取导入（幂等）"
+    )
+    sync_pull.add_argument("task")
+    sync_pull.add_argument("--hub", required=True)
+    sync_pull.set_defaults(func=command_sync_pull)
 
     batch = sub.add_parser("batch", help="run multiple subcommands in one process")
     batch.add_argument("file", help="script file with one subcommand per line ('-' for stdin)")
