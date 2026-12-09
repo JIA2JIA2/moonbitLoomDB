@@ -81,7 +81,13 @@ test "sorted_events merge path on repeated merge pushes converges" {
   }
   for batch in 0..<3 {
     for j in 0..<10 {
-      events.push(make_probe_event(batch * 10 + j + 5, "agent:m\{batch}", 50 + batch * 10 + j))
+      events.push(
+        make_probe_event(
+          batch * 10 + j + 5,
+          "agent:m\{batch}",
+          50 + batch * 10 + j,
+        ),
+      )
     }
     let got = sorted_events(events)
     let want = reference_sort(events)

@@ -305,7 +305,9 @@ test "wrong nonce length rejected" {
     "short-nonce",
   )
   expect_crypto_failed(
-    encrypt_container_text(key, "0123456789abcdef0123456701", "aad", "data", 0, -1),
+    encrypt_container_text(
+      key, "0123456789abcdef0123456701", "aad", "data", 0, -1,
+    ),
     "long-nonce",
   )
 }

@@ -113,7 +113,6 @@ test "apply_events_incremental reversed input also maintains fast-path fields" {
   assert_eq(inc.state_hash(), merged.state_hash())
 }
 
-
 ///|
 test "LOOMDB1 clock header roundtrip and legacy snapshot compatibility" {
   // P0-c：export_text 带 clock| 头；import 兼容旧快照（无 clock 行）

@@ -577,11 +577,12 @@ fn Box::export_base_text(self : Box) -> String {
 }
 
 ///|
+
 ///|
 /// P1 组合 data 的 delta 应用：直接 push + apply_one_event + rebuild 兜底
 /// （delta 契约「clock > 基线」在同 clock 并发事件下不成立——P1 修正）。
 /// 返回实际应用的事件数（调用方校验静默跳过）。
-pub fn Box::apply_delta_events(self : Box, delta : Array[Event]) -> Int {
+pub fn Box::apply_delta_events(self : Box, delta : Array[Event]) -> Int32 {
   let before = self.events.length()
   for event in delta {
     self.events.push(event)
@@ -1262,6 +1263,7 @@ pub fn restore_snapshot(
 }
 
 ///|
+
 ///|
 /// merge 到 a 并返回合并后的盒与 MergeReport（含 new_events：other 侧有
 /// 而主盒无的事件本体，协议 v4 merge 增量响应用）。merge_to_box 的薄壳。

@@ -20,7 +20,9 @@ fn unwrap_box_result(result : Result[Box, LoomError]) -> Box {
 }
 
 ///|
-fn unwrap_hits(result : Result[Array[SearchHit], LoomError]) -> Array[SearchHit] {
+fn unwrap_hits(
+  result : Result[Array[SearchHit], LoomError],
+) -> Array[SearchHit] {
   match result {
     Ok(hits) => hits
     Err(err) => abort("query failed: \{err.code()}")
@@ -38,15 +40,18 @@ test "inverted search equals full scan across random text shapes" {
   let box = unwrap_box_result(create_box("inv-equiv", agent_id="agent:p"))
   let mut seed : Int64 = 7L
   let words : Array[String] = [
-    "pnpm", "build", "deploy", "test", "release", "lockfile", "ci", "cache",
-    "matrix", "pipeline",
+    "pnpm", "build", "deploy", "test", "release", "lockfile", "ci", "cache", "matrix",
+    "pipeline",
   ]
   // 20 条 fact，文本由随机词拼接（含重复词制造 gram 重复场景）
   for i in 0..<20 {
     let (s1, w1) = inv_lcg(seed)
     let (s2, w2) = inv_lcg(s1)
     seed = s2
-    let text = words[w1 % words.length()] + " step" + i.to_string() + " " +
+    let text = words[w1 % words.length()] +
+      " step" +
+      i.to_string() +
+      " " +
       words[w2 % words.length()]
     let _ = unwrap_event_result(box.put_fact("k" + i.to_string(), "note", text))
   }
@@ -63,13 +68,15 @@ test "inverted search equals full scan across random text shapes" {
     }
     let inverted = unwrap_hits(box.search(query_text))
     // 全量扫描对照（旧实现语义）
-    let all = unwrap_hits(box.query({
-      kind: None,
-      field: None,
-      value: None,
-      limit: None,
-      cursor: None,
-    }))
+    let all = unwrap_hits(
+      box.query({
+        kind: None,
+        field: None,
+        value: None,
+        limit: None,
+        cursor: None,
+      }),
+    )
     let scanned : Array[SearchHit] = []
     for hit in all {
       if hit.text.contains(query_text) {
@@ -90,7 +97,9 @@ test "inverted field query equals full scan with kind filter" {
   let box = unwrap_box_result(create_box("inv-field", agent_id="agent:p"))
   let _ = unwrap_event_result(box.put_fact("repo", "tool", "pnpm"))
   let _ = unwrap_event_result(box.put_fact("repo", "lang", "moonbit"))
-  let _ = unwrap_event_result(box.add_observation("pnpm test", "fail", "1 failed"))
+  let _ = unwrap_event_result(
+    box.add_observation("pnpm test", "fail", "1 failed"),
+  )
   // field+value（无 kind）
   let no_kind = unwrap_hits(
     box.query({

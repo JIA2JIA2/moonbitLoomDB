@@ -1,4 +1,5 @@
 ///|
+
 ///|
 /// P1-a 倒排索引：3-gram 文本倒排（保持 contains 子串语义：查询串的
 /// 全部 3-gram 命中为候选，contains 验证过滤假阳性）+ kind/field|value
@@ -82,7 +83,11 @@ fn sorted_remove_pos(arr : Array[Int32], value : Int32) -> Unit {
 }
 
 ///|
-fn index_insert_hit(index : InvertedIndex, hit : SearchHit, pos : Int32) -> Unit {
+fn index_insert_hit(
+  index : InvertedIndex,
+  hit : SearchHit,
+  pos : Int32,
+) -> Unit {
   for gram in inverted_grams(hit.text) {
     match index.gram_positions.get(gram) {
       Some(arr) => sorted_insert_pos(arr, pos)
@@ -103,7 +108,11 @@ fn index_insert_hit(index : InvertedIndex, hit : SearchHit, pos : Int32) -> Unit
 }
 
 ///|
-fn index_remove_hit(index : InvertedIndex, hit : SearchHit, pos : Int32) -> Unit {
+fn index_remove_hit(
+  index : InvertedIndex,
+  hit : SearchHit,
+  pos : Int32,
+) -> Unit {
   for gram in inverted_grams(hit.text) {
     match index.gram_positions.get(gram) {
       Some(arr) => sorted_remove_pos(arr, pos)
@@ -807,6 +816,7 @@ fn parse_across_cursor(cursor : String) -> (Int32, String)? {
   }
 }
 
+///|
 fn encode_across_cursor(position : Int32, task_id : String) -> String {
   position.to_string() + ":" + task_id
 }

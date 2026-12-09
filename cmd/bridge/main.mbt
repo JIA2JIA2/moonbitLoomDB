@@ -14,12 +14,12 @@ const SNAPSHOT_INTERVAL : Int32 = 2000
 /// 分块累积、自行找换行，无单行长度限制；data 段累积指针摊还 O(N)。
 struct LineBuf {
   mut data : Array[Byte]
-  mut pos : Int // 已消费游标（data[pos..] 为未消费字节）
+  mut pos : Int32 // 已消费游标（data[pos..] 为未消费字节）
 }
 
 ///|
 fn LineBuf::new() -> LineBuf {
-  { data: [], pos: 0 }
+  { data: [], pos: 0, }
 }
 
 ///|
@@ -38,10 +38,10 @@ fn LineBuf::compact(self : LineBuf) -> Unit {
 ///|
 /// 从 LineBuf 提取 [start, end) 字节并解码 UTF-8（非法序列以空串兜底，
 /// 与原 text.read_until 的宽松行为相比属防御分支，正常流不会走到）。
-fn LineBuf::take(self : LineBuf, start : Int, end : Int) -> String {
+fn LineBuf::take(self : LineBuf, start : Int32, end : Int32) -> String {
   let units : Array[UInt32] = []
   for i in start..<end {
-    units.push(self.data[i].to_int().to_uint())
+    units.push(self.data[i].to_int().reinterpret_as_uint())
   }
   match @loomdb.utf8_decode(units) {
     Some(text) => text
@@ -71,11 +71,10 @@ async fn LineBuf::read_line(self : LineBuf) -> String? {
       return Some(line)
     }
     match @stdio.stdin.read() {
-      Some(chunk) => {
+      Some(chunk) =>
         for k in 0..<chunk.length() {
           self.data.push(chunk[k])
         }
-      }
       None => {
         // EOF：残行（无换行）作为最后一行
         if self.pos < self.data.length() {
@@ -300,7 +299,7 @@ pub struct BoxCache {
   touched : Map[String, Int64]
   // 容量上限（env LOOMBOX_CACHE_CAPACITY，默认 64）与 TTL 租约毫秒
   // （env LOOMBOX_CACHE_TTL_MS，默认 600000=10 分钟）
-  capacity : Int
+  capacity : Int32
   ttl_ms : Int64
 }
 
@@ -349,125 +348,131 @@ pub fn BoxCache::new() -> BoxCache {
   }
 }
 
-fn query_across_op(
-  input : @json.Json,
-) -> Result[@json.Json, @loomdb.LoomError] {
+///|
+fn query_across_op(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
   let agent_id = field_string(input, "agentId")
-  {
-    // P1-b 跨盒查询：filter/limit/cursor 下推到各盒（各自 top-limit），
-    // 合并按 task/position/kind/id 排序后全局截断。
-    // 数据段协议限制：stdin 只有 data/otherData 两段 → 支持前两个盒
-    // （taskIds[0]←data、taskIds[1]←otherData），更多盒由调用方分批。
-    let task_ids : Array[String] = match input {
-      @json.Json::Object(fields) =>
-        match fields.get("taskIds") {
-          Some(@json.Json::Array(items)) => {
-            let ids : Array[String] = []
-            for item in items {
-              match item {
-                @json.Json::String(value) => ids.push(value)
-                _ => ()
-              }
+  // P1-b 跨盒查询：filter/limit/cursor 下推到各盒（各自 top-limit），
+  // 合并按 task/position/kind/id 排序后全局截断。
+  // 数据段协议限制：stdin 只有 data/otherData 两段 → 支持前两个盒
+  // （taskIds[0]←data、taskIds[1]←otherData），更多盒由调用方分批。
+  let task_ids : Array[String] = match input {
+    @json.Json::Object(fields) =>
+      match fields.get("taskIds") {
+        Some(@json.Json::Array(items)) => {
+          let ids : Array[String] = []
+          for item in items {
+            match item {
+              @json.Json::String(value) => ids.push(value)
+              _ => ()
             }
-            ids
           }
-          _ => []
+          ids
         }
-      _ => []
-    }
-    if task_ids.is_empty() {
-      return Err(TaskNotFound)
-    }
-    let kind = field_optional(input, "kind")
-    let field = field_optional(input, "field")
-    let value = field_optional(input, "value")
-    let raw_limit = field_int(input, "limit")
-    let limit : Int32? = if raw_limit > 0 { Some(raw_limit) } else { None }
-    let cursor = field_optional(input, "cursor")
-    let merged : Array[@loomdb.SearchHit] = []
-    let data_primary = field_string(input, "data")
-    let data_secondary = field_string(input, "otherData")
-    for task_index in 0..<task_ids.length() {
-      let task_id = task_ids[task_index]
-      let data = if task_index == 0 {
-        data_primary
-      } else if task_index == 1 {
-        data_secondary
-      } else {
-        "" // 三盒以上需协议多段扩展，当前分批查询
+        _ => []
       }
-      let box = match load_box(task_id, agent_id, data) {
-        Ok(value) => value
-        Err(error) => return Err(error)
-      }
-      let task_cursor : String? = match cursor {
-        Some(value) =>
-          match value.find(":") {
-            Some(index) => {
-              let owner = value[index + 1:].to_owned()
-              if owner == task_id { Some(value) } else { None }
-            }
-            None => Some(value)
-          }
-        None => None
-      }
-      let options : @loomdb.QueryOptions = {
-        kind,
-        field,
-        value,
-        limit,
-        cursor: task_cursor,
-      }
-      match box.query(options) {
-        Ok(found) =>
-          for hit in found {
-            merged.push(hit)
-          }
-        Err(error) => return Err(error)
-      }
-    }
-    merged.sort_by(fn(a, b) {
-      let by_task = a.task_id.compare(b.task_id)
-      if by_task != 0 {
-        by_task
-      } else {
-        let by_position = a.position.compare(b.position)
-        if by_position != 0 {
-          by_position
-        } else {
-          let by_kind = a.kind.compare(b.kind)
-          if by_kind != 0 {
-            by_kind
-          } else {
-            a.id.compare(b.id)
-          }
-        }
-      }
-    })
-    let result_json : Array[@json.Json] = []
-    let mut taken = 0
-    for hit in merged {
-      if raw_limit > 0 && taken >= raw_limit {
-        break
-      }
-      let hit_fields : Map[String, @json.Json] = Map([])
-      for kv in hit.fields {
-        hit_fields.set(kv.0, jstr(kv.1))
-      }
-      let hit_obj : Map[String, @json.Json] = Map([])
-      hit_obj.set("kind", jstr(hit.kind))
-      hit_obj.set("id", jstr(hit.id))
-      hit_obj.set("text", jstr(hit.text))
-      hit_obj.set("taskId", jstr(hit.task_id))
-      hit_obj.set("eventId", jstr(hit.event_id))
-      hit_obj.set("position", jnum(hit.position))
-      hit_obj.set("fields", @json.Json::object(hit_fields))
-      result_json.push(@json.Json::object(hit_obj))
-      taken = taken + 1
-    }
-    // 分页：下轮 cursor 由调用方取末尾 hit 构造 position:taskId
-    Ok(ok_response(false, [("hits", @json.Json::array(result_json)), ("returned", jnum(taken))]))
+    _ => []
   }
+  if task_ids.is_empty() {
+    return Err(TaskNotFound)
+  }
+  let kind = field_optional(input, "kind")
+  let field = field_optional(input, "field")
+  let value = field_optional(input, "value")
+  let raw_limit = field_int(input, "limit")
+  let limit : Int32? = if raw_limit > 0 { Some(raw_limit) } else { None }
+  let cursor = field_optional(input, "cursor")
+  let merged : Array[@loomdb.SearchHit] = []
+  let data_primary = field_string(input, "data")
+  let data_secondary = field_string(input, "otherData")
+  for task_index in 0..<task_ids.length() {
+    let task_id = task_ids[task_index]
+    let data = if task_index == 0 {
+      data_primary
+    } else if task_index == 1 {
+      data_secondary
+    } else {
+      "" // 三盒以上需协议多段扩展，当前分批查询
+    }
+    let box = match load_box(task_id, agent_id, data) {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    let task_cursor : String? = match cursor {
+      Some(value) =>
+        match value.find(":") {
+          Some(index) => {
+            let owner = value[index + 1:].to_owned()
+            if owner == task_id {
+              Some(value)
+            } else {
+              None
+            }
+          }
+          None => Some(value)
+        }
+      None => None
+    }
+    let options : @loomdb.QueryOptions = {
+      kind,
+      field,
+      value,
+      limit,
+      cursor: task_cursor,
+    }
+    match box.query(options) {
+      Ok(found) =>
+        for hit in found {
+          merged.push(hit)
+        }
+      Err(error) => return Err(error)
+    }
+  }
+  merged.sort_by(fn(a, b) {
+    let by_task = a.task_id.compare(b.task_id)
+    if by_task != 0 {
+      by_task
+    } else {
+      let by_position = a.position.compare(b.position)
+      if by_position != 0 {
+        by_position
+      } else {
+        let by_kind = a.kind.compare(b.kind)
+        if by_kind != 0 {
+          by_kind
+        } else {
+          a.id.compare(b.id)
+        }
+      }
+    }
+  })
+  let result_json : Array[@json.Json] = []
+  let mut taken = 0
+  for hit in merged {
+    if raw_limit > 0 && taken >= raw_limit {
+      break
+    }
+    let hit_fields : Map[String, @json.Json] = Map([])
+    for kv in hit.fields {
+      hit_fields.set(kv.0, jstr(kv.1))
+    }
+    let hit_obj : Map[String, @json.Json] = Map([])
+    hit_obj.set("kind", jstr(hit.kind))
+    hit_obj.set("id", jstr(hit.id))
+    hit_obj.set("text", jstr(hit.text))
+    hit_obj.set("taskId", jstr(hit.task_id))
+    hit_obj.set("eventId", jstr(hit.event_id))
+    hit_obj.set("position", jnum(hit.position))
+    hit_obj.set("fields", @json.Json::object(hit_fields))
+    result_json.push(@json.Json::object(hit_obj))
+    taken = taken + 1
+  }
+  // 分页：下轮 cursor 由调用方取末尾 hit 构造 position:taskId
+  Ok(
+    ok_response(false, [
+      ("hits", @json.Json::array(result_json)),
+      ("returned", jnum(taken)),
+    ]),
+  )
 }
 
 ///|
@@ -509,7 +514,8 @@ fn load_box(
         Ok(value) => value
         Err(error) => return Err(error)
       }
-      let delta_events = match @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
+      let delta_events = match
+        @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
         Ok(value) => value
         Err(error) => return Err(error)
       }
@@ -561,11 +567,13 @@ fn load_box_for_merge(
       if !saw_delta {
         return @loomdb.import_box(data, agent_id, rebuild=false)
       }
-      let box = match @loomdb.import_box(snapshot_lines.join("\n"), agent_id, rebuild=false) {
+      let box = match
+        @loomdb.import_box(snapshot_lines.join("\n"), agent_id, rebuild=false) {
         Ok(value) => value
         Err(error) => return Err(error)
       }
-      let delta_events = match @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
+      let delta_events = match
+        @loomdb.decode_events_jsonl(delta_lines.join("\n")) {
         Ok(value) => value
         Err(error) => return Err(error)
       }
@@ -580,6 +588,7 @@ fn load_box_for_merge(
 }
 
 ///|
+
 ///|
 /// P2-1 惰性逐出：TTL 过期（租约）与容量超限（LRU 淘汰最久未访问）。
 /// 多盒长驻不再泄漏；被逐出的盒下次 cache miss（cacheHit=false），
@@ -1186,15 +1195,16 @@ fn run(
         for item in items {
           match item {
             @json.Json::Object(fields) =>
-              match (
-                fields.get("kind"),
-                fields.get("id"),
-                fields.get("text"),
-                fields.get("taskId"),
-                fields.get("eventId"),
-                fields.get("position"),
-                fields.get("fields"),
-              ) {
+              match
+                (
+                  fields.get("kind"),
+                  fields.get("id"),
+                  fields.get("text"),
+                  fields.get("taskId"),
+                  fields.get("eventId"),
+                  fields.get("position"),
+                  fields.get("fields"),
+                ) {
                 (
                   Some(@json.Json::String(kind)),
                   Some(@json.Json::String(id)),
