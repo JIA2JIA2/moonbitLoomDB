@@ -1,0 +1,62 @@
+{
+  "meta": {
+    "date": "2026-12-09T22:54:41+00:00",
+    "host": "ecs-eec4",
+    "python": "3.12.3",
+    "kernel": "6.8.0-136-generic",
+    "load_1min_at_calibration": 5.17,
+    "note": "本机（聚合链 CI 宿主）标定，5 轮全指标采集取各指标最优；CPU 口径（getrusage self+children，单元制）；异机运行请 --update-baseline 重标定"
+  },
+  "metrics": {
+    "context_200": {
+      "baseline": 2.129,
+      "gate": 8.19,
+      "kind": "read"
+    },
+    "state_hash_200": {
+      "baseline": 1.444,
+      "gate": 7.17,
+      "kind": "read"
+    },
+    "timeline_200": {
+      "baseline": 1.991,
+      "gate": 7.99,
+      "kind": "read"
+    },
+    "merge_200_idem": {
+      "baseline": 16.998,
+      "gate": 50.5,
+      "kind": "merge"
+    },
+    "fresh_open_1k": {
+      "baseline": 14.621,
+      "gate": 71.93,
+      "kind": "open"
+    },
+    "batch_apply_10k": {
+      "baseline": 1552.709,
+      "gate": 2329.06,
+      "kind": "batch"
+    },
+    "context_10k": {
+      "baseline": 110.78,
+      "gate": 171.17,
+      "kind": "read"
+    },
+    "state_hash_10k": {
+      "baseline": 29.652,
+      "gate": 49.48,
+      "kind": "read"
+    },
+    "merge_10k_idem": {
+      "baseline": 669.354,
+      "gate": 1029.03,
+      "kind": "merge"
+    },
+    "fresh_open_20k": {
+      "baseline": 240.01,
+      "gate": 410.01,
+      "kind": "open"
+    }
+  }
+}

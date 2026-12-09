@@ -63,6 +63,10 @@ fi
 run_suite "platform smoke" python3 scripts/platform_smoke.py
 run_suite "encrypt box e2e" python3 scripts/encrypt_box_test.py
 run_suite "p0 acceptance" python3 scripts/p0_acceptance.py
+# 性能门禁（阈值判定 + 趋势对比，scripts/perf_gate.py）：基线本机标定
+# （perf_baseline.json），聚合链负载下阈值含 1.5× 比例余量 + 按指标量级
+# 绝对余量；FAIL 阻断聚合链退出码。
+run_suite "perf gate" python3 scripts/perf_gate.py
 # 冷启动敏感套件（p0）之后的套件会留 bridge 孤儿（server/宿主被杀时无法
 # atexit close，等 EOF 自杀 60s）——排 p0 之后避免采样虚高。
 run_suite "devtools probe" node scripts/devtools_probe.mjs
