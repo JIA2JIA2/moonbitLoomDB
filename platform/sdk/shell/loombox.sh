@@ -23,9 +23,24 @@ loombox_bridge_path() {
     printf '%s' "$LOOMBOX_BRIDGE"
     return 0
   fi
-  here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd -P)
-  repo=$(dirname "$(dirname "$(dirname "$here")")")
-  for candidate in "$repo/dist/loombox-bridge" "$repo/_build/native/release/build/cmd/bridge/bridge.exe" "$(command -v loombox-bridge 2>/dev/null)"; do
+  # 定位本文件：bash source 时 $0 是宿主 shell，须用 BASH_SOURCE[0]（数组
+  # 语法 dash 不支持——经 BASH_VERSION 条件 + eval 延迟展开，dash 安全）；
+  # POSIX dot（. file）无路径信息 → $0 失效，靠 cwd 相对的 dist/_build fallback。
+  self="$0"
+  if [ -n "${BASH_VERSION:-}" ]; then
+    eval 'self=${BASH_SOURCE[0]}'
+  fi
+  here=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd -P 2>/dev/null) || here=""
+  repo=""
+  if [ -n "$here" ]; then
+    repo=$(dirname "$(dirname "$(dirname "$here")")")
+  fi
+  for candidate in \
+    "$repo/dist/loombox-bridge" \
+    "$repo/_build/native/release/build/cmd/bridge/bridge.exe" \
+    "$PWD/dist/loombox-bridge" \
+    "$PWD/_build/native/release/build/cmd/bridge/bridge.exe" \
+    "$(command -v loombox-bridge 2>/dev/null)"; do
     if [ -n "$candidate" ] && [ -x "$candidate" ]; then
       printf '%s' "$candidate"
       return 0
