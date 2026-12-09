@@ -219,7 +219,7 @@ def command_path(args: argparse.Namespace) -> int:
 def command_sync_export(args: argparse.Namespace) -> int:
     """Phase 0 sync-git：bundle 导出（LOOMSYNC1 头+双锚+events JSONL）。"""
     box = open_box(args, args.task)
-    events = box.export_events_jsonl()
+    events = box.export_events_jsonl(force_data=getattr(args, "force_data", False))
     lines = [line for line in events.splitlines() if line.strip()]
     tail_clock = 0
     if lines:
@@ -320,7 +320,12 @@ def command_sync_import(args: argparse.Namespace) -> int:
         "protocolVersion": 2,
         "ops": [],
     }
-    result = box.bridge.call(payload)
+    # force_data=True：合并后全量必须重传——cache-hit 省略 data 会让
+    # bridge 端盒停在旧状态，其后的 authoritative writeback 会用旧盒
+    # 覆盖刚合并的本地盘面（丢事件）。
+    result = box.bridge.call(payload, force_data=True)
+    if os.environ.get("LOOMBOX_DEBUG"):
+        print(f"DEBUG import: merged_lines={len(merged_lines)} data_lines={len([l for l in events_data.splitlines() if l.strip()])} eventCount={result.get('eventCount')}", file=sys.stderr)
     if args.json:
         dump(result)
     else:
@@ -398,7 +403,7 @@ def command_sync_push(args: argparse.Namespace) -> int:
         except Exception as error:
             if "E_NO_BUNDLE" not in str(error):
                 print(f"loombox: hub pull 失败（继续本地导出）: {error}", file=sys.stderr)
-        events = box.export_events_jsonl()
+        events = box.export_events_jsonl(force_data=True)
         lines = [line for line in events.splitlines() if line.strip()]
         tail_clock = 0
         if lines:
@@ -443,6 +448,11 @@ def command_sync_push(args: argparse.Namespace) -> int:
 
 def command_sync_pull(args: argparse.Namespace) -> int:
     """Phase 1 静态 Hub / Phase 2 URL Hub：从 Hub 拉 bundle 导入（幂等）。"""
+    # daemon 长驻进程：外部写盘面后强制重传 data（stale 冻结防御）
+    try:
+        open_box(args, args.task).bridge.invalidate(args.task)
+    except Exception:
+        pass
     if is_hub_url(args.hub):
         box_json = Path(args.root) / args.task / "box.json"
         if not box_json.exists():
@@ -497,17 +507,21 @@ def command_sync_watch(args: argparse.Namespace) -> int:
         # bridge 缓存标记已失效——每轮强制 invalidate 强制重传全量 data，
         # 否则 bridge 端盒冻结在旧状态（stale 数据冻结）。
         box_bridge.invalidate(args.task)
+        if os.environ.get("LOOMBOX_DEBUG"):
+            print(f"DEBUG watch: invalidated {args.task} on daemon bridge, _data lines={len([l for l in box_local._data().splitlines() if l.strip()])}", file=sys.stderr)
         # 本地 SDK 盒缓存同步清理（events mtime 缓存由 mtime 检查自愈，无需手动）
         box_local._events_cache = None
         for hub in hubs:
             pull_args = argparse.Namespace(**vars(args))
             pull_args.hub = hub
+            pull_args.force_data = True  # daemon 长驻进程：每轮强制重传 data
             try:
                 command_sync_pull(pull_args)
             except LoomError as error:
                 print(f"loombox: watch pull {hub} 失败: {error}", file=sys.stderr)
             push_args = argparse.Namespace(**vars(args))
             push_args.hub = hub
+            push_args.force_data = True
             try:
                 command_sync_push(push_args)
             except LoomError as error:

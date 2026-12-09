@@ -204,18 +204,20 @@ class Bridge:
 
     DATA_VIA_STDIN = "@@stdin"  # bridge 协议：events JSONL 从 stdin 单独传
 
-    def call(self, payload: dict[str, Any]) -> dict[str, Any]:
+    def call(self, payload: dict[str, Any], force_data: bool = False) -> dict[str, Any]:
         """发 JSON 请求，收 JSON 响应。
 
         - data 字段自动走 stdin（不嵌 argv）
         - 空 events 不传 data（bridge 用 BoxCache / create_box）
         - 非 reload + 已知 cache hit → 不传 data（bridge cache hit 时完全忽略 data）
+        - force_data=True：daemon 长驻进程外部更新盘面后强制重传全量 data
+          （cache-hit 省略 data 会让 bridge 端盒冻结在旧状态——stale 冻结防御）
         - 响应里的 cacheHit 自动更新本地 _cache_tasks 状态
         """
         task_id = payload.get("taskId", "")
         if self._use_persistent:
             try:
-                result = self._call_persistent(payload)
+                result = self._call_persistent(payload, force_data=force_data)
                 self._update_cache_state(task_id, result)
                 return result
             except LoomError as error:
@@ -235,7 +237,7 @@ class Bridge:
             except Exception:  # noqa: BLE001
                 self.close()
                 self._use_persistent = False
-        result = self._call_one_shot(payload)
+        result = self._call_one_shot(payload, force_data=force_data)
         self._update_cache_state(task_id, result)
         return result
 
@@ -311,8 +313,10 @@ class Bridge:
             raise LoomError(result.get("code", "E_BRIDGE_FAILED"))
         return result
 
-    def _call_one_shot(self, payload: dict[str, Any]) -> dict[str, Any]:
-        request, segments = self._prepare_request(payload)
+    def _call_one_shot(
+        self, payload: dict[str, Any], force_data: bool = False
+    ) -> dict[str, Any]:
+        request, segments = self._prepare_request(payload, force_data)
         input_text = self._encode_segments(segments) if segments else None
         proc = subprocess.run(
             [str(self.path), request],
@@ -1031,7 +1035,9 @@ class LoomBox:
         )
         return result["stateHash"]
 
-    def _apply(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+    def _apply(
+        self, ops: list[dict[str, Any]], force_data: bool = False
+    ) -> dict[str, Any]:
         # P1 发现：bridge persistent 模式的 stdio read_until 对超大 request
         # 行（~36KB，约 500 ops 嵌 argv）会静默退出（moonbitlang/async
         # 包行为）——SDK 端分片规避，规避大 payload。
@@ -1042,11 +1048,13 @@ class LoomBox:
         results: list[dict[str, Any]] = []
         for start in range(0, len(ops), 50):
             results.append(
-                self._apply_chunk(ops[start:start + 50])
+                self._apply_chunk(ops[start:start + 50], force_data=force_data)
             )
         return results[-1] if results else {"ok": True, "appendedEvents": "", "eventCount": self.store.events_tail_clock(self.task) or 0}
 
-    def _apply_chunk(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+    def _apply_chunk(
+        self, ops: list[dict[str, Any]], force_data: bool = False
+    ) -> dict[str, Any]:
         result = self.bridge.call(
             {
                 "op": "apply",
@@ -1290,23 +1298,34 @@ class LoomBox:
             payload["otherTaskId"] = others[0].task
         return self.bridge.call(payload)
 
-    def export_events_jsonl(self) -> str:
+    def export_events_jsonl(self, force_data: bool = False) -> str:
         """bridge events op：rewrite 后的权威全量事件 JSONL。
 
         P0-d v4 起 merge 响应为增量、盘上 events.jsonl 的历史段可能是
         import 前的原始行（重开时由 bridge import 路径 rewrite）——需要
-        rewrite 权威视图的场景（如跨 taskId 重写校验）用本方法。"""
+        rewrite 权威视图的场景（如跨 taskId 重写校验）用本方法。
+        force_data=True 用于 daemon 长驻进程外部更新盘面后的强制重传。"""
+        data = self._request_data()
         return self.bridge.call(
-            {"op": "events", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
+            {
+                "op": "events",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": data,
+            },
+            force_data=force_data,
         )["events"]
 
-    def apply(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+    def apply(
+        self, ops: list[dict[str, Any]], force_data: bool = False
+    ) -> dict[str, Any]:
         """公开写入口：ops 批量 apply（v2 协议），对齐 Go/Rust SDK 的 apply。
 
         ops 为 bridge op 字典列表（如 {"op":"put_fact",...}）。Phase 0
         sync-import 用本方法做 bundle 幂等导入（merge_events 按 id 去重，
-        重复导入无副作用）。"""
-        return self._apply(ops)
+        重复导入无副作用）。force_data=True 用于 daemon 长驻进程外部更新
+        盘面后的强制重传（stale 冻结防御）。"""
+        return self._apply(ops, force_data=force_data)
 
     def merge(self, other: "LoomBox") -> dict[str, Any]:
         result = self.bridge.call(

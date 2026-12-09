@@ -62,9 +62,9 @@ hA=$(statehash "$A" "$TASK"); hB=$(statehash "$B" "$TASK")
 check "3b. --once 收敛后 A/B hash 一致" "$([ -n "$hA" ] && [ "$hA" = "$hB" ] && echo 1)" "1"
 
 # 5. 实时性：A/B 双 daemon（interval=1s）后台跑，A 追加 2 条自动同步到 B
-LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$A" sync-watch "$TASK" --hub "$HUB" --interval 1 >"$A/daemon.log" 2>&1 &
+LOOMBOX_DEBUG=1 LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$A" sync-watch "$TASK" --hub "$HUB" --interval 1 >"$A/daemon.log" 2>&1 &
 DA_A=$!
-LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$B" sync-watch "$TASK" --hub "$HUB" --interval 1 >"$B/daemon.log" 2>&1 &
+LOOMBOX_DEBUG=1 LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$B" sync-watch "$TASK" --hub "$HUB" --interval 1 >"$B/daemon.log" 2>&1 &
 DA_B=$!
 sleep 1.5  # 等 daemon 首轮
 kill -0 "$DA_A" 2>/dev/null && echo "  daemon A 存活" || echo "  daemon A 已死"
@@ -76,6 +76,8 @@ from loomdb import LoomBox
 b = LoomBox.open(r"$TASK", agent="agent:A", root=r"$A")
 b.fact("live", "round", "r1")
 b.fact("live", "round", "r2")
+ev = b.export_events_jsonl()
+print("live 写入后 export 行数 =", len([l for l in ev.splitlines() if l.strip()]))
 PYEOF
 # 竞态容忍：双 daemon 的 bundle 覆盖竞态下中间态可能不收敛（任一方
 # 下轮 push 都带全量）——循环等待最终收敛（最多 10s），而非固定 sleep。

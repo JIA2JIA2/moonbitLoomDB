@@ -96,6 +96,11 @@ const server = createServer(async (req, res) => {
         res.end("E_BAD_BUNDLE");
         return;
       }
+      // Phase 2.5 评估结论：Hub 侧按 id 合并（merge-on-put）与 CLI
+      // sync-import 的按 id 合并落盘（2598931）双重合并冗余且引入
+      // 头锚失真缺陷（实测 E_IMPORT_FAILED）——保留覆盖写，竞态由
+      // CLI 侧解决（sync-push 先 pull 合并 + sync-import 按 id 合并
+      // 落盘不依赖 appended）。合并失败回退覆盖写的防御逻辑同样冗余。
       writeFileSync(bp, body);
       const size = statSync(bp).size;
       res.writeHead(200, { "content-type": "application/json" });
