@@ -2,6 +2,29 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式，版本号遵循语义化版本（SemVer）。
 
+## [Unreleased]
+
+### Added
+
+- **P0 存储与索引底座**（fea88a0…5932545，三指标验收 ALL PASS）：
+  - rebuild 快速路径（append/增量 apply 维护 replayed_count，免退化全量排序）
+  - sorted_events 尾部乱序段归并（merge 后免全量排序，幂等 merge 10k 168→100ms）
+  - 快照时钟头（LOOMDB1 clock| 行 + 加密容器 JSON 头 clock 字段）+ SDK 落后回退
+  - 协议 v4：组合 data（snapshot+delta，免全量 JSONL 解析）、merge 增量响应
+    （appendedEvents 取代全量导出）、snapshot 节流（lastSnapshotClock 阈值，
+    写放大 −80%）、SDK export_events_jsonl 权威视图
+  - search_index 持久化（dump/load op + clock/count 锚 + box.index 容器加密，
+    注入后 context 2-4ms 免惰性重建）
+  - 验收：10k 冷启动 67ms <100ms、断电窗口重开一致、20 进程并发压力 PASS
+    （scripts/p0_acceptance.py、scripts/stress_concurrent.py 挂聚合链）
+
+### Fixed
+
+- P0 验收暴露的真缺陷：SDK appendEvents 与 saveSnapshot 之间崩溃窗口重开丢
+  delta（落后回退修复）；encryptBox 容器 clock=0 致加密态重开直载陈旧快照
+  （双端补传 clock）；MCP dataPath 无落后检测（对齐 SDK）；load_box_for_merge
+  不支持 v4 组合段（otherData 落后窗口 E_IMPORT_FAILED）
+
 ## [0.1.2] - 2026-12-09
 
 ### Added
