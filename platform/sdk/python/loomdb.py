@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import pathlib
 import os
@@ -111,8 +112,26 @@ class Bridge:
         # P2：持久→one-shot 降级回调（LoomBox 注册）。降级后「cache hit 省略
         # data」的空串语义失效，回调负责按当前模式重算 payload data。
         self._on_persistent_loss = None
+        # P2 孤儿治理：30s 无调用自动 close（对齐 JS/MCP idle timer）——
+        # bridge 对 stdin EOF 不退出，宿主异常退出（被 kill/崩溃）时
+        # __del__ 不执行会留孤儿进程堆积。
+        self._idle_timer: threading.Timer | None = None
+        # __del__ 在 CPython 退出序列不可靠（threading 已 teardown 时锁/进程
+        # 操作失败被吞）——atexit 在解释器退出早期按注册序执行，close 的
+        # exit 行照常送达。close 幂等，多实例各自注册互不影响。
+        atexit.register(self.close)
 
     # ── 进程管理 ────────────────────────────────────────────────
+
+    def _reset_idle_timer(self) -> None:
+        """每次持久调用成功后重置；30s 无调用 → close（daemon 线程，
+        不阻塞宿主退出；下次 call 时 _ensure_running 自动重启进程）。"""
+        if self._idle_timer is not None:
+            self._idle_timer.cancel()
+        timer = threading.Timer(30.0, self.close)
+        timer.daemon = True
+        timer.start()
+        self._idle_timer = timer
 
     def _ensure_running(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -139,28 +158,33 @@ class Bridge:
         return task_id in self._cache_tasks
 
     def close(self) -> None:
-        if self._proc is not None:
-            try:
-                assert self._proc.stdin is not None
-                self._proc.stdin.write("exit\n")
-                self._proc.stdin.flush()
-                self._proc.wait(timeout=2)
-            except Exception:  # noqa: BLE001
+        # 锁保护：idle timer 的 daemon 线程回调与主线程 call 并发
+        with self._lock:
+            if self._idle_timer is not None:
+                self._idle_timer.cancel()
+                self._idle_timer = None
+            if self._proc is not None:
                 try:
-                    self._proc.kill()
+                    assert self._proc.stdin is not None
+                    self._proc.stdin.write("exit\n")
+                    self._proc.stdin.flush()
+                    self._proc.wait(timeout=2)
                 except Exception:  # noqa: BLE001
+                    try:
+                        self._proc.kill()
+                    except Exception:  # noqa: BLE001
+                        pass
+                try:
+                    stderr_out = self._proc.stderr.read() if self._proc.stderr else ""
+                    if stderr_out:
+                        print(f"DBG bridge stderr: {stderr_out[:500]}")
+                except Exception:
                     pass
-            try:
-                stderr_out = self._proc.stderr.read() if self._proc.stderr else ""
-                if stderr_out:
-                    print(f"DBG bridge stderr: {stderr_out[:500]}")
-            except Exception:
-                pass
-            self._proc = None
-            # P1 关键修复：bridge 死亡后 cache 标记必须失效——否则降级到
-            # one-shot 后 is_cached(task) 仍为 True，data 被省略，bridge 用
-            # 空盒应答（stateHash 全零/丢事件）。
-            self._cache_tasks = set()
+                self._proc = None
+                # P1 关键修复：bridge 死亡后 cache 标记必须失效——否则降级到
+                # one-shot 后 is_cached(task) 仍为 True，data 被省略，bridge 用
+                # 空盒应答（stateHash 全零/丢事件）。
+                self._cache_tasks = set()
 
     def __del__(self) -> None:
         try:
@@ -269,6 +293,8 @@ class Bridge:
             if not line:
                 stderr = self._proc.stderr.read() if self._proc.stderr else ""
                 raise LoomError("E_BRIDGE_FAILED", f"bridge exited. stderr: {stderr.strip()}")
+            # 存活调用 → 重置 idle 计时（锁内：与 timer 回调的 close 互斥）
+            self._reset_idle_timer()
         try:
             result = json.loads(line)
         except json.JSONDecodeError as exc:
