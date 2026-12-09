@@ -1610,7 +1610,10 @@ fn Box::upsert_search_hit(
   index_key : String,
   hit : SearchHit,
 ) -> Unit {
-  println("DBG upsert key=\{index_key} text=\{hit.text} posHint=\{hit.position}")
+  // P2 修复：此处曾有遗留调试 println——search_index 缓存构建后（如
+  // dump_search_index），每次 apply 的增量维护都会向 stdout 输出非 JSON
+  // 行，污染 bridge 持久协议流（SDK readline 解析 bad json → 误判进程死
+  // 亡 → 降级 one-shot 空盒毒化）。协议进程 stdout 只允许 JSON 响应行。
   match self.search_index_cache {
     Some(hits) =>
       match self.search_index_id_index.get(index_key) {
