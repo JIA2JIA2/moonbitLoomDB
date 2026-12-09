@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import pathlib
 import os
 import subprocess
 import threading
@@ -146,7 +147,17 @@ class Bridge:
                     self._proc.kill()
                 except Exception:  # noqa: BLE001
                     pass
+            try:
+                stderr_out = self._proc.stderr.read() if self._proc.stderr else ""
+                if stderr_out:
+                    print(f"DBG bridge stderr: {stderr_out[:500]}")
+            except Exception:
+                pass
             self._proc = None
+            # P1 关键修复：bridge 死亡后 cache 标记必须失效——否则降级到
+            # one-shot 后 is_cached(task) 仍为 True，data 被省略，bridge 用
+            # 空盒应答（stateHash 全零/丢事件）。
+            self._cache_tasks = set()
 
     def __del__(self) -> None:
         try:
@@ -238,7 +249,11 @@ class Bridge:
             body = request + "\n"
             if segments:
                 body += self._encode_segments(segments)
-            self._proc.stdin.write(body)
+            # P1：body 分块写——moonbit async stdio 对单次大 write（~40KB）
+            # 会静默退出，16KB 块写规避（对齐 bridge 协议无影响，__END__
+            # 边界不变）。
+            for offset in range(0, len(body), 16384):
+                self._proc.stdin.write(body[offset:offset + 16384])
             self._proc.stdin.flush()
             line = self._proc.stdout.readline()
             if not line:
@@ -863,11 +878,26 @@ class LoomBox:
                 or ev_clock is None
                 or ev_clock > snap_clock
             ):
-                # P0-c/d 落后或不可判定窗口：回退 events.jsonl 全量
-                # （v2 路径，慢但正确），宁可慢不可丢事件。加密盒常态：
-                # ENC1 行无法从密文提取时钟（ev_clock=None）→ 恒回退，
-                # 不直载可能陈旧的快照。
-                return self.events()
+                # P0-d v4 组合 data：明文盒拼 snapshot+delta（bridge 按行首
+                # 切分：event| 管道行 vs { 开头的 JSONL 行，delta 增量
+                # apply）——节流窗口/外部写落后时的快路径。加密盒容器不可
+                # 拼接 → 回退 events 全量（慢但正确）。不可判定（时钟提取
+                # 失败）也回退，宁可慢不可丢事件。
+                snap_path = self.store.snapshot_path(self.task)
+                head = snap_path.open(encoding="utf-8").readline()
+                if head.startswith(f"{ENC_SCHEME} "):
+                    return self.events()
+                snapshot_text = snap_path.read_text(encoding="utf-8")
+                delta_lines = []
+                for line in self.events().splitlines():
+                    if not line.strip():
+                        continue
+                    clock = self.store._extract_event_clock(line)
+                    if clock is not None and clock > (snap_clock or 0):
+                        delta_lines.append(line)
+                if delta_lines:
+                    return snapshot_text + "\n" + "\n".join(delta_lines)
+                return snapshot_text
             # 同步态：v4 直载快照（clock 头与事件尾一致，快照含全部事件）
             return self.store.snapshot(self.task)
         return self.events()
@@ -890,6 +920,17 @@ class LoomBox:
         return result["stateHash"]
 
     def _apply(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
+        # P1 发现：bridge persistent 模式的 stdio read_until 对超大 request
+        # 行（~36KB，约 500 ops 嵌 argv）会静默退出（moonbitlang/async
+        # 包行为）——SDK 端按 200 ops/批分片，规避大 payload。
+        results: list[dict[str, Any]] = []
+        for start in range(0, len(ops), 100):
+            results.append(
+                self._apply_chunk(ops[start:start + 100])
+            )
+        return results[-1] if results else {"ok": True, "appendedEvents": "", "eventCount": self.store.events_tail_clock(self.task) or 0}
+
+    def _apply_chunk(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
         result = self.bridge.call(
             {
                 "op": "apply",

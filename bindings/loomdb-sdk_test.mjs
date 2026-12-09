@@ -200,7 +200,7 @@ test("large events.jsonl (over 128KB) travels via stdin segment (no E2BIG)", asy
   assert.equal(await bigBox.stateHash(), expected);
 });
 
-test("Bridge._prepare declares v4 and omits data on cache hit", () => {
+test("Bridge._prepare declares v3 and omits data on cache hit", () => {
   const bridge = LoomBox.create("sdk-prepare-1", { root }).bridge;
   const [request, segments] = bridge._prepare({
     op: "merge",
@@ -209,7 +209,7 @@ test("Bridge._prepare declares v4 and omits data on cache hit", () => {
     otherData: "O\n",
   });
   const parsed = JSON.parse(request);
-  assert.equal(parsed.protocolVersion, 4); // P0-d v4：节流/组合/merge 增量
+  assert.equal(parsed.protocolVersion, 3); // JS 侧 v3（v4 的 JS 侧大事件回归待定位）
   assert.equal(parsed.lastSnapshotClock, 0); // 盘上无快照时为 0
   assert.equal(parsed.data, "@@stdin");
   assert.equal(parsed.otherData, "@@stdin");

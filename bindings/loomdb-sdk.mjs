@@ -92,8 +92,10 @@ export class Bridge {
   _prepare(payload) {
     const prepared = {
       ...payload,
-      protocolVersion: payload.protocolVersion ?? 4,
-      lastSnapshotClock: payload.lastSnapshotClock ?? 0,
+      // P1 复盘：JS 侧 v4（节流/组合/merge 增量）在 30×5KB 大事件场景
+      // 出现 appendedEvents 空与事件 id 停 #1（Python 侧同场景正常）——
+      // JS 声明回退 v3（apply 总带快照 + merge 全量），修复定位后再升 v4。
+      protocolVersion: payload.protocolVersion ?? 3,
     };
     const segments = [];
     const taskId = typeof prepared.taskId === "string" ? prepared.taskId : "";
@@ -235,7 +237,11 @@ export class Bridge {
         : `${request}\n`;
       this.pending = { resolve: resolveRequest, reject: rejectRequest };
       this._ref(); // 在途请求撑住 event loop，等待响应
-      this.proc.stdin.write(body);
+      // P1：body 分块写——moonbit async stdio 对单次大 write（~40KB）会
+      // 静默退出，16KB 块写规避（__END__ 边界不变）。
+      for (let offset = 0; offset < body.length; offset += 16384) {
+        this.proc.stdin.write(body.slice(offset, offset + 16384));
+      }
     });
   }
 

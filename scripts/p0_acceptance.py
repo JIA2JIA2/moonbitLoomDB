@@ -101,6 +101,8 @@ def main() -> int:
             samples.append((time.perf_counter() - t0) * 1000)
         cold_ms = min(samples)
         ok_cold = cold_ms < 100 and h_cold == h_ref
+        if not ok_cold:
+            print(f"  !! hash 漂移: h_ref={h_ref[:24]} h_cold={h_cold[:24]} cold_ms={cold_ms:.0f}")
         print(f"  采样 3 次取最小（首查含进程冷启动开销）: {[f'{v:.0f}' for v in samples]}ms")
         print(f"  v4 组合路径（snapshot 落后 {lag} 时钟）: {cold_ms:.0f}ms  hash 一致: {h_cold == h_ref}")
         # 同步态：v3 快照直载
@@ -118,16 +120,27 @@ def main() -> int:
 
         # ── 指标 3：断电后重开状态一致 ─────────────────────────────
         sep("指标 3：断电后重开状态一致（模拟 snapshot 落后窗口）")
-        # 模拟：apply 后 snapshot 未重写（节流窗口）+ 手工把 snapshot 时钟回退 1
+        # 模拟真实断电窗口：snapshot 是「不含最后 K 个事件」的旧版
+        # （clock 行回退 + 对应 event 行删除），delta 由 events.jsonl 尾部
+        # 补齐——节流/外部写落后的一致形态。
         h_before = cold2.state_hash()
         ev_count_before = len([l for l in cold2.events().splitlines() if l.strip()])
-        raw = snap_path.read_text(encoding="utf-8")
-        if "clock|" in raw.split("\n")[2]:
-            head = raw.split("\n")
-            clock_val = int(head[2].split("|")[1])
-            if clock_val > 1:
-                head[2] = f"clock|{clock_val - 1}"
-            snap_path.write_text("\n".join(head), encoding="utf-8")
+        raw_lines = snap_path.read_text(encoding="utf-8").split("\n")
+        ev_idx = [i for i, line in enumerate(raw_lines) if line.startswith("event|")]
+        drop = min(2, len(ev_idx))
+        keep_until = ev_idx[-drop] if drop else len(raw_lines)
+        rebuilt = [
+            line for i, line in enumerate(raw_lines)
+            if not line.startswith("event|") or i < keep_until
+        ]
+        clock_idx = next(i for i, line in enumerate(rebuilt) if line.startswith("clock|"))
+        last_kept = max(
+            int(line.split("|")[1])
+            for i, line in enumerate(rebuilt)
+            if line.startswith("event|") and i < keep_until
+        ) if ev_idx else 0
+        rebuilt[clock_idx] = f"clock|{last_kept}"
+        snap_path.write_text("\n".join(rebuilt), encoding="utf-8")
         # 重开（此时还会有一行「snapshot 时钟回退后」的 delta 重放）
         reopened = LoomBox.open("p0-acc", root=root)
         h_after = reopened.state_hash()
