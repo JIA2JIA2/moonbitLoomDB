@@ -372,11 +372,15 @@ class FileStore:
     def _looks_encrypted(text: str) -> bool:
         return text.startswith(f"{ENC_SCHEME} ") or text.startswith("ENC1:")
 
-    def snapshot_clock(self, task: str) -> int | None:
-        """box.snapshot 头部时钟（O(头) 读取，不解密 payload）。
+    def snapshot_anchor(self, task: str) -> tuple[int, int] | None:
+        """box.snapshot 头部锚（O(头) 读取，不解密 payload）：(clock, count)。
 
-        明文快照读 LOOMDB1 的 clock| 行；加密快照读 LOOMBOX-ENC1 容器
-        JSON 头的 clock 字段（P0-c）。解析失败返回 None（回退直载）。"""
+        P1 计数锚：clock 数值无法区分「同 clock 不同 author」的并发事件
+        （executor#2 与 planner#2 同 clock=2）——快照直载按 clock 判同步
+        会丢同 clock 的事件。事件计数严格单调（每事件 +1）作第二锚。
+        明文快照读 LOOMDB1 的 clock|/count| 行；加密快照读 LOOMBOX-ENC1
+        容器 JSON 头的 clock 字段（count 由 events.jsonl 行数对照）；
+        解析失败返回 None（回退全量）。"""
         path = self.snapshot_path(task)
         if not path.exists():
             return None
@@ -386,16 +390,30 @@ class FileStore:
                 if head.startswith(f"{ENC_SCHEME} "):
                     meta = json.loads(head.split(" ", 1)[1])
                     value = int(meta.get("clock", -1))
-                    return value if value >= 0 else None
+                    return (value, -1) if value >= 0 else None
                 handle.readline()  # task|
                 line = handle.readline()
-                while line.startswith("template|"):
+                clock = None
+                count = -1
+                while line.startswith("template|") or line.startswith("clock|") or line.startswith("count|"):
+                    if line.startswith("clock|"):
+                        clock = int(line.strip().split("|", 1)[1])
+                    elif line.startswith("count|"):
+                        count = int(line.strip().split("|", 1)[1])
                     line = handle.readline()
-                if line.startswith("clock|"):
-                    return int(line.strip().split("|", 1)[1])
+                if clock is None:
+                    return None
+                return (clock, count)
         except (OSError, json.JSONDecodeError, ValueError):
             return None
         return None
+
+    def events_line_count(self, task: str) -> int | None:
+        """events.jsonl 事件行数（P1 计数锚，行数严格单调：每事件 +1）。"""
+        path = self.events_path(task)
+        if not path.exists():
+            return None
+        return len([line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()])
 
     @staticmethod
     def _extract_event_clock(line: str) -> int | None:
@@ -427,7 +445,7 @@ class FileStore:
         仅在 snapshot 同步写入时同批生成（锚 = snapshot clock）；apply 后
         盘面演进由 load 时的锚校验兜底。"""
         data = json.dumps(payload, separators=(",", ":"))
-        snap_clock = self.snapshot_clock(task)
+        anchor = self.snapshot_anchor(task)
         if key:
             data = self._ensure_crypto().bridge.call(
                 {
@@ -436,7 +454,7 @@ class FileStore:
                     "nonce": os.urandom(12).hex(),
                     "aad": self._aad(task, "index"),
                     "data": data,
-                    "clock": snap_clock or 0,
+                    "clock": (anchor[0] if anchor else 0),
                 }
             )["cipher"]
         self._write_atomic(self.index_path(task), data)
@@ -654,7 +672,7 @@ class FileStore:
                     "nonce": os.urandom(12).hex(),
                     "aad": self._aad(task, "snapshot"),
                     "data": snapshot,
-                    "clock": self.events_tail_clock(task) or 0,
+                    "clock": self.store.events_line_count(task) or 0,
                 }
             )["cipher"]
         self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
@@ -787,7 +805,7 @@ class LoomBox:
         self._events_cache_mtime: float = 0.0
         # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
         # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
-        self._last_snapshot_clock = self.store.snapshot_clock(self.task) or 0
+        self._last_snapshot_clock = self.store.snapshot_anchor(self.task)[0] if self.store.snapshot_anchor(self.task) else 0
         # P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）
         index_payload = self.store.read_index(self.task, self.store.passphrase)
         if index_payload and index_payload.get("clock") == self._last_snapshot_clock:
@@ -874,34 +892,33 @@ class LoomBox:
         崩溃窗口内，快照时钟落后于事件日志——此时回退 events.jsonl 全量
         （v2 路径，慢但正确），宁可慢不可丢事件。"""
         if self.store.has_snapshot(self.task):
-            snap_clock = self.store.snapshot_clock(self.task)
-            ev_clock = self.store.events_tail_clock(self.task)
-            if (
-                snap_clock is None
-                or ev_clock is None
-                or ev_clock > snap_clock
-            ):
-                # P0-d v4 组合 data：明文盒拼 snapshot+delta（bridge 按行首
-                # 切分：event| 管道行 vs { 开头的 JSONL 行，delta 增量
-                # apply）——节流窗口/外部写落后时的快路径。加密盒容器不可
-                # 拼接 → 回退 events 全量（慢但正确）。不可判定（时钟提取
-                # 失败）也回退，宁可慢不可丢事件。
+            anchor = self.store.snapshot_anchor(self.task)
+            ev_count = self.store.events_line_count(self.task)
+            if anchor is None:
+                return self.events()
+            snap_clock, snap_count = anchor
+            if snap_count >= 0 and ev_count is not None and ev_count != snap_count:
+                # P1 计数锚（严格单调）：events.jsonl 行数 != 快照 count 即
+                # 落后（含「同 clock 不同 author」并发事件——clock 数值的
+                # 盲区，executor#2 与 planner#2 同 clock=2 曾致快照直载丢
+                # 事件）。P0-d v4 组合 data：明文盒拼 snapshot+delta（bridge
+                # 按行首切分：event| 管道行 vs { 开头的 JSONL 行，delta 增量
+                # apply）。加密盒容器不可拼接 → 回退 events 全量（慢但正确）。
                 snap_path = self.store.snapshot_path(self.task)
                 head = snap_path.open(encoding="utf-8").readline()
                 if head.startswith(f"{ENC_SCHEME} "):
                     return self.events()
                 snapshot_text = snap_path.read_text(encoding="utf-8")
-                delta_lines = []
-                for line in self.events().splitlines():
-                    if not line.strip():
-                        continue
-                    clock = self.store._extract_event_clock(line)
-                    if clock is not None and clock > (snap_clock or 0):
-                        delta_lines.append(line)
+                snap_event_count = sum(
+                    1 for line in snapshot_text.splitlines() if line.startswith("event|")
+                )
+                delta_lines = [
+                    line for line in self.events().splitlines() if line.strip()
+                ][snap_event_count:]
                 if delta_lines:
                     return snapshot_text + "\n" + "\n".join(delta_lines)
                 return snapshot_text
-            # 同步态：v4 直载快照（clock 头与事件尾一致，快照含全部事件）
+            # 同步态：v4 直载快照（锚一致，快照含全部事件）
             return self.store.snapshot(self.task)
         return self.events()
 

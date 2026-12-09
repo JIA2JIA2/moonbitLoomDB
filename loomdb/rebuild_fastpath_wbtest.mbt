@@ -128,13 +128,14 @@ test "LOOMDB1 clock header roundtrip and legacy snapshot compatibility" {
   assert_eq(lines[0], "LOOMDB1")
   assert_eq(lines[1], "task|clock-hdr")
   assert_eq(lines[2], "clock|2")
+  assert_eq(lines[3], "count|2") // P1 计数锚
   // 含 clock 头的快照往返
   let restored = unwrap_box(import_box(text, "agent:planner"))
   assert_eq(restored.state_hash(), box.state_hash())
   // 旧快照（无 clock 行）兼容：手工移除 clock 行后仍可导入
   let legacy_lines : Array[String] = []
   for line in lines {
-    if line != "clock|2" {
+    if line != "clock|2" && line != "count|2" {
       legacy_lines.push(line)
     }
   }

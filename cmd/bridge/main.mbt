@@ -427,11 +427,13 @@ fn load_box(
         Ok(value) => value
         Err(error) => return Err(error)
       }
-      let before = box.events.length()
-      let _ = box.apply_events_incremental(delta_events)
-      // 严格校验：delta 事件全部被应用（契约 clock > 快照基线由 SDK 的
-      // clock 过滤保证），任何静默跳过都意味着状态不一致，拒绝加载。
-      if box.events.length() - before != delta_events.length() {
+      // P1 修正：delta 契约「clock > 快照基线」在「同 clock 不同 author」
+      // 并发事件下不成立（executor#2 与 planner#2 同 clock=2 曾被跳过）——
+      // 改为直接 push + apply_one_event + rebuild 兜底（派生一致），严格
+      // 校验保留（静默跳过仍拒绝）。
+      let applied = box.apply_delta_events(delta_events)
+      // 严格校验：delta 事件全部被应用（静默跳过=状态不一致，拒绝加载）。
+      if applied != delta_events.length() {
         return Err(@loomdb.InvalidEvent)
       }
       return Ok(box)

@@ -89,9 +89,9 @@ def main() -> int:
         sep(f"指标 1：冷启动 < 100ms（{N} 事件）")
         h_ref = box.state_hash()
         # 节流窗口内：盘上 snapshot 可能落后 → _data() 组合 data（snapshot+delta）
-        lag = (box.store.events_tail_clock("p0-acc") or 0) - (
-            box.store.snapshot_clock("p0-acc") or 0
-        )
+        snap_lines = (Path(tmp) / "p0-acc" / "box.snapshot").read_text(encoding="utf-8")
+        snap_event_count = sum(1 for line in snap_lines.splitlines() if line.startswith("event|"))
+        lag = (box.store.events_line_count("p0-acc") or 0) - snap_event_count
         samples = []
         h_cold = h_ref
         for _ in range(3):

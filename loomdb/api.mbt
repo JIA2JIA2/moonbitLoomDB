@@ -578,6 +578,20 @@ fn Box::export_base_text(self : Box) -> String {
 
 ///|
 ///|
+/// P1 组合 data 的 delta 应用：直接 push + apply_one_event + rebuild 兜底
+/// （delta 契约「clock > 基线」在同 clock 并发事件下不成立——P1 修正）。
+/// 返回实际应用的事件数（调用方校验静默跳过）。
+pub fn Box::apply_delta_events(self : Box, delta : Array[Event]) -> Int {
+  let before = self.events.length()
+  for event in delta {
+    self.events.push(event)
+    self.apply_one_event(event)
+  }
+  self.rebuild()
+  self.events.length() - before
+}
+
+///|
 /// P0-e 索引持久化导出：search_index 缓存 + clock/count 一致性锚。
 /// 触发惰性构建（首个读查询同款成本），鉴权与 context 同款（读级）。
 pub fn Box::export_search_index(
@@ -632,6 +646,10 @@ pub fn Box::export_text(self : Box) -> String {
   // P0-c 快照时钟头：SDK 断电一致性检测用（events.jsonl 尾行 clock 与此
   // 对比，落后则回退 events 直载）。import 对旧快照（无此行）兼容。
   parts.push("clock|" + self.clock.to_string() + "\n")
+  // P1 计数锚：clock 数值无法区分「同 clock 不同 author」的并发事件
+  // （executor#2 与 planner#2 同 clock=2）——快照直载按 clock 判同步
+  // 会丢同 clock 的事件。事件计数严格单调（每事件 +1）作第二锚。
+  parts.push("count|" + self.stored_event_count().to_string() + "\n")
   parts.push(self.export_base_text())
   for event in ordered {
     parts.push("event|" + encode_event(event) + "\n")
@@ -703,7 +721,21 @@ pub fn import_box(
       }
     }
   }
+  let mut snapshot_count : Int32 = 0
+  if start < lines.length() {
+    let candidate = split_tokens(lines[start].to_owned())
+    if candidate.length() == 2 && candidate[0] == "count" {
+      match parse_int(candidate[1]) {
+        Some(value) => {
+          snapshot_count = value
+          start = start + 1
+        }
+        None => ()
+      }
+    }
+  }
   ignore(snapshot_clock)
+  ignore(snapshot_count)
   let events : Array[Event] = []
   let mut max_clock = 0
   let mut base_state : BoxBase? = None
