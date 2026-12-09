@@ -299,10 +299,10 @@ class Bridge:
         # （潜伏 bug：此前验证链全部跑 persistent 模式未暴露。）
         if not self._use_persistent:
             return
+        # P2-1 关键配套：bridge 开启 LRU/TTL 逐出后，cacheHit=false 也可能
+        # 是「曾被缓存但已被逐出」——按响应 cacheHit 判定（bridge 真缓存了
+        # 才允许后续省略 data），逐出后自动回退全量传输。
         if result.get("cacheHit"):
-            self._cache_tasks.add(task_id)
-        else:
-            # cache miss → 可能是第一次 call 或 reload → 也加进 set（下次就 hit 了）
             self._cache_tasks.add(task_id)
 
 
@@ -474,8 +474,11 @@ class FileStore:
         size = path.stat().st_size
         if size == 0:
             return 0
+        # P1 教训：大事件（单条 JSON 行可 >10KB）下尾 8KB 可能整段落在
+        # object 值内部（0 个完整事件行）→ 提取 None。加大到 64KB 覆盖
+        # 多个完整事件行。
         with open(path, encoding="utf-8") as handle:
-            handle.seek(max(0, size - 8192))
+            handle.seek(max(0, size - 65536))
             tail = handle.read()
         lines = [line for line in tail.splitlines() if line.strip()]
         if not lines:

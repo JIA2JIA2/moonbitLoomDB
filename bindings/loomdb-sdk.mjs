@@ -129,7 +129,9 @@ export class Bridge {
     this._ensureRunning();
     try {
       const result = await this._request(payload);
-      this._updateCacheState(payload.taskId);
+      // P2-1 关键配套：bridge 开启 LRU/TTL 逐出后按响应 cacheHit 判定
+      // （bridge 真缓存了才允许后续省略 data），逐出后自动回退全量传输。
+      this._updateCacheState(payload.taskId, result);
       return result;
     } catch (error) {
       // 仅桥接级故障回退 one-shot；应用级错误（权限/校验等）如实抛出，
@@ -245,11 +247,15 @@ export class Bridge {
     });
   }
 
-  _updateCacheState(taskId) {
+  _updateCacheState(taskId, result) {
     // 仅持久模式可标记缓存：one-shot 每次都是新进程（无 BoxCache），若标记
     // 会导致后续调用省略 data，bridge 用空盒覆盖真实状态（对齐 Python SDK）。
+    // P2-1 关键配套：按响应 cacheHit 判定（bridge 开启 LRU/TTL 逐出后，
+    // cacheHit=false 也可能是「曾被缓存但已被逐出」）。
     if (!taskId || !this.usePersistent) return;
-    this.cacheTasks.add(taskId);
+    if (result && result.cacheHit) {
+      this.cacheTasks.add(taskId);
+    }
   }
 
   // 同步 one-shot 调用：FileStore 的加密读写挂钩（同步 API）专用，
@@ -432,7 +438,9 @@ class FileStore {
     if (!existsSync(path)) return null;
     const size = statSync(path).size;
     if (size === 0) return 0;
-    const start = Math.max(0, size - 8192);
+    // P1 教训：大事件（单条 JSON 行可 >10KB）下尾 8KB 可能整段落在
+    // object 值内部 → 提取 None。加大到 64KB 覆盖多个完整事件行。
+    const start = Math.max(0, size - 65536);
     const fd = openSync(path, "r");
     const buf = Buffer.alloc(size - start);
     readSync(fd, buf, 0, size - start, start);

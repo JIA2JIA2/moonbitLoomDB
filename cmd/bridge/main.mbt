@@ -210,11 +210,57 @@ fn error_json(code : String) -> String {
 ///|
 pub struct BoxCache {
   boxes : Map[String, @loomdb.Box]
+  // P2-1 LRU/TTL：taskId → 最后访问时钟（@async.now() 毫秒）
+  touched : Map[String, Int64]
+  // 容量上限（env LOOMBOX_CACHE_CAPACITY，默认 64）与 TTL 租约毫秒
+  // （env LOOMBOX_CACHE_TTL_MS，默认 600000=10 分钟）
+  capacity : Int
+  ttl_ms : Int64
+}
+
+///|
+/// env 整数读取（缺失/非法回默认值）；手写 Int64 解析避免引入 strconv
+fn env_int(name : String, default_value : Int64) -> Int64 {
+  match @env.get_env_var(name) {
+    Some(value) => {
+      let trimmed = value.trim()
+      if trimmed.is_empty() {
+        return default_value
+      }
+      let mut result : Int64 = 0
+      let mut negative = false
+      let mut index = 0
+      let chars = Array::from_iter(trimmed.iter())
+      if chars[0] == '-' {
+        negative = true
+        index = 1
+      }
+      while index < chars.length() {
+        let code = chars[index].to_int()
+        if code < 48 || code > 57 {
+          return default_value
+        }
+        result = result * 10L + (code - 48).to_int64()
+        index = index + 1
+      }
+      if negative {
+        -result
+      } else {
+        result
+      }
+    }
+    None => default_value
+  }
 }
 
 ///|
 pub fn BoxCache::new() -> BoxCache {
-  { boxes: Map([]), }
+  {
+    boxes: Map([]),
+    touched: Map([]),
+    capacity: env_int("LOOMBOX_CACHE_CAPACITY", 64).to_int(),
+    ttl_ms: env_int("LOOMBOX_CACHE_TTL_MS", 600000),
+  }
 }
 
 fn query_across_op(
@@ -446,6 +492,51 @@ fn load_box_for_merge(
 }
 
 ///|
+///|
+/// P2-1 惰性逐出：TTL 过期（租约）与容量超限（LRU 淘汰最久未访问）。
+/// 多盒长驻不再泄漏；被逐出的盒下次 cache miss（cacheHit=false），
+/// SDK 侧按 cacheHit 判定是否省略 data（配套修复见三端 _update_cache_state）。
+fn BoxCache::evict_stale(self : BoxCache) -> Unit {
+  let now_ms = @async.now()
+  // 1) TTL 租约过期逐出
+  let expired : Array[String] = []
+  for kv in self.touched {
+    if now_ms - kv.1 > self.ttl_ms {
+      expired.push(kv.0)
+    }
+  }
+  for task_id in expired {
+    self.boxes.remove(task_id)
+    self.touched.remove(task_id)
+  }
+  // 2) 容量超限 LRU 逐出（淘汰 touched 最小 = 最久未访问）
+  while self.boxes.length() > self.capacity {
+    let mut oldest : String? = None
+    let mut oldest_touch : Int64 = 0
+    for kv in self.touched {
+      match oldest {
+        Some(_) =>
+          if kv.1 < oldest_touch {
+            oldest = Some(kv.0)
+            oldest_touch = kv.1
+          }
+        None => {
+          oldest = Some(kv.0)
+          oldest_touch = kv.1
+        }
+      }
+    }
+    match oldest {
+      Some(task_id) => {
+        self.boxes.remove(task_id)
+        self.touched.remove(task_id)
+      }
+      None => break
+    }
+  }
+}
+
+///|
 pub fn BoxCache::get_or_load(
   self : BoxCache,
   task_id : String,
@@ -453,9 +544,14 @@ pub fn BoxCache::get_or_load(
   data : String,
   reload : Bool,
 ) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError] {
+  self.evict_stale()
   if !reload {
     match self.boxes.get(task_id) {
-      Some(box) => return Ok((box, true))
+      Some(box) => {
+        // P2-1 访问即续约（LRU 依据刷新）
+        self.touched.set(task_id, @async.now())
+        return Ok((box, true))
+      }
       None => ()
     }
   }
@@ -465,6 +561,7 @@ pub fn BoxCache::get_or_load(
     Err(err) => return Err(err)
   }
   self.boxes.set(task_id, box)
+  self.touched.set(task_id, @async.now())
   Ok((box, false))
 }
 
@@ -475,6 +572,7 @@ pub fn BoxCache::set(
   box : @loomdb.Box,
 ) -> Unit {
   self.boxes.set(task_id, box)
+  self.touched.set(task_id, @async.now())
 }
 
 ///|

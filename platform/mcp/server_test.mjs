@@ -294,7 +294,7 @@ test("PersistentBridge prepares v2 payloads and omits data on cache hit", () => 
   assert.equal(JSON.parse(firstRequest).protocolVersion, 2);
   assert.equal(JSON.parse(firstRequest).data, "@@stdin");
   assert.deepEqual(firstSegments, ["EV\n"]);
-  pb._updateCacheState("t");
+  pb._updateCacheState("t", { cacheHit: true }); // P2-1：cacheHit 判定契约（LRU/TTL 逐出配套）
   const [hitRequest, hitSegments] = pb._prepareRequest({
     op: "context",
     taskId: "t",

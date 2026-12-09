@@ -60,7 +60,8 @@ export class PersistentBridge {
     this._ensureRunning();
     try {
       const result = await this._request(payload);
-      this._updateCacheState(payload.taskId);
+      // P2-1 关键配套：按响应 cacheHit 判定（LRU/TTL 逐出后自动回退全量）
+      this._updateCacheState(payload.taskId, result);
       return result;
     } catch (error) {
       if (error instanceof LoomError && error.code === "E_BRIDGE_FAILED") {
@@ -148,9 +149,13 @@ export class PersistentBridge {
     return [JSON.stringify(prepared), segments];
   }
 
-  _updateCacheState(taskId) {
-    // cache hit / 首次 miss 都标记：miss 时 data 已传、bridge 已缓存，下次省略
-    if (taskId) this.cacheTasks.add(taskId);
+  _updateCacheState(taskId, result) {
+    // 仅持久模式可标记缓存（对齐 loomdb-sdk.mjs）；P2-1 关键配套：按响应
+    // cacheHit 判定——LRU/TTL 逐出后 cacheHit=false，须回退全量传输。
+    if (!taskId || !this.usePersistent) return;
+    if (result && result.cacheHit) {
+      this.cacheTasks.add(taskId);
+    }
   }
 
   _callOneShot(payload) {
