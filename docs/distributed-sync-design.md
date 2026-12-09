@@ -117,12 +117,16 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 
 ## 7. 分阶段路线（若决定实现）
 
-| 阶段 | 交付 | 验证 |
-|---|---|---|
-| Phase 0 | Git-as-transport：`loombox sync-git` 子命令（bundle 导出/导入 + merge） | 两本地目录模拟两机器，merge 收敛 + stateHash 一致探针 |
-| Phase 1 | 静态 Hub：bundle 上传对象存储 + pull（curl 即可） | 两目录 + 静态目录模拟 Hub |
-| Phase 2 | 轻服务 Hub + 增量锚切片 + token | 双进程并发写入收敛探针 |
-| Phase 3 | P2P/实时（评估后再定） | — |
+| 阶段 | 交付 | 验证 | 状态 |
+|---|---|---|---|
+| Phase 0 | Git-as-transport：`sync-export`/`sync-import` 子命令（bundle 导出/导入，幂等导入） | 两本地目录模拟两机器，merge 收敛 + stateHash 一致探针 | ✅ 已交付（4ad635f，sync_git_probe 9 断言） |
+| Phase 1 | 静态 Hub：`sync-push`/`sync-pull`（Hub 目录=对象存储模拟，最新覆盖） | 三目录 push/pull 交替收敛 + 多轮收敛探针 | ✅ 已交付（507441e，sync_hub_probe 12 断言含离线丢失窗口消除 2598931） |
+| Phase 2 | 轻服务 Hub + 增量锚切片 + token | 双进程并发写入收敛探针 | ⏸ 待产品决策（服务端进程与鉴权为架构级新增） |
+| Phase 3 | P2P/实时（评估后再定） | — | 未启动 |
+
+> 实际交付命名：`sync-export`/`sync-import`（Phase 0）、`sync-push`/`sync-pull`（Phase 1）——
+> 与本表设计期的 `sync-git` 统称对应；Phase 1 的「bundle 上传对象存储」以静态目录模拟落地
+> （Hub 目录语义与对象存储一致，URL 化为部署细节）。
 
 每个阶段的验收都以「**两副本独立演化 → 各自 merge 对方 → 事件集相等 → stateHash 相等**」为
 金标准（Phase 0 即可全部复用既有 merge/锚/hash 设施，内核零改动）。
