@@ -87,6 +87,19 @@
     注入后 context 2-4ms 免惰性重建）
   - 验收：10k 冷启动 67ms <100ms、断电窗口重开一致、20 进程并发压力 PASS
     （scripts/p0_acceptance.py、scripts/stress_concurrent.py 挂聚合链）
+- **P1 查询与同步**（e1ec311/5c358f9/e74403f，三验收全过）：
+  - 倒排索引检索（P1-a）：search/query 走 3-gram+kind/field 倒排路径，与
+    全量扫描逐元素一致的等价性属性测试锁死（随机 30 轮三查询形态）
+  - 冲突可观测（P1-c）：merge 响应 conflictsCount+冲突明细（同键不同值/
+    同 id 不同内容），SDK/MCP 透出
+  - query_across 下推+桥接（P1-e/b）：filter/limit/cursor 下推到各盒各自
+    top-limit、合并层 top-k；cursor 编码约定「position:taskId」客户端自拼
+- **P2 运行时**（3fa78aa，验收脚本挂聚合链）：
+  - BoxCache LRU+容量上限+TTL 租约（LOOMBOX_CACHE_CAPACITY/TTL_MS 可调，
+    多盒长驻不再无界泄漏）；get_or_load 惰性逐出+访问续约，响应 cacheHit
+    透出（三端 SDK 按命中判定标记，逐出后自动回退全量传输）
+  - P2-2 定论不做：MoonBit async=单线程协程，CPU 密集 replay 无真并行；
+    P2-3 PBKDF2 100k=266ms 平衡点（LOOMBOX_KDF_ITERATIONS 可调）
 
 ### Fixed
 
@@ -94,6 +107,12 @@
   delta（落后回退修复）；encryptBox 容器 clock=0 致加密态重开直载陈旧快照
   （双端补传 clock）；MCP dataPath 无落后检测（对齐 SDK）；load_box_for_merge
   不支持 v4 组合段（otherData 落后窗口 E_IMPORT_FAILED）
+- **P1 计数锚修复**（0c669d2）：clock 数值无法区分「同 clock 不同 author」
+  并发事件（executor#2 与 planner#2 同 clock 快照直载丢事件）——export_text
+  新增 count| 事件计数第二锚（双锚契约：行数+时钟严格单调）、SDK/MCP 双端
+  对齐、bridge load_box 组合 delta 契约修正+公开 apply_delta_events 桥接
+- MCP eventsTailClockOf 尾窗 8KB→64KB（74dbf9f）：大事件行 >10KB 落 object
+  值内部致时钟提取 None——对齐双端 P1 教训
 
 ## [0.1.2] - 2026-12-09
 
