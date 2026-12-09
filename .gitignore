@@ -28,3 +28,4 @@ dist/
 .loombox*/
 node_modules/
 __pycache__/
+platform/sdk/rust/target/
