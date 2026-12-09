@@ -180,7 +180,9 @@ function snapshotClockOf(snapshotPath) {
 }
 
 function eventsTailClockOf(eventsPath, size) {
-  const start = Math.max(0, size - 8192);
+  // P1 教训：大事件（单条 JSON 行可 >10KB）下尾 8KB 可能整段落在
+  // object 值内部 → 提取 None。加大到 64KB 覆盖多个完整事件行。
+  const start = Math.max(0, size - 65536);
   const fd = openSync(eventsPath, "r");
   const buf = Buffer.alloc(size - start);
   readSync(fd, buf, 0, size - start, start);
