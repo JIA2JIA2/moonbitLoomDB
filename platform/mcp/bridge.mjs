@@ -121,7 +121,11 @@ export class PersistentBridge {
         ? `${request}\n${segments.map((segment) => `${segment}\n__END__\n`).join("")}`
         : `${request}\n`;
       this.pending = { resolve: resolveRequest, reject: rejectRequest };
-      this.proc.stdin.write(body);
+      // P1：body 分块写（对齐 loomdb-sdk.mjs——moonbit async stdio 对
+      // 单次大 write（~40KB）会静默退出，16KB 块写规避）。
+      for (let offset = 0; offset < body.length; offset += 16384) {
+        this.proc.stdin.write(body.slice(offset, offset + 16384));
+      }
     });
   }
 
