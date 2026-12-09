@@ -33,8 +33,13 @@
 - **JS SDK 协议升级 v4**：当初回退 v3 的大事件回归（appendedEvents 空与
   事件 id 停 #1）真凶已定位并修复（调试 println 协议流污染 + 降级空盒
   毒化）——v3/v4 大事件对照探针一致（30×5KB：timeline 30、context 30
-  facts、hash 一致、persistent 稳定），恢复 v4 节流/组合/merge 增量契约；
-  落后窗口由 _data() 同步态直载/回退 events 全量兜底。
+  facts、hash 一致、persistent 稳定），恢复 v4 节流/组合/merge 增量契约。
+- **JS v4 组合段拼接（对齐 Python）**：snapshotAnchor 双锚（明文快照
+  clock|+count| 行、加密容器头 JSON clock/count，存量无 count 字段退化
+  clock 对照）+ eventsLineCount + _data() 落后窗口组合段（快照文本+
+  delta JSONL，bridge 按行首切分）——10k 盒落后窗口 reload 传输 3159→
+  1162KB（−63%），reload hash/timeline/context 全一致；加密盒容器不可
+  拼接仍回退 events 全量。
 
 ### Added
 

@@ -404,10 +404,12 @@ class FileStore {
     return text.startsWith(`${ENC_SCHEME} `) || text.startsWith("ENC1:");
   }
 
-  // box.snapshot 头部时钟（O(头) 读取，不解密 payload）。
-  // 明文快照读 LOOMDB1 的 clock| 行；加密快照读 LOOMBOX-ENC1 容器 JSON
-  // 头的 clock 字段（P0-c）。解析失败返回 null（回退直载）。
-  snapshotClock(task) {
+  // box.snapshot 头部锚（O(头) 读取，不解密 payload）。
+  // 明文快照读 LOOMDB1 的 clock| 行 + count| 行（P1 计数锚）；加密快照读
+  // LOOMBOX-ENC1 容器 JSON 头的 clock/count 字段（P0-c/P2 计数锚）。
+  // 解析失败返回 null（调用方回退直载/全量）；count 缺失（存量容器）为 -1
+  // （调用方退化为 clock 对照，与 Python snapshot_anchor 兼容）。
+  snapshotAnchor(task) {
     const path = this.snapshotPath(task);
     if (!existsSync(path)) return null;
     try {
@@ -419,20 +421,45 @@ class FileStore {
       const lines = headText.split("\n");
       if (lines[0].startsWith(`${ENC_SCHEME} `)) {
         const meta = JSON.parse(lines[0].slice(ENC_SCHEME.length + 1));
-        const value = Number(meta.clock ?? -1);
-        return value >= 0 ? value : null;
+        const clock = Number(meta.clock ?? -1);
+        if (clock < 0) return null;
+        // 存量容器头无 count 字段 → -1（未知，clock 对照兜底）
+        const count = Number(meta.count ?? -1);
+        return { clock, count };
       }
       let idx = 2; // LOOMDB1=0、task=1，从 template/clock 行起
       while (idx < lines.length && lines[idx].startsWith("template|")) idx += 1;
       const clockLine = lines[idx];
-      if (clockLine && clockLine.startsWith("clock|")) {
-        const value = Number.parseInt(clockLine.slice(6), 10);
-        return Number.isFinite(value) ? value : null;
-      }
+      if (!clockLine || !clockLine.startsWith("clock|")) return null;
+      const clock = Number.parseInt(clockLine.slice(6), 10);
+      if (!Number.isFinite(clock)) return null;
+      const countLine = lines[idx + 1];
+      const count =
+        countLine && countLine.startsWith("count|")
+          ? Number.parseInt(countLine.slice(6), 10)
+          : -1; // 旧版快照无 count| 行 → 未知
+      return { clock, count: Number.isFinite(count) ? count : -1 };
     } catch {
       return null;
     }
-    return null;
+  }
+
+  // box.snapshot 头部时钟（O(头) 读取，不解密 payload）——anchor 的 clock 快捷取值。
+  snapshotClock(task) {
+    const anchor = this.snapshotAnchor(task);
+    return anchor ? anchor.clock : null;
+  }
+
+  // events.jsonl 行数（O(全量) 读，P1 计数锚的对照值）。
+  eventsLineCount(task) {
+    const path = this.eventsPath(task);
+    if (!existsSync(path)) return null;
+    try {
+      const data = readFileSync(path, "utf8");
+      return data.split(/\r?\n/).filter((line) => line.trim()).length;
+    } catch {
+      return null;
+    }
   }
 
   // events.jsonl 尾行事件 clock（尾部 8KB 读，O(尾块)）。
@@ -868,19 +895,41 @@ export class LoomBox {
   // 不可丢事件。
   _data() {
     if (this.store.hasSnapshot(this.task)) {
-      const snapClock = this.store.snapshotClock(this.task);
-      const evClock = this.store.eventsTailClock(this.task);
-      if (
-        snapClock === null ||
-        evClock === null ||
-        evClock > snapClock
-      ) {
-        // P0-c/d 落后或不可判定窗口：回退 events.jsonl 全量（v2 路径，
-        // 慢但正确），宁可慢不可丢事件。加密盒常态：ENC1 行无法从密文
-        // 提取时钟（evClock=null）→ 恒回退，不直载可能陈旧的快照。
-        return this.events();
+      const anchor = this.store.snapshotAnchor(this.task);
+      const evCount = this.store.eventsLineCount(this.task);
+      if (anchor === null || evCount === null) return this.events();
+      const { clock: snapClock, count: snapCount } = anchor;
+      // 落后检测：count>=0 用 P1 计数锚（严格单调，行数 != count 即落后）；
+      // count<0（存量加密容器无 count 字段/旧版快照）退化为 clock 对照——
+      // clock 与行数在无 base 盒上等价，同 clock 并发盲区由旧 P0-c 语义
+      // 承担（存量兼容），与 Python _data 分支对齐。
+      const behind =
+        snapCount >= 0 ? evCount !== snapCount : evCount !== snapClock;
+      if (behind) {
+        const snapPath = this.store.snapshotPath(this.task);
+        const raw = readFileSync(snapPath, "utf8");
+        if (!raw.startsWith("LOOMDB1")) {
+          // 加密盒容器不可拼接 → 回退 events.jsonl 全量（v2 路径，慢但
+          // 正确），宁可慢不可丢事件。
+          return this.events();
+        }
+        // P2 组合段（对齐 Python）：快照文本 + delta JSONL，bridge 按行首
+        // 切分（event| 管道行 vs { 开头 JSON 行），免全量 JSONL 解析。
+        const snapEventCount = raw
+          .split("\n")
+          .filter((line) => line.startsWith("event|")).length;
+        const deltaLines = this.events()
+          .split(/\r?\n/)
+          .filter((line) => line.trim())
+          .slice(snapEventCount);
+        if (deltaLines.length) {
+          return raw.endsWith("\n")
+            ? raw + deltaLines.join("\n")
+            : raw + "\n" + deltaLines.join("\n");
+        }
+        return raw;
       }
-      // 同步态：v4 直载快照（clock 头与事件尾一致，快照含全部事件）
+      // 同步态：v4 直载快照（锚一致，快照含全部事件）
       return this.store.snapshot(this.task);
     }
     return this.events();
