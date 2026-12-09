@@ -706,6 +706,7 @@ pub fn encrypt_container_text(
   aad : String,
   plaintext : String,
   clock : Int32,
+  count : Int32,
 ) -> Result[String, LoomError] {
   match parse_key_nonce(key_hex, nonce_hex) {
     Some((key, nonce)) => {
@@ -723,8 +724,12 @@ pub fn encrypt_container_text(
         nonce_hex +
         // P0-c：容器头 JSON 明文携带 clock，SDK 断电一致性检测可 O(头)
         // 读取，无需解密整个快照（密文 payload 不含 clock 字段）。
+        // P2：补 count（P1 计数锚）——clock 数值无法区分「同 clock 并发」
+        // 事件，SDK 用行数对照检测快照落后（count<0 = 未知，SDK 保守回退）。
         "\",\"clock\":" +
         clock.to_string() +
+        ",\"count\":" +
+        count.to_string() +
         "}"
       Ok(header + "\n" + base64_encode(encrypted))
     }

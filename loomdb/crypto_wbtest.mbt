@@ -217,11 +217,13 @@ test "container text roundtrip with multi-line unicode plaintext" {
   let nonce = "0123456789abcdef01234567"
   let aad = "issue-42:snapshot"
   let plaintext = "LOOMDB1\ntask|issue-42\nfact|svc|status|ok\n中文值 🧠\n"
-  let encrypted = encrypt_container_text(key, nonce, aad, plaintext, 7).unwrap()
+  let encrypted = encrypt_container_text(key, nonce, aad, plaintext, 7, 2).unwrap()
   assert_eq(encrypted.split("\n").count(), 2)
   // P0-c：容器头 JSON 明文携带 clock（SDK 断电一致性 O(头) 检测用）
+  // P2：补 count（P1 计数锚，SDK 行数对照检测快照落后）
   let header_line = encrypted.split("\n").next().unwrap().to_owned()
   assert_eq(header_line.contains("\"clock\":7"), true)
+  assert_eq(header_line.contains("\"count\":2"), true)
   assert_eq(header_line.contains(ENC_CONTAINER_MAGIC), true)
   // clock 字段为纯元数据：不影响解密（decrypt 只取第二行 body）
   assert_eq(decrypt_container_text(key, aad, encrypted).unwrap(), plaintext)
@@ -303,7 +305,7 @@ test "wrong nonce length rejected" {
     "short-nonce",
   )
   expect_crypto_failed(
-    encrypt_container_text(key, "0123456789abcdef0123456701", "aad", "data", 0),
+    encrypt_container_text(key, "0123456789abcdef0123456701", "aad", "data", 0, -1),
     "long-nonce",
   )
 }

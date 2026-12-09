@@ -94,6 +94,10 @@ fn crypto_op(
         field_string(input, "aad"),
         field_string(input, "data"),
         field_int(input, "clock"),
+        // P2 计数锚：SDK save_snapshot 传快照事件数（旧版快照无 count| 行
+        // 时传 -1=未知，SDK snapshot_anchor 按 clock 对照兜底）；缺失（如
+        // box.index 容器）为 0，该容器头无人按锚读取，无影响。
+        field_int(input, "count"),
       ) {
       Ok(cipher) => Ok(ok_response(false, [("cipher", jstr(cipher))]))
       Err(error) => Err(error)
