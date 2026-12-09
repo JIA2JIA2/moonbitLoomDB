@@ -40,6 +40,11 @@
   delta JSONL，bridge 按行首切分）——10k 盒落后窗口 reload 传输 3159→
   1162KB（−63%），reload hash/timeline/context 全一致；加密盒容器不可
   拼接仍回退 events 全量。
+- **MCP dataPath 对齐 SDK 双锚+组合段**（三处同步点收口）：snapshotAnchorOf
+  双锚 + eventsLineCountOf + dataContent（同步态快照原文/落后组合段/
+  events 全量三分支），readDataForRequest 改用 dataContent——MCP 补上
+  P1 计数锚（此前纯 clock 对照存在同 clock 并发盲区）并拿到组合段传输
+  收益；指纹检测路径（dataPath）不变，外部写感知语义不变。
 
 ### Added
 

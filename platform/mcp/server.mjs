@@ -155,10 +155,12 @@ function readBoxAgent(root, task) {
 }
 
 // 对照 _data()：优先完整快照（含 base），回退事件 JSONL。
-// P0-c/d 落后检测：快照时钟（LOOMDB1 clock| 行 / 加密容器 JSON 头 clock
-// 字段）落后于事件日志尾行时钟（v4 节流窗口/外部写）→ 回退 events 全量，
-// 宁可慢不可丢事件。
-function snapshotClockOf(snapshotPath) {
+// P0-c/d 落后检测：快照锚落后于事件日志（v4 节流窗口/外部写）→ 组合段或
+// events 全量，宁可慢不可丢事件。
+// P2 对齐 SDK 双锚：明文快照 clock|+count| 行、加密容器头 JSON clock/count
+// 字段——count>=0 用 P1 计数锚（行数对照，区分同 clock 并发事件），
+// count<0（存量容器/旧版快照）退化 clock 对照。
+function snapshotAnchorOf(snapshotPath) {
   const fd = openSync(snapshotPath, "r");
   const head = Buffer.alloc(256);
   const bytesRead = readSync(fd, head, 0, 256, 0);
@@ -166,17 +168,24 @@ function snapshotClockOf(snapshotPath) {
   const lines = head.toString("utf8", 0, bytesRead).split("\n");
   if (lines[0].startsWith("LOOMBOX-ENC1 ")) {
     const meta = JSON.parse(lines[0].slice("LOOMBOX-ENC1 ".length));
-    const value = Number(meta.clock ?? -1);
-    return value >= 0 ? value : null;
+    const clock = Number(meta.clock ?? -1);
+    if (clock < 0) return null;
+    // 存量容器头无 count 字段 → -1（未知，clock 对照兜底）
+    const count = Number(meta.count ?? -1);
+    return { clock, count };
   }
   let idx = 2; // LOOMDB1=0、task=1，从 template/clock 行起
   while (idx < lines.length && lines[idx].startsWith("template|")) idx += 1;
   const clockLine = lines[idx];
-  if (clockLine && clockLine.startsWith("clock|")) {
-    const value = Number.parseInt(clockLine.slice(6), 10);
-    return Number.isFinite(value) ? value : null;
-  }
-  return null;
+  if (!clockLine || !clockLine.startsWith("clock|")) return null;
+  const clock = Number.parseInt(clockLine.slice(6), 10);
+  if (!Number.isFinite(clock)) return null;
+  const countLine = lines[idx + 1];
+  const count =
+    countLine && countLine.startsWith("count|")
+      ? Number.parseInt(countLine.slice(6), 10)
+      : -1; // 旧版快照无 count| 行 → 未知
+  return { clock, count: Number.isFinite(count) ? count : -1 };
 }
 
 function eventsTailClockOf(eventsPath, size) {
@@ -204,6 +213,13 @@ function eventsTailClockOf(eventsPath, size) {
   return Number.isFinite(value) ? value : null;
 }
 
+// events.jsonl 行数（O(全量) 读，P1 计数锚的对照值）。
+function eventsLineCountOf(eventsPath) {
+  return readFileSync(eventsPath, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim()).length;
+}
+
 function dataPath(root, task) {
   const snapshotPath = join(taskDir(root, task), "box.snapshot");
   const eventsPath = join(taskDir(root, task), "events.jsonl");
@@ -211,13 +227,61 @@ function dataPath(root, task) {
     if (!existsSync(eventsPath)) throw new LoomError("E_TASK_NOT_FOUND", task);
     return eventsPath;
   }
-  const snapClock = snapshotClockOf(snapshotPath);
-  const evClock = eventsTailClockOf(eventsPath, statSync(eventsPath).size);
-  if (snapClock !== null && evClock !== null && evClock <= snapClock) {
-    return snapshotPath;
+  const anchor = snapshotAnchorOf(snapshotPath);
+  if (anchor === null) return eventsPath;
+  const evCount = eventsLineCountOf(eventsPath);
+  // 落后检测：count>=0 用计数锚；count<0 退化 clock 对照
+  const evClock =
+    anchor.count < 0
+      ? eventsTailClockOf(eventsPath, statSync(eventsPath).size)
+      : null;
+  const behind =
+    anchor.count >= 0 ? evCount !== anchor.count : evClock !== null && evClock > anchor.clock;
+  if (!behind) {
+    return snapshotPath; // 同步态：锚一致，快照含全部事件
   }
-  // 落后/不可判定 → events 全量（慢但正确）
+  // 落后/不可判定 → events 全量（dataContent 负责组合段/回退）
   return eventsPath;
+}
+
+// P2 组合段（对齐 Python/JS _data）：落后窗口返回「快照文本 + delta JSONL」
+// 拼接（bridge 按行首切分），免全量 JSONL 传输；加密盒容器不可拼接 →
+// events 全量（慢但正确）。同步态返回快照原文，无快照返回 events 全量。
+function dataContent(root, task) {
+  const snapshotPath = join(taskDir(root, task), "box.snapshot");
+  const eventsPath = join(taskDir(root, task), "events.jsonl");
+  if (!existsSync(snapshotPath)) {
+    return readFileSync(eventsPath, "utf8");
+  }
+  const anchor = snapshotAnchorOf(snapshotPath);
+  const evCount = eventsLineCountOf(eventsPath);
+  if (anchor === null || evCount === null) {
+    return readFileSync(eventsPath, "utf8");
+  }
+  const behind =
+    anchor.count >= 0 ? evCount !== anchor.count : false;
+  if (!behind) {
+    // 同步态：直载快照原文（加密容器为 ENC1 密文，bridge 可解析）
+    return readFileSync(snapshotPath, "utf8");
+  }
+  const raw = readFileSync(snapshotPath, "utf8");
+  if (!raw.startsWith("LOOMDB1")) {
+    // 加密盒容器不可拼接 → events 全量
+    return readFileSync(eventsPath, "utf8");
+  }
+  const snapEventCount = raw
+    .split("\n")
+    .filter((line) => line.startsWith("event|")).length;
+  const deltaLines = readFileSync(eventsPath, "utf8")
+    .split(/\r?\n/)
+    .filter((line) => line.trim())
+    .slice(snapEventCount);
+  if (deltaLines.length) {
+    return raw.endsWith("\n")
+      ? raw + deltaLines.join("\n")
+      : raw + "\n" + deltaLines.join("\n");
+  }
+  return raw;
 }
 
 // ── 外部写感知（磁盘指纹）──────────────────────────────────────
@@ -237,7 +301,10 @@ function readDataForRequest(root, task) {
   const current = fingerprint(root, task);
   const previous = diskFingerprints.get(task);
   diskFingerprints.set(task, current);
-  return { data: readFileSync(dataPath(root, task), "utf8"), changed: current !== previous };
+  // P2：data 用 dataContent（同步态快照原文/落后组合段/events 全量）——
+  // 指纹仍基于 dataPath（外部写检测路径不变），落后时 dataPath=eventsPath，
+  // 外部追加后指纹变化照常触发 reload。
+  return { data: dataContent(root, task), changed: current !== previous };
 }
 
 function updateFingerprint(root, task) {
@@ -249,7 +316,7 @@ function updateFingerprint(root, task) {
 }
 
 function readData(root, task) {
-  return readFileSync(dataPath(root, task), "utf8");
+  return dataContent(root, task);
 }
 
 function appendEvents(root, task, appended) {
