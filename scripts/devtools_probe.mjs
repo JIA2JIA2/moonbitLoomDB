@@ -51,6 +51,12 @@ try {
   // 5. why（解释回溯 M2）
   const why = await getJson(`/api/why?task=${task}&field=status`);
   check("why field=status 返回解释", why.status === 200 && JSON.stringify(why.body).includes("in-progress"));
+  // 5b. health（健康视图）
+  const health = await getJson(`/api/health?task=${task}`);
+  check("health 返回 contradictions/staleDecisions", health.status === 200 && "contradictions" in health.body && "staleDecisions" in health.body);
+  // 5c. causal（因果链视图）
+  const causal = await getJson(`/api/causal?task=${task}`);
+  check("causal 返回边数组", causal.status === 200 && Array.isArray(causal.body));
   // 6. 错误处理
   const missing = await getJson("/api/context?task=no-such-box");
   check("未知盒 → 错误 JSON（E_TASK_NOT_FOUND）", missing.status === 502 && missing.body.error === "E_TASK_NOT_FOUND");

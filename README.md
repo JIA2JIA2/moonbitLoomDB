@@ -625,7 +625,7 @@ M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
 ```
 node platform/devtools/server.mjs --root .loombox --port 7777
 # 浏览器打开 http://127.0.0.1:7777/ —— 盒列表 / context / timeline / why 只读可视化
-node scripts/devtools_probe.mjs   # 端到端探针（9 断言）
+node scripts/devtools_probe.mjs   # 端到端探针（11 断言：四视图含 health/causal）
 ```
 
 ### Shell SDK（轻量集成）
