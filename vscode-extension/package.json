@@ -1,0 +1,56 @@
+{
+  "name": "loomdb-sidebar",
+  "displayName": "LoomDB Task Memory",
+  "description": "LoomDB 本地任务记忆盒的 VS Code 侧边栏：浏览任务盒、查看 ContextPack 与事件流（只读观察镜）。",
+  "version": "0.1.0",
+  "publisher": "loomdb",
+  "engines": { "vscode": "^1.80.0" },
+  "categories": ["Other"],
+  "activationEvents": ["onStartupFinished"],
+  "main": "./extension.js",
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "loomdb-explorer",
+          "title": "LoomDB 记忆盒",
+          "icon": "$(database)"
+        }
+      ]
+    },
+    "views": {
+      "loomdb-explorer": [
+        { "id": "loomdb.boxes", "name": "任务盒" }
+      ]
+    },
+    "commands": [
+      { "command": "loomdb.refresh", "title": "刷新记忆盒", "icon": "$(refresh)" },
+      { "command": "loombox.showContext", "title": "查看 ContextPack" },
+      { "command": "loomdb.showEvents", "title": "查看事件流" }
+    ],
+    "menus": {
+      "view/item/context": [
+        { "command": "loombox.showContext", "when": "view == loomdb.boxes && viewItem == loombox-box" },
+        { "command": "loomdb.showEvents", "when": "view == loomdb.boxes && viewItem == loombox-box" }
+      ]
+    },
+    "configuration": {
+      "title": "LoomDB",
+      "properties": {
+        "loomdb.root": {
+          "type": "string",
+          "default": "${workspaceFolder}/.loombox",
+          "description": "记忆盒根目录（.loombox）"
+        },
+        "loomdb.bridge": {
+          "type": "string",
+          "default": "",
+          "description": "bridge 可执行路径（空=仅读盘模式；指定后走 bridge 的 JSON RPC）"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "package": "vsce package"
+  }
+}

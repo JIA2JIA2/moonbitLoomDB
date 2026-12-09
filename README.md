@@ -609,14 +609,33 @@ sh scripts/run_all_tests.sh      # 聚合入口：核心 + 六套平台链一条
 
 按 [LoomDB 需求清单 v1.0](LoomDB_需求清单-评审版.md) 的 **103 项需求**全部「已验收」，覆盖 M0 内核 → M1 记忆闭环 → M2 解释回溯 → M3 协作行动 → M4 检索安全接入五个里程碑。
 
-### Out of Scope（本期不做）
+### Out of Scope（本期不做）→ P3 重评状态
 
-| 项 | 重评条件 |
-|---|---|
-| VS Code 侧边栏插件 | M3 + M4 验收后 |
-| Web DevTools 可视化 | M2 验收后 |
-| 多语言 SDK（Rust / Go） | M1 验收后 |
-| 分布式跨机器同步服务 | 产品形态明确后 |
+M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
+
+| 项 | 重评条件 | P3 状态 |
+|---|---|---|
+| Web DevTools 可视化 | M2 验收后 | ✅ 已交付（`platform/devtools/`：Node 服务 + 四视图只读页面，探针 9 断言挂链） |
+| VS Code 侧边栏插件 | M3 + M4 验收后 | ✅ 骨架已交付（`vscode-extension/`：TreeView+命令，运行时验证须 VS Code 宿主） |
+| 多语言 SDK（Rust / Go） | M1 验收后 | 🟡 Shell SDK 已交付（`platform/sdk/shell/loombox.sh`，探针 11 断言挂链）；Rust/Go 本机无工具链，登记宿主残余 |
+| 分布式跨机器同步服务 | 产品形态明确后 | 📄 设计文档已交付（`docs/distributed-sync-design.md` v0.1），实现待产品决策 |
+
+### 启动 DevTools
+
+```
+node platform/devtools/server.mjs --root .loombox --port 7777
+# 浏览器打开 http://127.0.0.1:7777/ —— 盒列表 / context / timeline / why 只读可视化
+node scripts/devtools_probe.mjs   # 端到端探针（9 断言）
+```
+
+### Shell SDK（轻量集成）
+
+```
+source platform/sdk/shell/loombox.sh   # 或 ./platform/sdk/shell/loombox.sh <命令>
+loombox_create demo agent:ci && loombox_set demo status in-progress
+loombox_fact demo deploy service api-gateway && loombox_context demo
+bash scripts/shell_sdk_probe.sh       # 端到端探针（11 断言，含 Python SDK 互读）
+```
 
 ---
 
@@ -633,9 +652,13 @@ moonbitLoomDB/
 │   ├── cli/                # Python CLI（调用 native bridge）
 │   ├── mcp/server.mjs      # MCP Server
 │   ├── sdk/python/         # Python SDK（CLI 内部用）
+│   ├── sdk/shell/loombox.sh # Shell SDK（POSIX sh · 轻量集成 · P3）
+│   ├── devtools/           # Web DevTools：server.mjs + devtools.html（只读可视化 · P3）
 │   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
 │   ├── git/                # Git 集成钩子
 │   └── ci/check.sh         # CI 检查脚本
+├── vscode-extension/        # VS Code 侧边栏插件骨架（P3 · 运行时验证须宿主）
+├── docs/                    # 设计文档（分布式同步 v0.1 · P3 先设计后决策）
 ├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试 & benchmark
 │   ├── build_wasm.sh
 │   ├── build_bridge.sh

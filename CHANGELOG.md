@@ -14,6 +14,23 @@
   出，不新增第四处落后检测同步点）；外部写感知指纹语义一致。探针
   scripts/devtools_probe.mjs 9 断言挂聚合链（10→11 套件），套件排 p0 之后
   （server 被杀时其 bridge 短暂孤儿，避免冷启动采样虚高）。
+- **Shell SDK（P3 · 更多 SDK 首交付）**：`platform/sdk/shell/loombox.sh`
+  （POSIX sh，~215 行）——bridge JSON RPC 的 one-shot 协议 v2 封装（data 走
+  stdin 段、appendedEvents 追加写盘 O(增量)、盘面状态定死 data 有无），命令
+  create/list/context/timeline/health/set/fact。两个 JSON 处理教训：sed 反
+  转义对嵌套转义必然错乱、`[^"]*` 提取在 `\"` 处截断——appendedEvents 追加
+  写统一 python3 json.loads 解析整行响应。探针 11 断言（含 Python SDK 跨
+  SDK 互读）挂聚合链（11→12 套件）。Rust/Go SDK 登记工具链宿主残余
+  （本机无 go/rustc，无法编译验证）。
+- **VS Code 侧边栏插件骨架（P3）**：`vscode-extension/`——活动栏「LoomDB
+  记忆盒」TreeView + ContextPack/事件流查看命令（只读观察镜）。语法级验证
+  （node --check + package.json JSON + stub vscode 读盘逻辑单测）；运行时
+  验证（F5/Run Extension）与 vsce 打包须 VS Code 宿主，登记残余。
+- **分布式跨机器同步设计文档 v0.1（P3 · 先设计后决策）**：
+  `docs/distributed-sync-design.md`——拓扑（Hub-Spoke/Git-as-transport）、
+  bundle 协议（复用 events.jsonl 同构+双锚）、传输层对比、分阶段路线
+  （Phase 0-3）、§6 六项开放问题留产品决策（首要是同 Lamport tie 跨机器
+  确定性：tie 保留先合并者与 stateHash 收敛判定的冲突）。零实现。
 
 ### Fixed
 
