@@ -210,7 +210,7 @@ test("Bridge._prepare declares v3 and omits data on cache hit", () => {
   });
   const parsed = JSON.parse(request);
   assert.equal(parsed.protocolVersion, 3); // JS 侧 v3（v4 的 JS 侧大事件回归待定位）
-  assert.equal(parsed.lastSnapshotClock, 0); // 盘上无快照时为 0
+  // v3 回退下 lastSnapshotClock 为 v4 专属字段，_prepare 不输出
   assert.equal(parsed.data, "@@stdin");
   assert.equal(parsed.otherData, "@@stdin");
   assert.deepEqual(segments, ["D\n", "O\n"]); // data 段在前、otherData 段在后
