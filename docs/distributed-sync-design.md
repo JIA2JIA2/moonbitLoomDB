@@ -1,0 +1,138 @@
+# LoomDB 分布式跨机器同步 · 设计文档（P3 · 先设计后决策）
+
+> 状态：**设计稿 v0.1**——本文档只做设计，不包含实现。实现与否、实现范围由产品决策后另立路标。
+> 定位边界回顾：LoomDB 是「本地任务记忆本」，**不是云端数据库**。本设计同步的是「盒子副本」，
+> 交付形态仍是本地优先（offline-first），同步是可选叠加能力。
+
+## 1. 目标与非目标
+
+### 目标
+- 同一台用户的多台机器（工作机 / 笔记本 / CI）上的同一 task 盒子收敛到一致状态。
+- 多个 Agent（不同机器、不同身份）对同一 task 的协作写入最终一致。
+- 断网可用（offline-first）：写永远本地成功，同步后台最终收敛。
+- 冲突可观测：跨机器冲突不静默丢失（复用 P1-c conflictsCount/明细契约）。
+
+### 非目标
+- 不是实时协同编辑（Google Docs 类秒级同步）——秒级延迟可接受。
+- 不做中心化云端存储/账号体系——同步服务无状态化（不落用户数据）。
+- 不解决任意两副本的强一致（线性一致读）——最终一致 + stateHash 校验。
+
+## 2. 为什么事件溯源天然适配跨机器同步
+
+LoomDB 的核心不变量恰好是同步需要的全部基础：
+
+| 内核既有能力 | 同步中的角色 |
+|---|---|
+| append-only 事件流 | 同步单元 = 事件，只追加不涂改，无删改冲突面 |
+| Event.id = author#lamport 全局唯一 | 事件身份天然跨机器唯一（merge 已按 id 去重） |
+| Lamport 时钟 | 因果排序，跨机器时钟偏移不敏感（逻辑钟不依赖墙钟） |
+| stateHash（canonical 全序指纹） | 副本收敛判定：事件集相同 → hash 相同，O(1) 校验 |
+| merge_events 三方合并（确定性） | 同步冲突裁决直接复用——已实测幂等 merge 10k 100ms、确定性 wbtest 锁死 |
+| count| 双锚契约（P1 0c669d2） | 副本间「谁落后谁」的判定复用（行数+时钟双锚，同 clock 并发不误判） |
+| encryptBox（AAD 绑定 task:文件） | 密文副本可直接同步——解密在端内，传输层只见密文 |
+
+**关键结论：同步 = 「把远端缺失事件拉来 + merge」的循环**。内核不需要为同步新增任何
+状态归约逻辑，新增的全部是传输层与会话管理。
+
+## 3. 拓扑与角色
+
+### 3.1 推荐拓扑：Hub-Spoke（起步形态）
+```
+ machine A (agent:planner@A) ─┐
+ machine B (agent:worker@B) ──┼──► Hub（无状态中转）◄──► machine C (agent:review@C)
+ machine D (CI, 只读拉取) ────┘
+```
+- **Hub 无状态**：只存「task → 事件包」的信箱（可对象存储/git/目录），不归约不裁决。
+- **Spoke 主动**：每台机器 pull（拉远端包）→ 本地 merge → push（推本地新事件包）。
+- 冲突裁决在 Spoke 端完成（merge_events 确定性），Hub 永远只是信箱——**服务端零信任、零逻辑**。
+
+### 3.2 备选拓扑：P2P 直推
+- agent 间直连（HTTP/本地网络）——延迟最低，但发现/NAT/在线率问题多。
+- 留作 Phase 3（实时协同）的演进方向，Phase 1 不做。
+
+### 3.3 备选拓扑：Git-as-Transport（零服务端）
+- `.loombox/` 直接进 git 仓库，机器间以 git pull/push 交换——**Hub=git 远端**。
+- 零新增服务端代码；事件包即 JSONL 文件，git 天然去重。
+- 缺点：同步粒度 = push 粒度（非实时）、大文件仓库膨胀（事件包按 task 分片可缓解）。
+- **推荐作为 Phase 0 验证形态**（先证明语义收敛，再上 HTTP Hub）。
+
+## 4. 数据流与协议（Phase 1 · Hub-Spoke）
+
+### 4.1 事件包（event bundle）格式
+```jsonc
+// {task}.bundle.jsonl —— 与 events.jsonl 同构（每行一条 Event JSON）
+// 头部一行同步元信息（复用 LOOMDB1 的锚思路）：
+{"bundle":"LOOMSYNC1","task":"my-task","fromMachine":"A","clock":8500,"count":8500}
+{"id":"agent:planner#8501","author":"agent:planner","clock":8501,"kind":"fact",...}
+...
+```
+- 锚行使 Hub 与对端能 O(1) 判断包的覆盖范围（复用 P1 双锚契约语义）。
+- 包内事件按 clock 有序（与 export_events_jsonl 一致，接收端可流式校验）。
+
+### 4.2 会话循环（每台 Spoke）
+```
+pull:  GET {hub}/{task}/bundle?since={my_clock}       # 增量拉取
+merge: merge_events(local, remote_events)              # 确定性三方合并（已有 op）
+push:  POST {hub}/{task}/bundle                        # 推本地 clock>last_pushed 的事件
+verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判定的最终手段
+```
+- **幂等性**：merge 按 id 去重 + 幂等（已 wbtest 锁死）——重复 pull/push 无副作用。
+- **增量游标**：`since={clock}` 不够（同 clock 并发）——**用 count 锚**：`since={clock}:{count}`
+  （复用 P1 双锚，服务器按锚切片，双锚不符时全量兜底）。
+- **断电一致**：本地 merge 与盘面写盘沿用既有 append-only + 快照锚机制，无新增窗口。
+
+### 4.3 冲突与收敛语义
+- **同一键不同值**（fact 同 (subject,predicate) 不同值）：Lamport 大者胜（既有裁决）。
+- **同 Lamport tie**：保留先合并者（既有语义，跨机器下按「先到达 merge 的事件」序——
+  **非确定性来源**！详见 §6 开放问题）。
+- **retract 跨机器**：retract 是事件（可同步），被 retract 的目标事件若尚未同步——
+  retract 事件先到则目标事件到后被正常 retract（事件溯源语义自动处理）。
+- **收敛判定**：各 Spoke 事件集相同（id 集合相等）→ stateHash 必相同（canonical 全序）。
+
+## 5. 传输层选项对比
+
+| 选项 | 服务端成本 | 实时性 | 离线友好 | 安全 | 适配阶段 |
+|---|---|---|---|---|---|
+| Git 仓库 | 零（git 托管） | push 粒度 | 极好 | git 凭据 + encryptBox | Phase 0 验证 |
+| HTTP Hub（对象存储） | 低（静态桶） | 分钟级 | 好 | TLS + encryptBox | Phase 1 |
+| HTTP Hub（自建服务） | 中（进程+存储） | 秒级 | 好 | TLS + token | Phase 2 |
+| P2P 直推 | 无服务端 | 实时 | 差（在线率） | 端到端 | Phase 3 |
+
+## 6. 开放问题（产品决策点，实现前必须回答）
+
+1. **同 Lamport tie 的跨机器确定性**：两台机器各自 merge 同一对 tie 事件，先合并者不同 →
+   本地 facts 结果可能不同（LWW tie 保留先合并者）→ stateHash 不同 → 永不收敛。
+   **候选方案**：(a) tie 裁决改为事件 id 全序字典序（破坏既有「保留先合并者」契约，需迁移）；
+   (b) 收敛判定只看事件集不看 stateHash（facts 可能不同，可观测但一致）；(c) 同步协议要求
+   机器间对 tie 事件交换「首见时间戳」（引入新元数据）。**需产品拍板**。
+2. **盒所有权与信任**：任何知道 Hub 地址与 task 名的机器都可写——是否需要 per-task 写入
+   白名单（agent id 名单）？encryptBox 的 key 分发（passphrase 如何到新机器）？
+3. **删除语义**：task 整体删除/归档的跨机器传播（墓碑事件 vs 快照协议外信号）。
+4. **传输安全**：encryptBox 副本同步时 Hub 只见密文（推荐）；明文副本同步是否禁止？
+5. **同步身份**：同一用户多机器的 agent 身份是 `agent:planner@machineA` 还是沿用
+   `agent:planner`（后者违反「同 author 跨进程并发 seq 碰撞被拒」边界，须机器后缀）？
+6. **Hub 的实现形态**：静态对象存储（零逻辑，锚切片由客户端做）vs 轻服务（服务端切片）。
+
+## 7. 分阶段路线（若决定实现）
+
+| 阶段 | 交付 | 验证 |
+|---|---|---|
+| Phase 0 | Git-as-transport：`loombox sync-git` 子命令（bundle 导出/导入 + merge） | 两本地目录模拟两机器，merge 收敛 + stateHash 一致探针 |
+| Phase 1 | 静态 Hub：bundle 上传对象存储 + pull（curl 即可） | 两目录 + 静态目录模拟 Hub |
+| Phase 2 | 轻服务 Hub + 增量锚切片 + token | 双进程并发写入收敛探针 |
+| Phase 3 | P2P/实时（评估后再定） | — |
+
+每个阶段的验收都以「**两副本独立演化 → 各自 merge 对方 → 事件集相等 → stateHash 相等**」为
+金标准（Phase 0 即可全部复用既有 merge/锚/hash 设施，内核零改动）。
+
+## 8. 实现预估算力（供决策参考）
+
+- Phase 0：bundle 导出/导入 ~200 行（bridge 新 op 或 SDK 层拼装）+ 探针——内核零改动。
+- Phase 1：Hub 为静态桶，SDK 增 pull/push ~300 行。
+- Phase 2：轻服务 ~500 行（独立进程，非 MoonBit 内核）+ 鉴权。
+- 主要风险：§6-1 tie 确定性（需产品拍板，可能触及 merge 语义契约迁移）。
+
+---
+
+**决策请求**：是否进入 Phase 0（Git-as-transport 验证语义收敛，内核零改动、可随时废弃）？
+§6-1 的 tie 方案倾向（a/b/c）请拍板。
