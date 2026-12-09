@@ -4,6 +4,22 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **restore 回归根因**（P2 收尾）：`Box::apply_delta_events` 只 push 不推进分配
+  时钟——组合 data reload 后 bridge 端 box.clock 停在快照头，后续写入与已有
+  事件撞 clock 撞 id（SDK 忠实追加 → 盘面/快照毒化 → 同步态直载
+  E_IMPORT_FAILED、restore 丢事件）。对齐 apply_events_incremental/merge_events
+  语义（wbtest 锁死）。
+- **encryptBox 加密快照毒化**：FileStore.save_snapshot 误用 `self.store`
+  （AttributeError）；容器头 clock 传行数且缺 count——P1 计数锚在加密盒失效
+  （同步态直载旧快照丢尾部事件）。容器头补 count 字段（core/bridge/SDK 三层
+  对齐），存量容器按 clock 对照兜底。
+- **moonc 20261207 stdio 行为适配**：新版 @io.TextReader.read_until 单行 ~4KB
+  上限（超限进程崩溃）——bridge 改字节级 LineBuf 读行（无单行限制）；
+  SDK 持久→one-shot 降级时重算 payload data（防空盒应答致事件 id 重分配撞车）；
+  apply 分片 100→50 ops/批（request/响应落在实测安全区）。
+
 ### Added
 
 - **P0 存储与索引底座**（fea88a0…5932545，三指标验收 ALL PASS）：

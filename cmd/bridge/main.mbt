@@ -8,12 +8,98 @@ const DATA_VIA_STDIN : String = "@@stdin"
 const SNAPSHOT_INTERVAL : Int32 = 2000
 
 ///|
+/// P2 兼容（moonc 20261207 行为变化）：@io.TextReader.read_until 单行
+/// ~4KB 上限，超限进程崩溃（p0_acceptance 100 ops/批的 ~6-7KB request
+/// 行、>4KB 的大事件行均触发）。此读取器用字节级 @stdio.stdin.read()
+/// 分块累积、自行找换行，无单行长度限制；data 段累积指针摊还 O(N)。
+struct LineBuf {
+  mut data : Array[Byte]
+  mut pos : Int // 已消费游标（data[pos..] 为未消费字节）
+}
+
+///|
+fn LineBuf::new() -> LineBuf {
+  { data: [], pos: 0 }
+}
+
+///|
+/// 残量超过半数时压缩到头部，防止长流场景 O(N²) 拷贝。
+fn LineBuf::compact(self : LineBuf) -> Unit {
+  if self.pos > 0 && self.pos * 2 >= self.data.length() {
+    let rest : Array[Byte] = []
+    for i in self.pos..<self.data.length() {
+      rest.push(self.data[i])
+    }
+    self.data = rest
+    self.pos = 0
+  }
+}
+
+///|
+/// 从 LineBuf 提取 [start, end) 字节并解码 UTF-8（非法序列以空串兜底，
+/// 与原 text.read_until 的宽松行为相比属防御分支，正常流不会走到）。
+fn LineBuf::take(self : LineBuf, start : Int, end : Int) -> String {
+  let units : Array[UInt32] = []
+  for i in start..<end {
+    units.push(self.data[i].to_int().to_uint())
+  }
+  match @loomdb.utf8_decode(units) {
+    Some(text) => text
+    None => ""
+  }
+}
+
+///|
+/// 读一行（到 '\n' 为止，不含换行符）。返回 None = EOF 且无残留。
+/// EOF 前的残行（无换行尾行）作为最后一行返回。
+async fn LineBuf::read_line(self : LineBuf) -> String? {
+  while true {
+    let mut idx = -1
+    let n = self.data.length()
+    let mut i = self.pos
+    while i < n {
+      if self.data[i] == b'\n' {
+        idx = i
+        break
+      }
+      i = i + 1
+    }
+    if idx >= 0 {
+      let line = self.take(self.pos, idx)
+      self.pos = idx + 1
+      self.compact()
+      return Some(line)
+    }
+    match @stdio.stdin.read() {
+      Some(chunk) => {
+        for k in 0..<chunk.length() {
+          self.data.push(chunk[k])
+        }
+      }
+      None => {
+        // EOF：残行（无换行）作为最后一行
+        if self.pos < self.data.length() {
+          let line = self.take(self.pos, self.data.length())
+          self.pos = self.data.length()
+          self.compact()
+          return Some(line)
+        }
+        return None
+      }
+    }
+  } nobreak {
+    // 条件恒真，此分支不可达
+    abort("unreachable")
+  }
+}
+
+///|
 /// 从 stdin 读取一段数据（events JSONL 或 otherData 快照），直到独立一行
 /// "__END__"。只剥离行尾换行，保留行内容（otherData 的字段值可能含首尾空格）。
-async fn read_events_from_stdin() -> String {
+async fn read_events_from_stdin(buf : LineBuf) -> String {
   let lines : Array[String] = []
   while true {
-    let maybe_line = @stdio.stdin.text.read_until("\n")
+    let maybe_line = buf.read_line()
     match maybe_line {
       Some(line) => {
         let body = line.trim_end(chars="\r\n").to_owned()
@@ -31,7 +117,7 @@ async fn read_events_from_stdin() -> String {
 ///|
 /// 解析 payload JSON：data / otherData 为 "@@stdin" 时按发送顺序从 stdin 拉取
 /// 对应数据段并替换。约定 data 段在前、otherData 段在后（与 SDK 写入顺序一致）。
-async fn resolve_payload(input : @json.Json) -> @json.Json {
+async fn resolve_payload(input : @json.Json, buf : LineBuf) -> @json.Json {
   let data = field_string(input, "data")
   let other_data = field_string(input, "otherData")
   let data_via_stdin = data == DATA_VIA_STDIN
@@ -40,12 +126,12 @@ async fn resolve_payload(input : @json.Json) -> @json.Json {
     return input
   }
   let resolved_data = if data_via_stdin {
-    read_events_from_stdin()
+    read_events_from_stdin(buf)
   } else {
     data
   }
   let resolved_other = if other_via_stdin {
-    read_events_from_stdin()
+    read_events_from_stdin(buf)
   } else {
     other_data
   }
@@ -1401,7 +1487,7 @@ async fn main {
         return
       }
     }
-    let input = resolve_payload(input)
+    let input = resolve_payload(input, LineBuf::new())
     match run(cache, input) {
       Ok(value) => println(value.stringify())
       Err(error) => println(error_json(error.code()))
@@ -1422,8 +1508,9 @@ async fn main {
   let mut slept_forever = false
   let mut served_any = false // 是否成功处理过至少一条 request
   let max_idle_eof = 5 // 前 5 次 EOF（≈5s）还没收到任何请求就退出
+  let buf = LineBuf::new()
   while true {
-    let maybe_line = @stdio.stdin.text.read_until("\n")
+    let maybe_line = buf.read_line()
     match maybe_line {
       Some(line) => {
         eof_count = 0
@@ -1439,7 +1526,7 @@ async fn main {
               continue
             }
           }
-          let input = resolve_payload(input)
+          let input = resolve_payload(input, buf)
           match run(cache, input) {
             Ok(value) => {
               served_any = true

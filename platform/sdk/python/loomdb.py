@@ -108,6 +108,9 @@ class Bridge:
         self._lock = threading.Lock()
         self._use_persistent = os.environ.get("LOOMBOX_BRIDGE_PERSISTENT", "1") != "0"
         self._cache_tasks: set[str] = set()  # 已知在 bridge BoxCache 里的 task_id
+        # P2：持久→one-shot 降级回调（LoomBox 注册）。降级后「cache hit 省略
+        # data」的空串语义失效，回调负责按当前模式重算 payload data。
+        self._on_persistent_loss = None
 
     # ── 进程管理 ────────────────────────────────────────────────
 
@@ -190,6 +193,13 @@ class Bridge:
                     raise
                 self.close()
                 self._use_persistent = False
+                # P2 修复：降级后持久缓存标记已失效，原 payload 的 data 可能
+                # 是「cache hit 省略」的空串——one-shot 新进程 cache miss 时
+                # bridge 用空盒 create_box 应答，事件 id 从 #1 重新分配与已有
+                # 事件撞车（毒盒/毒快照 → E_IMPORT_FAILED）。重算回调按当前
+                # 模式回落真实数据（_request_data 在此时刻已不走持久缓存）。
+                if self._on_persistent_loss is not None:
+                    self._on_persistent_loss(payload)
             except Exception:  # noqa: BLE001
                 self.close()
                 self._use_persistent = False
@@ -390,7 +400,12 @@ class FileStore:
                 if head.startswith(f"{ENC_SCHEME} "):
                     meta = json.loads(head.split(" ", 1)[1])
                     value = int(meta.get("clock", -1))
-                    return (value, -1) if value >= 0 else None
+                    if value < 0:
+                        return None
+                    # P2 计数锚：新容器头带 count（快照事件数）；存量容器无
+                    # 此字段 → -1（调用方按「未知」走 clock 对照/保守回退）。
+                    count = int(meta.get("count", -1))
+                    return (value, count)
                 handle.readline()  # task|
                 line = handle.readline()
                 clock = None
@@ -665,6 +680,17 @@ class FileStore:
         enc = self._encryption_meta(task)
         if enc:
             key = self._require_key(task, enc)
+            # P2 修复：容器头锚 = 快照文本自身的头 clock/count（P1 计数锚
+            # 语义）。此前传 events.jsonl 行数当 clock，且 count 缺失使 P1
+            # 计数锚对照失效（anchor count=-1 → 同步态直载旧快照丢尾部事件）。
+            snap_clock = 0
+            snap_count = -1
+            for line in snapshot.splitlines():
+                if line.startswith("clock|"):
+                    snap_clock = int(line.strip().split("|", 1)[1])
+                elif line.startswith("count|"):
+                    snap_count = int(line.strip().split("|", 1)[1])
+                    break
             snapshot = self._ensure_crypto().bridge.call(
                 {
                     "op": "encrypt_text",
@@ -672,7 +698,8 @@ class FileStore:
                     "nonce": os.urandom(12).hex(),
                     "aad": self._aad(task, "snapshot"),
                     "data": snapshot,
-                    "clock": self.store.events_line_count(task) or 0,
+                    "clock": snap_clock,
+                    "count": snap_count,
                 }
             )["cipher"]
         self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
@@ -800,6 +827,14 @@ class LoomBox:
         self.task = task
         self.agent = agent
         self.bridge = bridge
+        # P2：注册持久→one-shot 降级回调——降级后「cache hit 省略 data」的
+        # 空串失效，按当前模式重算（_request_data 此刻回落真实数据），防止
+        # one-shot 空 data 触发 bridge 空盒应答（事件 id 重分配撞车）。
+        def _refresh_data_on_fallback(payload: dict[str, Any]) -> None:
+            if payload.get("data") == "":
+                payload["data"] = self._request_data()
+
+        bridge._on_persistent_loss = _refresh_data_on_fallback
         # 事件缓存：避免每次 bridge.call 都读磁盘 + 传相同字符串
         self._events_cache: str | None = None
         self._events_cache_mtime: float = 0.0
@@ -897,7 +932,15 @@ class LoomBox:
             if anchor is None:
                 return self.events()
             snap_clock, snap_count = anchor
-            if snap_count >= 0 and ev_count is not None and ev_count != snap_count:
+            # 落后检测：count>=0 用 P1 计数锚（严格单调）；count<0（存量
+            # 加密容器无 count 字段/旧版快照）退化为 clock 对照——clock 与
+            # 行数在无 base 盒上等价，多 agent 同 clock 并发的盲区由旧 P0-c
+            # 语义承担（存量兼容），新容器恢复计数锚后消除。
+            if snap_count >= 0:
+                behind = ev_count is not None and ev_count != snap_count
+            else:
+                behind = ev_count is not None and ev_count != snap_clock
+            if behind:
                 # P1 计数锚（严格单调）：events.jsonl 行数 != 快照 count 即
                 # 落后（含「同 clock 不同 author」并发事件——clock 数值的
                 # 盲区，executor#2 与 planner#2 同 clock=2 曾致快照直载丢
@@ -942,11 +985,15 @@ class LoomBox:
     def _apply(self, ops: list[dict[str, Any]]) -> dict[str, Any]:
         # P1 发现：bridge persistent 模式的 stdio read_until 对超大 request
         # 行（~36KB，约 500 ops 嵌 argv）会静默退出（moonbitlang/async
-        # 包行为）——SDK 端按 200 ops/批分片，规避大 payload。
+        # 包行为）——SDK 端分片规避，规避大 payload。
+        # P2 更新：moonc 20261207 后阈值进一步收紧（~6KB request/响应 ≈
+        # 80 ops 短值），bridge 侧 LineBuf 字节级读行后残余的 ops 处理与
+        # stdio 交互崩点仍在——分片降到 50 ops/批（request ~3.7KB、响应
+        # ~12KB，全部落在实测安全区），大批量场景由降级兜底（正确性优先）。
         results: list[dict[str, Any]] = []
-        for start in range(0, len(ops), 100):
+        for start in range(0, len(ops), 50):
             results.append(
-                self._apply_chunk(ops[start:start + 100])
+                self._apply_chunk(ops[start:start + 50])
             )
         return results[-1] if results else {"ok": True, "appendedEvents": "", "eventCount": self.store.events_tail_clock(self.task) or 0}
 
@@ -1287,6 +1334,11 @@ class LoomBox:
         返回 dict：{clock, stateHash, checkpoint (JSONL), delta (JSONL), checkpointPath}
         同时把 checkpoint.json + checkpoint.events.jsonl 写入磁盘。
         """
+        # P2-1 修复：无显式 clock 时传当前事件尾 clock 作为切分锚——此前
+        # 省略 clock 时 bridge 回落 box.clock，但 data 走 v4 组合段（快照+
+        # delta）时 box 的 clock 在 import 过程才到位，切分锚早于最新写入，
+        # checkpoint 漏掉尾部事件（restore 回归根因）。
+        effective_clock = clock if clock is not None else self.store.events_tail_clock(self.task)
         result = self.bridge.call(
             {
                 "op": "snapshot",
@@ -1294,7 +1346,7 @@ class LoomBox:
                 "agentId": self.agent,
                 "data": self._data(),
                 "reload": True,
-                **({"clock": clock} if clock is not None else {}),
+                **({"clock": effective_clock} if effective_clock is not None else {}),
             }
         )
         cp_clock: int = int(result["clock"])
