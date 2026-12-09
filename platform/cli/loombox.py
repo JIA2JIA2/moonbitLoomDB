@@ -12,6 +12,7 @@ import os
 import shlex
 import socket
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "sdk" / "python"))
@@ -464,6 +465,66 @@ def command_sync_pull(args: argparse.Namespace) -> int:
     return command_sync_import(pull_args)
 
 
+def command_sync_watch(args: argparse.Namespace) -> int:
+    """Phase 3 自动化秒级同步（轮询 daemon）——对全部 --hub 交替 pull+push。
+
+    轮询形态（§1 非目标「非实时协同编辑」兼容：秒级延迟可接受；长连接/
+    SSE 留后续评估）。--once 单轮模式（探针/CI）；--interval 控制轮询周期。
+    peers 须显式可达地址（发现/NAT 穿透为部署级限制，不在本命令范围）。"""
+    hubs = [h.strip() for h in args.hub.split(",") if h.strip()]
+    if not hubs:
+        print("loombox: --hub 为空", file=sys.stderr)
+        return 1
+    # 本地盒句柄：daemon 长驻进程的缓存失效入口（one_round 每轮 invalidate）。
+    # 首次 watch 本地盒不存在 → 自动建盒（对齐 sync-import 新机器首导入）。
+    if Path(args.root, args.task, "box.json").exists():
+        box_local = open_box(args, args.task)
+    else:
+        box_local = LoomBox.create(
+            args.task,
+            agent=getattr(args, "agent", None) or "agent:planner",
+            root=args.root,
+            bridge=args.bridge,
+            passphrase=resolve_passphrase(args),
+        )
+    box_bridge = box_local.bridge
+    rounds_done = 0
+
+    def one_round() -> None:
+        nonlocal rounds_done
+        rounds_done += 1
+        # daemon 长驻进程：外部进程（其他机器/探针）更新盘面后，本进程的
+        # bridge 缓存标记已失效——每轮强制 invalidate 强制重传全量 data，
+        # 否则 bridge 端盒冻结在旧状态（stale 数据冻结）。
+        box_bridge.invalidate(args.task)
+        # 本地 SDK 盒缓存同步清理（events mtime 缓存由 mtime 检查自愈，无需手动）
+        box_local._events_cache = None
+        for hub in hubs:
+            pull_args = argparse.Namespace(**vars(args))
+            pull_args.hub = hub
+            try:
+                command_sync_pull(pull_args)
+            except LoomError as error:
+                print(f"loombox: watch pull {hub} 失败: {error}", file=sys.stderr)
+            push_args = argparse.Namespace(**vars(args))
+            push_args.hub = hub
+            try:
+                command_sync_push(push_args)
+            except LoomError as error:
+                print(f"loombox: watch push {hub} 失败: {error}", file=sys.stderr)
+        if not args.json:
+            print(f"watch round {rounds_done} done ({len(hubs)} hub)")
+
+    if args.once:
+        one_round()
+        return 0
+    if not args.json:
+        print(f"watch: {len(hubs)} hub(s), interval={args.interval}s, Ctrl-C 退出")
+    while True:
+        one_round()
+        time.sleep(args.interval)
+
+
 def command_fork(args: argparse.Namespace) -> int:
     box = open_box(args, args.task)
     forked = box.fork(args.new_task)
@@ -736,6 +797,19 @@ def build_parser() -> argparse.ArgumentParser:
     sync_pull.add_argument("task")
     sync_pull.add_argument("--hub", required=True)
     sync_pull.set_defaults(func=command_sync_pull)
+
+    sync_watch = sub.add_parser(
+        "sync-watch", help="Phase 3 自动化秒级同步：对全部 --hub 轮询 pull+push"
+    )
+    sync_watch.add_argument("task")
+    sync_watch.add_argument(
+        "--hub", required=True,
+        help="Hub（目录或 http(s):// URL），多个以逗号分隔",
+    )
+    sync_watch.add_argument("--interval", type=float, default=2.0, help="轮询周期秒数")
+    sync_watch.add_argument("--once", action="store_true", help="单轮同步后退出")
+    sync_watch.add_argument("--agent", default=None)
+    sync_watch.set_defaults(func=command_sync_watch)
 
     batch = sub.add_parser("batch", help="run multiple subcommands in one process")
     batch.add_argument("file", help="script file with one subcommand per line ('-' for stdin)")

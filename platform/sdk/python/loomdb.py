@@ -157,6 +157,14 @@ class Bridge:
             return False
         return task_id in self._cache_tasks
 
+    def invalidate(self, task_id: str) -> None:
+        """外部进程更新盘面后强制失效持久缓存标记（下次调用重传全量 data）。
+
+        daemon 长驻进程场景：events.jsonl 被外部（其他机器/探针/另一 SDK
+        进程）写入后，daemon 进程内 _cache_tasks 仍标记已缓存——bridge 端
+        cache-hit 省略 data 导致 bridge 端盒停在旧状态（stale 冻结）。"""
+        self._cache_tasks.discard(task_id)
+
     def close(self) -> None:
         # 锁保护：idle timer 的 daemon 线程回调与主线程 call 并发
         with self._lock:
