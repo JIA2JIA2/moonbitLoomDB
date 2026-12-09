@@ -274,7 +274,9 @@ test "scene2 acceptance: unrelated success observation does not judge task done"
 
 ///|
 /// 行为固化：若成功方显式 set_task(status=done) 且与失败方 blocked 同
-/// Lamport，合并 tie 保留先合并者（executor 的 blocked 幸存），
+/// Lamport，合并裁决由 compare_event 全序（clock→author→id）确定性给出
+/// （"agent:planner" < "agent:executor" 使 done 先 apply、blocked 后 apply
+/// 幸存——非「保留先合并者」，tie_determinism_test 正反双向实证），
 /// 失败观测未被显式 done 遮掉；观测证据完整保留。
 test "scene2 acceptance: explicit done at same lamport keeps blocked state" {
   let base = expect(@loomdb.create_box("issue-base", agent_id="agent:base"))

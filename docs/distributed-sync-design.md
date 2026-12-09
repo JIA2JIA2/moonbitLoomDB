@@ -83,8 +83,9 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 
 ### 4.3 冲突与收敛语义
 - **同一键不同值**（fact 同 (subject,predicate) 不同值）：Lamport 大者胜（既有裁决）。
-- **同 Lamport tie**：保留先合并者（既有语义，跨机器下按「先到达 merge 的事件」序——
-  **非确定性来源**！详见 §6 开放问题）。
+- **同 Lamport tie**：compare_event 全序（clock→author→id）确定性裁决，与 merge
+  方向/顺序无关（tie_determinism_test 正反双向实证）——**跨机器 tie 确定性已天然
+  成立**（原 v0.1 误判为「保留先合并者」非确定性来源，已修正，见 §6-1）。
 - **retract 跨机器**：retract 是事件（可同步），被 retract 的目标事件若尚未同步——
   retract 事件先到则目标事件到后被正常 retract（事件溯源语义自动处理）。
 - **收敛判定**：各 Spoke 事件集相同（id 集合相等）→ stateHash 必相同（canonical 全序）。
@@ -100,11 +101,12 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 
 ## 6. 开放问题（产品决策点，实现前必须回答）
 
-1. **同 Lamport tie 的跨机器确定性**：两台机器各自 merge 同一对 tie 事件，先合并者不同 →
-   本地 facts 结果可能不同（LWW tie 保留先合并者）→ stateHash 不同 → 永不收敛。
-   **候选方案**：(a) tie 裁决改为事件 id 全序字典序（破坏既有「保留先合并者」契约，需迁移）；
-   (b) 收敛判定只看事件集不看 stateHash（facts 可能不同，可观测但一致）；(c) 同步协议要求
-   机器间对 tie 事件交换「首见时间戳」（引入新元数据）。**需产品拍板**。
+1. **~~同 Lamport tie 的跨机器确定性~~（已实证解除，2026-12-09）**：原判断「tie 保留
+   先合并者 → 先合并者不同 → facts 不同 → 永不收敛」被预研实证推翻——tie 裁决实为
+   compare_event 全序（clock→author→id）**确定性**给出，正反 merge 方向双向 blocked
+   幸存（loomdb/tie_determinism_test.mbt 固化）。**残留关注**：author 字典序依赖
+   MoonBit String.compare 的序稳定性（跨 moonc 版本理论可变；跨机器一致性=同一
+   moonc 产物，实践无风险）。**方案 a/b/c 不再需要**，决策点移除。
 2. **盒所有权与信任**：任何知道 Hub 地址与 task 名的机器都可写——是否需要 per-task 写入
    白名单（agent id 名单）？encryptBox 的 key 分发（passphrase 如何到新机器）？
 3. **删除语义**：task 整体删除/归档的跨机器传播（墓碑事件 vs 快照协议外信号）。
@@ -130,9 +132,10 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 - Phase 0：bundle 导出/导入 ~200 行（bridge 新 op 或 SDK 层拼装）+ 探针——内核零改动。
 - Phase 1：Hub 为静态桶，SDK 增 pull/push ~300 行。
 - Phase 2：轻服务 ~500 行（独立进程，非 MoonBit 内核）+ 鉴权。
-- 主要风险：§6-1 tie 确定性（需产品拍板，可能触及 merge 语义契约迁移）。
+- 主要风险：~~§6-1 tie 确定性~~已实证解除（compare_event 全序确定性）——Phase 0
+  内核零改动且无契约迁移风险。
 
 ---
 
 **决策请求**：是否进入 Phase 0（Git-as-transport 验证语义收敛，内核零改动、可随时废弃）？
-§6-1 的 tie 方案倾向（a/b/c）请拍板。
+原 §6-1 tie 方案（a/b/c）经预研实证解除（tie 裁决本就确定性），无需拍板。
