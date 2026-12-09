@@ -143,3 +143,36 @@ test "LOOMDB1 clock header roundtrip and legacy snapshot compatibility" {
   let restored_legacy = unwrap_box(import_box(legacy, "agent:planner"))
   assert_eq(restored_legacy.state_hash(), box.state_hash())
 }
+
+///|
+test "apply_delta_events advances allocator clock (restore regression)" {
+  // P2 修复回归：组合 data reload（import_box 快照段 + apply_delta_events
+  // delta 段）后 self.clock 必须恢复到 max(事件 clock)。rebuild 只维护
+  // replayed_clock、不推进分配时钟——缺失推进导致 reload 后新事件与已有
+  // 事件撞 clock 撞 id（bridge 端 box.clock 停在快照头，restore 回归根因）。
+  let base = unwrap_box(create_box("delta-clk", agent_id="agent:planner"))
+  unwrap_event(base.put_fact("s1", "p1", "v1")) // clock=1
+  let snap = base.snapshot()
+  let restored = unwrap_box(import_box(snap, "agent:planner"))
+  assert_eq(restored.clock, 1) // 头 clock 基线
+  // delta：源盒（同名 task，canonical hash 含 task_id）与 base 对齐 1 条
+  // 后追加 1 条（clock=2 > 快照头 clock=1）
+  let source = unwrap_box(create_box("delta-clk", agent_id="agent:planner"))
+  unwrap_event(source.put_fact("s1", "p1", "v1"))
+  unwrap_event(source.put_fact("d1", "pd", "vd1")) // clock=2
+  let delta = make_delta(source, 1)
+  assert_eq(delta.length(), 1)
+  let applied = restored.apply_delta_events(delta)
+  assert_eq(applied, 1)
+  // 修复点：分配时钟推进到 delta 事件 max clock
+  assert_eq(restored.clock, 2)
+  // 派生收敛：与源盒全量路径等价
+  assert_eq(restored.state_hash(), source.state_hash())
+  // 后续 append 不与已有事件撞 clock 撞 id（事故链第 3 步）
+  unwrap_event(restored.put_fact("d2", "pd", "vd2"))
+  let evs = restored.events()
+  assert_eq(evs.length(), 3)
+  let last = evs[evs.length() - 1]
+  assert_eq(last.clock, 3)
+  assert_eq(last.id, "agent:planner#3")
+}

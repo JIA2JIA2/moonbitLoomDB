@@ -585,6 +585,13 @@ pub fn Box::apply_delta_events(self : Box, delta : Array[Event]) -> Int {
   let before = self.events.length()
   for event in delta {
     self.events.push(event)
+    // P2 修复：推进分配时钟。rebuild 只维护 replayed_clock，self.clock
+    // （下一事件分配计数器）必须显式恢复到 max(事件 clock)，与
+    // apply_events_incremental / merge_events 对齐——否则组合 data reload
+    // 后新事件与已有事件撞 clock 撞 id（restore 回归根因）。
+    if event.clock > self.clock {
+      self.clock = event.clock
+    }
     self.apply_one_event(event)
   }
   self.rebuild()
