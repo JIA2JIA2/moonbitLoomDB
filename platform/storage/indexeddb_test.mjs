@@ -102,3 +102,59 @@ test("remove deletes the record", async () => {
   assert.equal(await store.get("gone"), null);
   assert.deepEqual(await store.list(), []);
 });
+
+// ── 存储加密（encryptBox）专项 ──────────────────────────────
+import { Bridge } from "../../bindings/loomdb-sdk.mjs";
+
+test("encrypted record: create with encrypt, transparent read/write", async () => {
+  const store = newStore();
+  const bridge = new Bridge();
+  const encStore = new IndexedDBStore({
+    databaseName: `loombox-enc-${randomUUID()}`,
+    passphrase: "idb-加密-测试",
+    cryptoBridge: bridge,
+  });
+  await encStore.create("enc-1", "agent:planner", true);
+  assert.equal(
+    (await encStore.get("enc-1")).encryption.scheme,
+    "LOOMBOX-ENC1",
+  );
+  // 明文读出（create 后无事件为空串）
+  // 写入一条加密态事件后再读
+  await encStore.saveEvents("enc-1", '{\"id\":\"x#1\",\"clock\":1}\n');
+  assert.ok(
+    (await encStore.get("enc-1")).events.startsWith("ENC1:"),
+    "record.events must be encrypted after saveEvents",
+  );
+  const ev2 = await encStore.events("enc-1");
+  assert.equal(ev2.split("\n").filter((line) => line.trim()).length, 1);
+  // 错 key 拒绝
+  const wrongStore = new IndexedDBStore({
+    databaseName: encStore.databaseName,
+    passphrase: "wrong",
+    cryptoBridge: bridge,
+  });
+  await assert.rejects(
+    () => wrongStore.events("enc-1"),
+    (error) => error.code === "E_KEY_REQUIRED" || error.message.includes("E_CRYPTO"),
+  );
+});
+
+test("encrypted checkpoint roundtrip", async () => {
+  const bridge = new Bridge();
+  const store = new IndexedDBStore({
+    databaseName: `loombox-cp-${randomUUID()}`,
+    passphrase: "cp-加密",
+    cryptoBridge: bridge,
+  });
+  await store.create("cp-1", "agent:planner", true);
+  await store.saveEvents("cp-1", '{\"id\":\"b#10\",\"clock\":10}\n');
+  await store.writeCheckpoint("cp-1", 5, "{\"id\":\"a#1\"}\n", "sha256:abc");
+  const record = await store.get("cp-1");
+  assert.ok(record.checkpoint.startsWith("LOOMBOX-ENC1 "), "checkpoint must be container-encrypted");
+  assert.ok(record.checkpointEvents.startsWith("ENC1:"), "checkpointEvents must be encrypted");
+  const cp = await store.readCheckpoint("cp-1");
+  assert.equal(cp.clock, 5);
+  const delta = await store.deltaEvents("cp-1");
+  assert.ok(delta.includes("b#10"), delta);
+});

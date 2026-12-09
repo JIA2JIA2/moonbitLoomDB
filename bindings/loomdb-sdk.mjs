@@ -68,7 +68,7 @@ function findBridge(explicit) {
   );
 }
 
-class Bridge {
+export class Bridge {
   constructor(explicit) {
     this.path = findBridge(explicit);
     this.proc = null;

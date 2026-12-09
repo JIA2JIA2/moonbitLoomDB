@@ -4,11 +4,116 @@ function storeError(code, message) {
   return error;
 }
 
+// ── 存储加密（encryptBox）常量：与 FileStore/SDK 对齐 ──────────
+const ENC_SCHEME = "LOOMBOX-ENC1";
+const ENC_ALGO = "chacha20-poly1305";
+const ENC_KDF = "pbkdf2-hmac-sha256";
+const DEFAULT_KDF_ITERATIONS = 100000;
+
+function randomHex(bytes) {
+  const buf = new Uint8Array(bytes);
+  // WebCrypto 全平台可用（浏览器 + node 20 globalThis.crypto）
+  crypto.getRandomValues(buf);
+  return Array.from(buf)
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
 export class IndexedDBStore {
   constructor(options = {}) {
     this.databaseName = options.databaseName || "loombox";
     this.storeName = options.storeName || "boxes";
     this.database = null;
+    // 加密上下文：passphrase 与 bridge 实例（加密 op 走 bridge 同一条
+    // MoonBit 实现）。IndexedDB 事务本身原子，无 FileStore 的断电窗口。
+    this.passphrase = options.passphrase !== undefined ? options.passphrase : null;
+    this.cryptoBridge = options.cryptoBridge || null;
+    this.cryptoKeys = new Map();
+  }
+
+  async requireKey(task, encMeta) {
+    if (!this.passphrase) {
+      throw storeError(
+        "E_KEY_REQUIRED",
+        `box ${task} is encrypted; pass passphrase`,
+      );
+    }
+    const cacheKey = `${this.passphrase}\u0000${encMeta.salt}\u0000${encMeta.iterations}`;
+    if (!this.cryptoKeys.has(cacheKey)) {
+      const result = await this.cryptoBridge.call({
+        op: "derive_key",
+        passphrase: this.passphrase,
+        salt: encMeta.salt,
+        iterations: Number(encMeta.iterations || DEFAULT_KDF_ITERATIONS),
+      });
+      this.cryptoKeys.set(cacheKey, result.key);
+    }
+    return this.cryptoKeys.get(cacheKey);
+  }
+
+  encryptionMeta(record) {
+    return (record && record.encryption) || null;
+  }
+
+  newEncryptionMeta(iterations) {
+    return {
+      scheme: ENC_SCHEME,
+      algo: ENC_ALGO,
+      kdf: ENC_KDF,
+      salt: randomHex(16),
+      iterations: iterations || DEFAULT_KDF_ITERATIONS,
+    };
+  }
+
+  aad(task, kind) {
+    // AAD 绑定盒身份与文件类型：防密文跨盒/跨存储移植。
+    return `${task}:${kind}`;
+  }
+
+  async encryptLines(key, nonceSeed, aad, data) {
+    const result = await this.cryptoBridge.call({
+      op: "encrypt_lines",
+      key,
+      nonceSeed,
+      aad,
+      data,
+    });
+    return `${result.cipherData}\n`;
+  }
+
+  async decryptLines(key, aad, data) {
+    return (
+      await this.cryptoBridge.call({
+        op: "decrypt_lines",
+        key,
+        aad,
+        data,
+      })
+    ).plainData;
+  }
+
+  async encryptText(key, nonce, aad, data, clock) {
+    return (
+      await this.cryptoBridge.call({
+        op: "encrypt_text",
+        key,
+        nonce,
+        aad,
+        data,
+        clock: clock ?? 0,
+      })
+    ).cipher;
+  }
+
+  async decryptText(key, aad, data) {
+    return (
+      await this.cryptoBridge.call({
+        op: "decrypt_text",
+        key,
+        aad,
+        data,
+      })
+    ).plain;
   }
 
   async open() {
@@ -53,27 +158,55 @@ export class IndexedDBStore {
     });
   }
 
-  async create(task, agent) {
+  async create(task, agent, encrypt = false) {
     if (await this.get(task)) throw storeError("E_BOX_EXISTS", task);
-    await this.put(task, agent, "");
+    if (encrypt && !this.passphrase) {
+      throw storeError(
+        "E_KEY_REQUIRED",
+        "create with encrypt requires passphrase",
+      );
+    }
+    const record = { task, agent, events: "", updatedAt: Date.now() };
+    if (encrypt) record.encryption = this.newEncryptionMeta();
+    await this._putRecord(record);
   }
 
   async metadata(task) {
     const record = await this.get(task);
     if (!record) throw storeError("E_TASK_NOT_FOUND", task);
-    return { task: record.task, agent: record.agent };
+    const meta = { task: record.task, agent: record.agent };
+    if (record.encryption) meta.encryption = record.encryption;
+    return meta;
   }
+
+  // ── 读写透明加解密（明文盒直通；IndexedDB 事务原子 = 断电安全）──
 
   async events(task) {
     const record = await this.get(task);
     if (!record) throw storeError("E_TASK_NOT_FOUND", task);
-    return record.events || "";
+    const enc = this.encryptionMeta(record);
+    const raw = record.events || "";
+    if (!enc) return raw;
+    if (!raw.trim()) return "";
+    const key = await this.requireKey(task, enc);
+    return await this.decryptLines(key, this.aad(task, "events"), raw);
   }
 
   async saveEvents(task, events) {
     const record = await this.get(task);
     if (!record) throw storeError("E_TASK_NOT_FOUND", task);
-    await this._putRecord({ ...record, events, updatedAt: Date.now() });
+    const enc = this.encryptionMeta(record);
+    let stored = events;
+    if (enc && events.trim()) {
+      const key = await this.requireKey(task, enc);
+      stored = await this.encryptLines(
+        key,
+        randomHex(8),
+        this.aad(task, "events"),
+        events,
+      );
+    }
+    await this._putRecord({ ...record, events: stored, updatedAt: Date.now() });
   }
 
   async list() {
@@ -123,7 +256,15 @@ export class IndexedDBStore {
   async readCheckpoint(task) {
     const record = await this.get(task);
     if (!record || !record.checkpoint) throw storeError("E_NO_CHECKPOINT", task);
-    return record.checkpoint;
+    const enc = this.encryptionMeta(record);
+    if (!enc) return record.checkpoint;
+    const key = await this.requireKey(task, enc);
+    const plain = await this.decryptText(
+      key,
+      this.aad(task, "checkpoint"),
+      record.checkpoint,
+    );
+    return JSON.parse(plain);
   }
 
   async deltaEvents(task) {
@@ -145,9 +286,32 @@ export class IndexedDBStore {
     if (!record) throw storeError("E_TASK_NOT_FOUND", task);
     const checkpoint = { task, clock, timestamp: Math.floor(Date.now() / 1000) };
     if (stateHash) checkpoint.stateHash = stateHash;
+    const enc = this.encryptionMeta(record);
+    let storedCheckpoint = checkpoint;
+    if (enc) {
+      // 加密路径：checkpoint 文本容器加密后存字符串；明文路径保持对象
+      // （旧契约，readCheckpoint 直接返回）。
+      const key = await this.requireKey(task, enc);
+      const checkpointText = `${JSON.stringify(checkpoint, null, 2)}\n`;
+      storedCheckpoint = await this.encryptText(
+        key,
+        randomHex(12),
+        this.aad(task, "checkpoint"),
+        checkpointText,
+        clock,
+      );
+      if (checkpointEvents.trim()) {
+        checkpointEvents = await this.encryptLines(
+          key,
+          randomHex(8),
+          this.aad(task, "checkpoint-events"),
+          checkpointEvents,
+        );
+      }
+    }
     await this._putRecord({
       ...record,
-      checkpoint,
+      checkpoint: storedCheckpoint,
       checkpointEvents,
       updatedAt: Date.now(),
     });
