@@ -200,7 +200,7 @@ test("large events.jsonl (over 128KB) travels via stdin segment (no E2BIG)", asy
   assert.equal(await bigBox.stateHash(), expected);
 });
 
-test("Bridge._prepare declares v3 and omits data on cache hit", () => {
+test("Bridge._prepare declares v4 and omits data on cache hit", () => {
   const bridge = LoomBox.create("sdk-prepare-1", { root }).bridge;
   const [request, segments] = bridge._prepare({
     op: "merge",
@@ -209,8 +209,10 @@ test("Bridge._prepare declares v3 and omits data on cache hit", () => {
     otherData: "O\n",
   });
   const parsed = JSON.parse(request);
-  assert.equal(parsed.protocolVersion, 3); // JS 侧 v3（v4 的 JS 侧大事件回归待定位）
-  // v3 回退下 lastSnapshotClock 为 v4 专属字段，_prepare 不输出
+  // P2 升级：JS 侧恢复声明 v4——当初回退 v3 的回归真凶（DBG 协议流污染+
+  // 降级空盒毒化）已修复，v3/v4 大事件对照探针一致（scripts 侧 jsv4 探针）
+  assert.equal(parsed.protocolVersion, 4);
+  // v4 下 _apply 透传 lastSnapshotClock（节流锚）；本 payload 未提供故不输出
   assert.equal(parsed.data, "@@stdin");
   assert.equal(parsed.otherData, "@@stdin");
   assert.deepEqual(segments, ["D\n", "O\n"]); // data 段在前、otherData 段在后

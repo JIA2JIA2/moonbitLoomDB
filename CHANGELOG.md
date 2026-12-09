@@ -30,6 +30,11 @@
   JS/MCP）+ atexit 兜底（__del__ 在 CPython 退出序列不可靠）；bridge 侧
   served_any 后 EOF 累计 60 次（≈60-70s）自杀——宿主任何死法兜底。实测
   宿主 kill -9 后 75s 孤儿清零，聚合链后残 15 → 65s 清零。
+- **JS SDK 协议升级 v4**：当初回退 v3 的大事件回归（appendedEvents 空与
+  事件 id 停 #1）真凶已定位并修复（调试 println 协议流污染 + 降级空盒
+  毒化）——v3/v4 大事件对照探针一致（30×5KB：timeline 30、context 30
+  facts、hash 一致、persistent 稳定），恢复 v4 节流/组合/merge 增量契约；
+  落后窗口由 _data() 同步态直载/回退 events 全量兜底。
 
 ### Added
 

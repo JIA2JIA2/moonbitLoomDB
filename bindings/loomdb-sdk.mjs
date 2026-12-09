@@ -92,10 +92,13 @@ export class Bridge {
   _prepare(payload) {
     const prepared = {
       ...payload,
-      // P1 复盘：JS 侧 v4（节流/组合/merge 增量）在 30×5KB 大事件场景
-      // 出现 appendedEvents 空与事件 id 停 #1（Python 侧同场景正常）——
-      // JS 声明回退 v3（apply 总带快照 + merge 全量），修复定位后再升 v4。
-      protocolVersion: payload.protocolVersion ?? 3,
+      // P2 升级：JS 侧恢复声明 v4（节流/组合/merge 增量）。当初回退 v3 的
+      // 「appendedEvents 空与事件 id 停 #1」大事件回归已定位并修复——真凶是
+      // upsert_search_hit 遗留调试 println 污染协议流 + 降级 one-shot 空 data
+      // 空盒毒化（详见 loomdb-sdk_test 大事件用例与 p0_acceptance）。v4 下
+      // lastSnapshotClock 节流生效，落后窗口由 _data() 的同步态直载/回退
+      // events 全量兜底（慢但正确）。
+      protocolVersion: payload.protocolVersion ?? 4,
     };
     const segments = [];
     const taskId = typeof prepared.taskId === "string" ? prepared.taskId : "";
