@@ -26,6 +26,20 @@
   记忆盒」TreeView + ContextPack/事件流查看命令（只读观察镜）。语法级验证
   （node --check + package.json JSON + stub vscode 读盘逻辑单测）；运行时
   验证（F5/Run Extension）与 vsce 打包须 VS Code 宿主，登记残余。
+- **Go SDK（P3 · 更多 SDK）**：`platform/sdk/go/`（~300 行标准库零依赖）——
+  one-shot 协议 v2（data=events 全量权威视图、appendedEvents 追加写盘）、
+  LoomBox 全命令面（Create/Open/List/Set/Fact/Observe/Context/Timeline/
+  Health/StateHash）。教训：one-shot argv 模式必须 argv=request+stdin=段
+  （无 argv 纯 stdin 会走 bridge 主循环把 data 首行当 request——E_INVALID_JSON
+  +59s 卡死）；LoomBox 持 Bridge 字段防包目录 cwd 定位失效。探针 8 断言挂
+  聚合链（11→13 套件）。
+- **Rust SDK（P3 · 更多 SDK）**：`platform/sdk/rust/`（lib.rs ~230 行 +
+  serde_json 唯一依赖）——对齐 Go SDK 全命令面。Rust 专属坑：box 是保留
+  关键字（变量名 task_box）、e.path() 已是 &Path 无需再包（E0308）。探针
+  9 断言含跨 SDK 互读（Python SDK 写→Rust SDK context 读回）挂聚合链
+  （13→14 套件）。工具链装配：pytest 9.2.0/Go 1.27.5/Rust 1.100.1
+  （~/.local+~/.cargo 免 root、Go sha256 供应链校验、rsproxy 镜像）、
+  PATH 持久化 ~/.bashrc。
 - **分布式跨机器同步设计文档 v0.1（P3 · 先设计后决策）**：
   `docs/distributed-sync-design.md`——拓扑（Hub-Spoke/Git-as-transport）、
   bundle 协议（复用 events.jsonl 同构+双锚）、传输层对比、分阶段路线

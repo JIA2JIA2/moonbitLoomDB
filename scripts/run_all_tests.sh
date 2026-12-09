@@ -67,6 +67,8 @@ run_suite "p0 acceptance" python3 scripts/p0_acceptance.py
 # atexit close，等 EOF 自杀 60s）——排 p0 之后避免采样虚高。
 run_suite "devtools probe" node scripts/devtools_probe.mjs
 run_suite "shell sdk probe" bash scripts/shell_sdk_probe.sh
+run_suite "go sdk probe" bash -c 'cd platform/sdk/go && go test ./...'
+run_suite "rust sdk probe" bash -c 'cd platform/sdk/rust && cargo test' 
 run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py

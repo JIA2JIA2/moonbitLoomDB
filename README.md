@@ -617,7 +617,7 @@ M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
 |---|---|---|
 | Web DevTools 可视化 | M2 验收后 | ✅ 已交付（`platform/devtools/`：Node 服务 + 四视图只读页面，探针 9 断言挂链） |
 | VS Code 侧边栏插件 | M3 + M4 验收后 | ✅ 骨架已交付（`vscode-extension/`：TreeView+命令，运行时验证须 VS Code 宿主） |
-| 多语言 SDK（Rust / Go） | M1 验收后 | 🟡 Shell SDK 已交付（`platform/sdk/shell/loombox.sh`，探针 11 断言挂链）；Rust/Go 本机无工具链，登记宿主残余 |
+| 多语言 SDK（Rust / Go） | M1 验收后 | ✅ 三 SDK 已交付：Shell（`platform/sdk/shell/`，11 断言）/Go（`platform/sdk/go/`，8 断言）/Rust（`platform/sdk/rust/`，9 断言含跨 SDK 互读），全部挂聚合链 |
 | 分布式跨机器同步服务 | 产品形态明确后 | 📄 设计文档已交付（`docs/distributed-sync-design.md` v0.1），实现待产品决策 |
 
 ### 启动 DevTools
@@ -653,6 +653,8 @@ moonbitLoomDB/
 │   ├── mcp/server.mjs      # MCP Server
 │   ├── sdk/python/         # Python SDK（CLI 内部用）
 │   ├── sdk/shell/loombox.sh # Shell SDK（POSIX sh · 轻量集成 · P3）
+│   ├── sdk/go/              # Go SDK（标准库零依赖 · P3）
+│   ├── sdk/rust/            # Rust SDK（serde_json · P3）
 │   ├── devtools/           # Web DevTools：server.mjs + devtools.html（只读可视化 · P3）
 │   ├── storage/indexeddb.mjs # 浏览器 IndexedDB 适配
 │   ├── git/                # Git 集成钩子
