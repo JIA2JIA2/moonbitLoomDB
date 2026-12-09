@@ -720,25 +720,27 @@ fn Box::canonical(self : Box) -> String {
   match self.canonical_cache {
     Some(cached) => cached
     None => {
-      let built = canonical_builder(
-        self.task_id,
-        self.facts,
-        self.dependencies,
-        self.tasks,
-        self.decision_ids,
-        self.decisions,
-        self.observation_ids,
-        self.observations,
-        self.artifact_ids,
-        self.artifacts,
-        self.policies,
-        self.actions,
-        self.merge_strategies,
-        self.permissions,
-        self.field_visibility,
-        self.sensitive_fields,
-        self.integrity_ledger,
-      )
+      let built = profile_stage("canonical", fn() {
+        canonical_builder(
+          self.task_id,
+          self.facts,
+          self.dependencies,
+          self.tasks,
+          self.decision_ids,
+          self.decisions,
+          self.observation_ids,
+          self.observations,
+          self.artifact_ids,
+          self.artifacts,
+          self.policies,
+          self.actions,
+          self.merge_strategies,
+          self.permissions,
+          self.field_visibility,
+          self.sensitive_fields,
+          self.integrity_ledger,
+        )
+      })
       self.canonical_cache = Some(built)
       built
     }
@@ -753,7 +755,8 @@ pub fn Box::state_hash(self : Box) -> String {
       let computed = if self.event_count() == 0 {
         "sha256:" + "0".repeat(64)
       } else {
-        "sha256:" + sha256_hex(self.canonical())
+        "sha256:" +
+        profile_stage("sha256", fn() { sha256_hex(self.canonical()) })
       }
       self.state_hash_cache = Some(computed)
       computed

@@ -172,15 +172,18 @@ fn Box::search_index(self : Box) -> Array[SearchHit] {
   match self.search_index_cache {
     Some(cached) => cached
     None => {
-      let result = self.build_search_index_inner()
-      self.search_index_cache = Some(result)
-      // 填充 id_index 供后续增量 patch 使用
-      self.search_index_id_index = Map([])
-      for index in 0..<result.length() {
-        let hit = result[index]
-        let key = hit.kind + ":" + hit.id
-        self.search_index_id_index.set(key, index)
-      }
+      let result = profile_stage("index.build", fn() {
+        let inner = self.build_search_index_inner()
+        // 填充 id_index 供后续增量 patch 使用
+        self.search_index_id_index = Map([])
+        for index in 0..<inner.length() {
+          let hit = inner[index]
+          let key = hit.kind + ":" + hit.id
+          self.search_index_id_index.set(key, index)
+        }
+        self.search_index_cache = Some(inner)
+        inner
+      })
       result
     }
   }

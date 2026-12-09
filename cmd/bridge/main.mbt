@@ -1045,6 +1045,16 @@ fn run(
   if op == "query_across" {
     return query_across_op(input)
   }
+  // 内核 profiler：读累计埋点报告（LOOMBOX_PROFILE=1 时 bridge 进程才有
+  // 数据，否则各阶段表为空）。不触碰 box/BoxCache，在加载 box 之前分发；
+  // reset=true 时读后清零累计表（跨场景隔离）。
+  if op == "profile" {
+    let report = @loomdb.profile_report_json()
+    if field_bool(input, "reset") {
+      @loomdb.profile_reset()
+    }
+    return Ok(ok_response(false, [("profile", jstr(report))]))
+  }
   let task_id = field_string(input, "taskId")
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")

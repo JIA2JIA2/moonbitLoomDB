@@ -1185,7 +1185,14 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
 }
 
 ///|
+/// rebuild 外沿：profiler 计时（嵌套口径——内部的 state_hash→canonical/
+/// sha256 会双重计入本层 dt，报告按含嵌套解读）。全部路径统一从本入口进。
 fn Box::rebuild(self : Box) -> Unit {
+  profile_stage("rebuild", fn() { self.rebuild_inner() })
+}
+
+///|
+fn Box::rebuild_inner(self : Box) -> Unit {
   self.invalidate_caches()
 
   // ── 1. 计算最大 clock，快速路径检测 ────────────────────────
@@ -1464,6 +1471,7 @@ fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
 
 ///|
 fn Box::patch_search_index(self : Box, event : Event) -> Unit {
+  profile_hit("index.patch")
   match event.kind {
     FactSet(subj, pred, obj, _, _, _, _) => {
       let key = "fact:" + subj + "\u{1f}" + pred
@@ -1610,6 +1618,7 @@ fn Box::upsert_search_hit(
   index_key : String,
   hit : SearchHit,
 ) -> Unit {
+  profile_hit("index.upsert")
   // P2 修复：此处曾有遗留调试 println——search_index 缓存构建后（如
   // dump_search_index），每次 apply 的增量维护都会向 stdout 输出非 JSON
   // 行，污染 bridge 持久协议流（SDK readline 解析 bad json → 误判进程死

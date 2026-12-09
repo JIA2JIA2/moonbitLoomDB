@@ -1029,6 +1029,19 @@ class LoomBox:
             return ""
         return self._data()
 
+    def profile(self, reset: bool = False) -> dict[str, Any]:
+        """内核 profiler 报告：{"stage": {"calls": N, "elapsedMs": M}, ...}
+        （elapsed 降序）。LOOMBOX_PROFILE=1 时 bridge 进程才埋点，未开启时
+        各阶段表为空 {}。旧 bridge（无 profile op）也返回 {}。
+        阶段：rebuild / canonical / sha256 / index.build / index.upsert /
+        index.patch；嵌套口径（rebuild 内的 canonical/sha256 双计入）。
+        reset=True 读后清零累计表。"""
+        try:
+            result = self.bridge.call({"op": "profile", "reset": reset})
+        except LoomError:
+            return {}  # 旧 bridge 无 profile op
+        return json.loads(result.get("profile", "{}"))
+
     def state_hash(self) -> str:
         result = self.bridge.call(
             {"op": "state_hash", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}

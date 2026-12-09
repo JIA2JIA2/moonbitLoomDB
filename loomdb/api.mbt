@@ -632,12 +632,14 @@ pub fn Box::import_search_index(
   if clock != self.clock || count != self.event_count() {
     return false
   }
-  self.search_index_cache = Some(hits)
-  self.search_index_id_index = Map([])
-  for index in 0..<hits.length() {
-    let hit = hits[index]
-    self.search_index_id_index.set(hit.kind + ":" + hit.id, index)
-  }
+  profile_stage("index.import", fn() {
+    self.search_index_cache = Some(hits)
+    self.search_index_id_index = Map([])
+    for index in 0..<hits.length() {
+      let hit = hits[index]
+      self.search_index_id_index.set(hit.kind + ":" + hit.id, index)
+    }
+  })
   true
 }
 
