@@ -792,21 +792,35 @@ export class LoomBox {
     this.bridge = bridge;
     // P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
     this.lastSnapshotClock = store.snapshotClock(task) ?? 0;
-    // P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）
+    // P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）。
+    // P2 性能修复：注入从构造挪到首个读查询前（惰性）——构造时立即注入会
+    // 强制 bridge spawn+import_box 全量快照（10k 盒 ~60ms），且 fire-and-forget
+    // 的 Promise 仍排在调用队列首位阻塞后续调用；锚校验仍由 bridge 的
+    // load_search_index op 做，锚不符/解析失败惰性重建兜底不变。
     const indexPayload = store.readIndex(task, store.passphrase);
-    if (indexPayload && indexPayload.clock === this.lastSnapshotClock) {
-      // fire-and-forget 注入：失败走惰性重建兜底
-      this.pendingIndexLoad = bridge
-        .call({
-          op: "load_search_index",
-          taskId: task,
-          agentId: this.agent ?? "agent:planner",
-          data: "",
-          clock: indexPayload.clock,
-          count: indexPayload.count,
-          hits: indexPayload.hits,
-        })
-        .catch(() => {});
+    this.pendingIndexPayload =
+      indexPayload && indexPayload.clock === this.lastSnapshotClock
+        ? indexPayload
+        : null;
+  }
+
+  // 首个消费倒排的读查询（context）前注入 box.index（一次）。
+  async ensureIndexLoaded() {
+    if (!this.pendingIndexPayload) return;
+    const payload = this.pendingIndexPayload;
+    this.pendingIndexPayload = null;
+    try {
+      await this.bridge.call({
+        op: "load_search_index",
+        taskId: this.task,
+        agentId: this.agent ?? "agent:planner",
+        data: "",
+        clock: payload.clock,
+        count: payload.count,
+        hits: payload.hits,
+      });
+    } catch {
+      // 锚不符/解析失败 → 惰性重建兜底
     }
   }
 
@@ -1005,6 +1019,7 @@ export class LoomBox {
   }
 
   async context(options = {}) {
+    await this.ensureIndexLoaded();
     const payload = {
       op: "context",
       taskId: this.task,

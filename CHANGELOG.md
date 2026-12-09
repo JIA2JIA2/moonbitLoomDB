@@ -19,6 +19,13 @@
   上限（超限进程崩溃）——bridge 改字节级 LineBuf 读行（无单行限制）；
   SDK 持久→one-shot 降级时重算 payload data（防空盒应答致事件 id 重分配撞车）；
   apply 分片 100→50 ops/批（request/响应落在实测安全区）。
+- **upsert_search_hit 遗留调试 println 清除**：search_index 缓存构建后每次
+  apply 的增量维护向协议流输出非 JSON 行，SDK 解析 bad json 误判进程死亡
+  降级 one-shot 空盒毒化（JS 大事件 timeline=0 的同源根因）。
+- **P0-e 索引注入延迟化（双端）**：open/构造时立即注入强制 bridge spawn+
+  import_box 全量快照（10k 盒 ~60ms），而冷启动路径（state_hash）不消费
+  倒排——注入挪到首个消费倒排的读查询前，10k 冷启动 164→79ms 恢复 <100ms
+  达标（P0 基线 104ms），context 注入后 2ms 收益保留。
 
 ### Added
 

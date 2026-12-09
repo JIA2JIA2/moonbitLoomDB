@@ -841,23 +841,38 @@ class LoomBox:
         # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
         # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
         self._last_snapshot_clock = self.store.snapshot_anchor(self.task)[0] if self.store.snapshot_anchor(self.task) else 0
-        # P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）
+        # P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）。
+        # P2 性能修复：注入从 open 挪到首个读查询前（惰性）——open 时立即注入
+        # 会强制 bridge spawn+import_box 全量快照（10k 盒 ~60ms），而指标 1
+        # 的冷启动路径（state_hash）根本不消费倒排；锚校验仍由 bridge 的
+        # load_search_index op 做，锚不符/解析失败惰性重建兜底不变。
         index_payload = self.store.read_index(self.task, self.store.passphrase)
-        if index_payload and index_payload.get("clock") == self._last_snapshot_clock:
-            try:
-                self.bridge.call(
-                    {
-                        "op": "load_search_index",
-                        "taskId": self.task,
-                        "agentId": self.agent,
-                        "data": self._request_data(),
-                        "clock": index_payload["clock"],
-                        "count": index_payload["count"],
-                        "hits": index_payload["hits"],
-                    }
-                )
-            except LoomError:
-                pass  # 锚不符/解析失败 → 惰性重建兜底
+        self._pending_index = (
+            index_payload
+            if index_payload and index_payload.get("clock") == self._last_snapshot_clock
+            else None
+        )
+
+    def _ensure_index_loaded(self) -> None:
+        """首个消费倒排的读查询（context/search）前注入 box.index（一次）。"""
+        if self._pending_index is None:
+            return
+        payload = self._pending_index
+        self._pending_index = None
+        try:
+            self.bridge.call(
+                {
+                    "op": "load_search_index",
+                    "taskId": self.task,
+                    "agentId": self.agent,
+                    "data": self._request_data(),
+                    "clock": payload["clock"],
+                    "count": payload["count"],
+                    "hits": payload["hits"],
+                }
+            )
+        except LoomError:
+            pass  # 锚不符/解析失败 → 惰性重建兜底
 
     @classmethod
     def create(
@@ -1161,6 +1176,7 @@ class LoomBox:
         as_of: str | None = None,
         sort: str | None = None,
     ) -> dict[str, Any]:
+        self._ensure_index_loaded()
         payload: dict[str, Any] = {
             "op": "context",
             "taskId": self.task,
