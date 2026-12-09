@@ -439,6 +439,57 @@ class FileStore {
     return FileStore.extractEventClock(lines[lines.length - 1]);
   }
 
+  indexPath(task) {
+    return join(this.taskDir(task), "box.index");
+  }
+
+  // P0-e search_index 持久化：payload 含 clock/count/hits，容器加密落盘。
+  // 仅在 snapshot 同步写入时同批生成（锚 = snapshot clock）；apply 后盘面
+  // 演进由 load 时的锚校验兜底。
+  writeIndex(task, payload, key) {
+    let data = JSON.stringify(payload);
+    const snapClock = this.snapshotClock(task);
+    if (key) {
+      data = this.ensureCrypto().bridge.callSync({
+        op: "encrypt_text",
+        key,
+        nonce: randomBytes(12).toString("hex"),
+        aad: FileStore.aad(task, "index"),
+        data,
+        clock: snapClock ?? 0,
+      }).cipher;
+    }
+    this.writeAtomic(this.indexPath(task), data);
+  }
+
+  readIndex(task, key) {
+    const path = this.indexPath(task);
+    if (!existsSync(path)) return null;
+    try {
+      let data = readFileSync(path, "utf8");
+      if (data.startsWith(`${ENC_SCHEME} `)) {
+        if (!key) return null;
+        data = this.ensureCrypto().bridge.callSync({
+          op: "decrypt_text",
+          key,
+          aad: FileStore.aad(task, "index"),
+          data,
+        }).plain;
+      }
+      const payload = JSON.parse(data);
+      if (
+        payload.clock === undefined ||
+        payload.count === undefined ||
+        payload.hits === undefined
+      ) {
+        return null;
+      }
+      return payload;
+    } catch {
+      return null;
+    }
+  }
+
   // 事件 JSON 行内 clock 快速提取（子串定位，免完整 JSON 解析——冷启动
   // delta 过滤热路径）。
   static extractEventClock(line) {
@@ -727,6 +778,22 @@ export class LoomBox {
     this.bridge = bridge;
     // P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
     this.lastSnapshotClock = store.snapshotClock(task) ?? 0;
+    // P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）
+    const indexPayload = store.readIndex(task, store.passphrase);
+    if (indexPayload && indexPayload.clock === this.lastSnapshotClock) {
+      // fire-and-forget 注入：失败走惰性重建兜底
+      this.pendingIndexLoad = bridge
+        .call({
+          op: "load_search_index",
+          taskId: task,
+          agentId: this.agent ?? "agent:planner",
+          data: "",
+          clock: indexPayload.clock,
+          count: indexPayload.count,
+          hits: indexPayload.hits,
+        })
+        .catch(() => {});
+    }
   }
 
   static create(task, options = {}) {
@@ -814,8 +881,29 @@ export class LoomBox {
     if (result.snapshot !== undefined && result.snapshot !== null) {
       this.store.saveSnapshot(this.task, result.snapshot);
       this.lastSnapshotClock = this.store.eventsTailClock(this.task) ?? 0;
+      // P0-e：snapshot 同步窗口内一并固化 search_index（锚=clock/count），
+      // 冷启动经 load_search_index 注入免惰性重建；锚由 bridge 校验。
+      await this.persistSearchIndex();
     }
     return result;
+  }
+
+  async persistSearchIndex() {
+    try {
+      const dump = await this.bridge.call({
+        op: "dump_search_index",
+        taskId: this.task,
+        agentId: this.agent,
+        data: this._data(),
+      });
+      this.store.writeIndex(
+        this.task,
+        { clock: dump.clock, count: dump.count, hits: dump.hits },
+        this.store.passphrase,
+      );
+    } catch {
+      // 索引固化失败不影响正确性（惰性重建兜底）
+    }
   }
 
   async stateHash() {
@@ -1189,6 +1277,10 @@ export class LoomBox {
     const meta = this.store.metadata(this.task);
     meta.encryption = enc;
     this.store.setMetadata(this.task, meta);
+    // 转换后索引失效：删除 box.index（下次 open 惰性重建）
+    try {
+      unlinkSync(this.store.indexPath(this.task));
+    } catch {}
     return {
       task: this.task,
       scheme: enc.scheme,
@@ -1261,6 +1353,10 @@ export class LoomBox {
     const meta = this.store.metadata(this.task);
     delete meta.encryption;
     this.store.setMetadata(this.task, meta);
+    // 转换后索引失效：删除 box.index（下次 open 惰性重建）
+    try {
+      unlinkSync(this.store.indexPath(this.task));
+    } catch {}
     this.store.writeAtomic(eventsPath, eventsPlain);
     if (snapshotPlain !== null) this.store.writeAtomic(snapshotPath, snapshotPlain);
     if (cpPlain !== null) this.store.writeAtomic(cpPath, cpPlain);

@@ -577,6 +577,49 @@ fn Box::export_base_text(self : Box) -> String {
 }
 
 ///|
+///|
+/// P0-e 索引持久化导出：search_index 缓存 + clock/count 一致性锚。
+/// 触发惰性构建（首个读查询同款成本），鉴权与 context 同款（读级）。
+pub fn Box::export_search_index(
+  self : Box,
+  agent_id : String,
+  task_id : String,
+) -> Result[(Int32, Int32, Array[SearchHit]), LoomError] {
+  if task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if !self.can_read(agent_id) {
+    return Err(PermissionDenied)
+  }
+  let hits = self.search_index()
+  Ok((self.clock, self.event_count(), hits))
+}
+
+///|
+/// P0-e 索引持久化注入：clock/count 锚与当前事件集一致才接受
+/// （不一致说明盘面已演进，调用方应忽略并走惰性重建）。
+/// 注入后 state_hash/派生状态不受影响（索引不影响归约结果）。
+pub fn Box::import_search_index(
+  self : Box,
+  clock : Int32,
+  count : Int32,
+  hits : Array[SearchHit],
+) -> Bool {
+  // 锚 = 事件集（clock + 事件数）；hits 是实体粒度（一条 fact 键一条
+  // hit，同键 LWW 合并后数量远小于事件数），与 count 不可比。
+  if clock != self.clock || count != self.event_count() {
+    return false
+  }
+  self.search_index_cache = Some(hits)
+  self.search_index_id_index = Map([])
+  for index in 0..<hits.length() {
+    let hit = hits[index]
+    self.search_index_id_index.set(hit.kind + ":" + hit.id, index)
+  }
+  true
+}
+
+///|
 pub fn Box::export_text(self : Box) -> String {
   let ordered = sorted_events(self.events)
   let parts : Array[String] = []

@@ -829,6 +829,107 @@ fn run(
         ("snapshot", jstr(box.export_text())),
       ]),
     )
+  } else if op == "dump_search_index" {
+    // P0-e 索引持久化导出：clock/count 锚 + SearchHit 数组（JSON）。
+    match box.export_search_index(agent_id, task_id) {
+      Ok((clock, count, hits)) => {
+        let hits_json : Array[@json.Json] = []
+        for hit in hits {
+          let fields : Map[String, @json.Json] = Map([])
+          for kv in hit.fields {
+            fields.set(kv.0, jstr(kv.1))
+          }
+          let hit_obj : Map[String, @json.Json] = Map([])
+          hit_obj.set("kind", jstr(hit.kind))
+          hit_obj.set("id", jstr(hit.id))
+          hit_obj.set("text", jstr(hit.text))
+          hit_obj.set("taskId", jstr(hit.task_id))
+          hit_obj.set("eventId", jstr(hit.event_id))
+          hit_obj.set("position", jnum(hit.position))
+          hit_obj.set("fields", @json.Json::object(fields))
+          hits_json.push(@json.Json::object(hit_obj))
+        }
+        Ok(
+          ok_response(cache_hit, [
+            ("clock", jnum(clock)),
+            ("count", jnum(count)),
+            ("hits", @json.Json::array(hits_json)),
+          ]),
+        )
+      }
+      Err(error) => Err(error)
+    }
+  } else if op == "load_search_index" {
+    // P0-e 索引持久化注入：SDK 读 box.index（已解密）后经此注入内存缓存；
+    // clock/count 锚不符时 bridge 返回 E_INDEX_STALE，SDK 忽略走惰性重建。
+    let hits_value = match input {
+      @json.Json::Object(fields) => fields.get("hits")
+      _ => None
+    }
+    match hits_value {
+      Some(@json.Json::Array(items)) => {
+        let hits : Array[@loomdb.SearchHit] = []
+        let mut parse_failed = false
+        for item in items {
+          match item {
+            @json.Json::Object(fields) =>
+              match (
+                fields.get("kind"),
+                fields.get("id"),
+                fields.get("text"),
+                fields.get("taskId"),
+                fields.get("eventId"),
+                fields.get("position"),
+                fields.get("fields"),
+              ) {
+                (
+                  Some(@json.Json::String(kind)),
+                  Some(@json.Json::String(id)),
+                  Some(@json.Json::String(text)),
+                  Some(@json.Json::String(hit_task)),
+                  Some(@json.Json::String(event_id)),
+                  Some(@json.Json::Number(position, ..)),
+                  Some(@json.Json::Object(hit_fields)),
+                ) => {
+                  let field_map : Map[String, String] = Map([])
+                  for kv in hit_fields {
+                    match kv.1 {
+                      @json.Json::String(value) => field_map.set(kv.0, value)
+                      _ => parse_failed = true
+                    }
+                  }
+                  hits.push({
+                    kind,
+                    id,
+                    text,
+                    task_id: hit_task,
+                    event_id,
+                    position: position.to_int(),
+                    fields: field_map,
+                  })
+                }
+                _ => parse_failed = true
+              }
+            _ => parse_failed = true
+          }
+        }
+        if parse_failed {
+          return Err(@loomdb.InvalidEvent)
+        }
+        let accepted = box.import_search_index(
+          field_int(input, "clock"),
+          field_int(input, "count"),
+          hits,
+        )
+        Ok(
+          ok_response(cache_hit, [
+            ("accepted", @json.Json::boolean(accepted)),
+            ("stateHash", jstr(box.state_hash())),
+          ]),
+        )
+      }
+      _ => return Err(@loomdb.InvalidEvent)
+    }
   } else if op == "state_hash" {
     // 轻量只读 op：调用方只要 stateHash 时避免导出整份 events/snapshot。
     // box.state_hash() 命中缓存后为 O(1)，无需全量序列化。

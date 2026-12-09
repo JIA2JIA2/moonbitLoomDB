@@ -403,6 +403,54 @@ class FileStore:
         except ValueError:
             return None
 
+    def index_path(self, task: str) -> Path:
+        return self.task_dir(task) / "box.index"
+
+    def write_index(self, task: str, payload: dict[str, Any], key: str | None) -> None:
+        """P0-e search_index 持久化：payload 含 clock/count/hits，容器加密落盘。
+
+        仅在 snapshot 同步写入时同批生成（锚 = snapshot clock）；apply 后
+        盘面演进由 load 时的锚校验兜底。"""
+        data = json.dumps(payload, separators=(",", ":"))
+        snap_clock = self.snapshot_clock(task)
+        if key:
+            data = self._ensure_crypto().bridge.call(
+                {
+                    "op": "encrypt_text",
+                    "key": key,
+                    "nonce": os.urandom(12).hex(),
+                    "aad": self._aad(task, "index"),
+                    "data": data,
+                    "clock": snap_clock or 0,
+                }
+            )["cipher"]
+        self._write_atomic(self.index_path(task), data)
+
+    def read_index(self, task: str, key: str | None) -> dict[str, Any] | None:
+        """读 box.index（容器解密）；不存在/损坏/锚缺失返回 None。"""
+        path = self.index_path(task)
+        if not path.exists():
+            return None
+        try:
+            data = path.read_text(encoding="utf-8")
+            if data.startswith(f"{ENC_SCHEME} "):
+                if not key:
+                    return None
+                data = self._ensure_crypto().bridge.call(
+                    {
+                        "op": "decrypt_text",
+                        "key": key,
+                        "aad": self._aad(task, "index"),
+                        "data": data,
+                    }
+                )["plain"]
+            payload = json.loads(data)
+            if "clock" not in payload or "count" not in payload or "hits" not in payload:
+                return None
+            return payload
+        except (OSError, json.JSONDecodeError, LoomError, ValueError):
+            return None
+
     def events_tail_clock(self, task: str) -> int | None:
         """events.jsonl 尾行事件 clock（尾部 8KB seek，O(尾块)）。"""
         path = self.events_path(task)
@@ -722,6 +770,23 @@ class LoomBox:
         # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
         # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
         self._last_snapshot_clock = self.store.snapshot_clock(self.task) or 0
+        # P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）
+        index_payload = self.store.read_index(self.task, self.store.passphrase)
+        if index_payload and index_payload.get("clock") == self._last_snapshot_clock:
+            try:
+                self.bridge.call(
+                    {
+                        "op": "load_search_index",
+                        "taskId": self.task,
+                        "agentId": self.agent,
+                        "data": self._request_data(),
+                        "clock": index_payload["clock"],
+                        "count": index_payload["count"],
+                        "hits": index_payload["hits"],
+                    }
+                )
+            except LoomError:
+                pass  # 锚不符/解析失败 → 惰性重建兜底
 
     @classmethod
     def create(
@@ -859,7 +924,30 @@ class LoomBox:
         if result.get("snapshot") is not None:
             self.store.save_snapshot(self.task, result.get("snapshot"))
             self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
+            # P0-e：snapshot 同步窗口内一并固化 search_index（锚=clock/count），
+            # 冷启动经 load_search_index 注入免惰性重建；锚由 bridge 校验。
+            self._persist_search_index()
         return result
+
+    def _persist_search_index(self) -> None:
+        """dump 当前 search_index 并容器加密写 box.index（P0-e）。"""
+        try:
+            key = self.store.passphrase
+            dump = self.bridge.call(
+                {
+                    "op": "dump_search_index",
+                    "taskId": self.task,
+                    "agentId": self.agent,
+                    "data": self._request_data(),
+                }
+            )
+            self.store.write_index(
+                self.task,
+                {"clock": dump["clock"], "count": dump["count"], "hits": dump["hits"]},
+                key,
+            )
+        except LoomError:
+            pass  # 索引固化失败不影响正确性（惰性重建兜底）
 
     def set(self, field: str, value: str) -> dict[str, Any]:
         return self._apply([{"op": "set_task", "field": field, "value": value}])
@@ -1280,6 +1368,9 @@ class LoomBox:
         meta = self.store.metadata(self.task)
         meta["encryption"] = enc
         self.store._set_metadata(self.task, meta)
+        # 转换后索引失效：删除 box.index（下次 open 惰性重建）
+        if self.store.index_path(self.task).exists():
+            self.store.index_path(self.task).unlink()
         self._invalidate_events_cache()
         return {
             "task": self.task,
@@ -1363,6 +1454,9 @@ class LoomBox:
         meta = self.store.metadata(self.task)
         meta.pop("encryption", None)
         self.store._set_metadata(self.task, meta)
+        # 转换后索引失效：删除 box.index（下次 open 惰性重建）
+        if self.store.index_path(self.task).exists():
+            self.store.index_path(self.task).unlink()
         self.store._write_atomic(events_path, events_plain)
         if snapshot_plain is not None:
             self.store._write_atomic(snapshot_path, snapshot_plain)
