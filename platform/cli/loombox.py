@@ -237,6 +237,8 @@ def command_sync_export(args: argparse.Namespace) -> int:
     if not body.endswith("\n"):
         body += "\n"
     Path(args.out).write_text(body, encoding="utf-8")
+    if os.environ.get("LOOMBOX_DEBUG"):
+        print(f"DEBUG export: lines={len(lines)} clock={tail_clock} out={args.out}", file=sys.stderr)
     if not args.json:
         print(f"exported {args.task}: {len(lines)} events (clock={tail_clock}) -> {args.out}")
     else:
@@ -275,10 +277,10 @@ def command_sync_import(args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 1
-    # bundle events 是完整事件 JSONL（非 ops）——纯导入走 data 通道
-    # （bridge load_box 幂等合并，按 id 去重；ops 为空数组）。
+    # bundle events 是完整事件 JSONL（非 ops）。按 id 合并 bundle 与本地
+    # 盘面行后整体落盘（幂等：同 id 保留先见行），再以合并后全量走 data
+    # 通道（bridge load_box 幂等合并；ops 为空数组——纯导入无 appended）。
     events_lines = [line for line in lines[1:] if line.strip()]
-    events_data = "\n".join(events_lines)
     box_json = Path(args.root) / bundle_task / "box.json"
     if box_json.exists():
         box = open_box(args, bundle_task)
@@ -290,6 +292,25 @@ def command_sync_import(args: argparse.Namespace) -> int:
             bridge=args.bridge,
             passphrase=resolve_passphrase(args),
         )
+    ev_file = Path(args.root) / bundle_task / "events.jsonl"
+    local_lines = (
+        [line for line in ev_file.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if ev_file.exists()
+        else []
+    )
+
+    def _ev_id(line: str) -> str:
+        try:
+            return json.loads(line).get("id", line)
+        except json.JSONDecodeError:
+            return line
+
+    seen: dict[str, str] = {}
+    for line in events_lines + local_lines:
+        seen[_ev_id(line)] = line
+    merged_lines = list(seen.values())
+    ev_file.write_text("\n".join(merged_lines) + "\n", encoding="utf-8")
+    events_data = "\n".join(merged_lines)
     payload = {
         "op": "apply",
         "taskId": bundle_task,
@@ -299,16 +320,6 @@ def command_sync_import(args: argparse.Namespace) -> int:
         "ops": [],
     }
     result = box.bridge.call(payload)
-    # 纯 data 导入（ops=[]）无 appendedEvents——导入后拉权威视图
-    # （export_events_jsonl，rewrite 后语义）覆盖本地盘面 events.jsonl，
-    # 完成 B 盘面闭环（后续写路径 data=events 全量继续正确）。
-    authoritative = box.export_events_jsonl()
-    if authoritative.strip():
-        ev_file = Path(args.root) / bundle_task / "events.jsonl"
-        ev_file.write_text(
-            authoritative if authoritative.endswith("\n") else authoritative + "\n",
-            encoding="utf-8",
-        )
     if args.json:
         dump(result)
     else:
@@ -322,11 +333,23 @@ def command_sync_import(args: argparse.Namespace) -> int:
 
 def command_sync_push(args: argparse.Namespace) -> int:
     """Phase 1 静态 Hub：bundle 推送到 Hub 目录（{hub}/{task}.bundle.jsonl，
-    最新覆盖——Hub 无状态信箱语义，merge_events id 去重幂等保证收敛）。"""
+    最新覆盖——Hub 无状态信箱语义）。
+
+    P1 增强：push 前先自动 pull+merge——离线场景本机新增的事件会先与
+    Hub 的最新 bundle 合并进本地，再导出推送，消除「B push 覆盖 Hub 后
+    A 的离线新变更在 Hub 缺失（丢失窗口=A 下次 push）」的并发覆盖风险。
+    pull 的导入幂等（merge_events 按 id 去重），对已同步的盒无副作用。"""
     hub = Path(args.hub)
     hub.mkdir(parents=True, exist_ok=True)
+    # 先 pull+merge：把 Hub 的最新状态合并进本地（离线变更保全）
+    hub_bundle = hub / f"{args.task}.bundle.jsonl"
+    if hub_bundle.exists():
+        pull_args = argparse.Namespace(**vars(args))
+        pull_args.bundle = str(hub_bundle)
+        command_sync_import(pull_args)
+    # 再导出推送（此时本地=本机+Hub 的合并态，bundle 完整）
     push_args = argparse.Namespace(**vars(args))
-    push_args.out = str(hub / f"{args.task}.bundle.jsonl")
+    push_args.out = str(hub_bundle)
     return command_sync_export(push_args)
 
 
