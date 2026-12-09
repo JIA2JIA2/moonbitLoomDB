@@ -793,23 +793,57 @@ pub fn Store::recursive_dependencies(
 }
 
 ///|
+/// P1-b 跨盒 cursor 编解码：`<position>:<taskId>`（position 数字前缀，
+/// 首个 ":" 切分无歧义——taskId 不以数字冒号开头）。
+fn parse_across_cursor(cursor : String) -> (Int32, String)? {
+  let idx = cursor.find(":")
+  match idx {
+    Some(index) =>
+      match parse_snapshot_at(cursor[0:index].to_owned()) {
+        Some(position) => Some((position, cursor[index + 1:].to_owned()))
+        None => None
+      }
+    None => None
+  }
+}
+
+fn encode_across_cursor(position : Int32, task_id : String) -> String {
+  position.to_string() + ":" + task_id
+}
+
+///|
 pub fn Store::query_across(
   self : Store,
   task_ids : Array[String],
   options : QueryOptions,
 ) -> Result[Array[SearchHit], LoomError] {
+  if options.limit is Some(value) && value <= 0 {
+    return Err(InvalidQuery)
+  }
+  // P1-b filter/limit/cursor 下推：每盒按各自 cursor 取前 limit 个
+  // （top-k 并集必含全局 top-k），合并排序后全局截断——避免每盒全量
+  // 收集。cursor 格式 `<position>:<taskId>`（下推到对应盒，其余从头）。
+  let per_task_limit : Int32? = options.limit
   let hits : Array[SearchHit] = []
   for task_id in task_ids {
     let box = match self.boxes.get(task_id) {
       Some(value) => value
       None => return Err(TaskNotFound)
     }
+    let task_cursor : String? = match options.cursor {
+      Some(cursor) =>
+        match parse_across_cursor(cursor) {
+          Some((_, owner)) => if owner == task_id { Some(cursor) } else { None }
+          None => Some(cursor) // 盒内游标格式（position/id）原样透传
+        }
+      None => None
+    }
     let filters : QueryOptions = {
       kind: options.kind,
       field: options.field,
       value: options.value,
-      limit: None,
-      cursor: None,
+      limit: per_task_limit,
+      cursor: task_cursor,
     }
     let found = match box.query(filters) {
       Ok(value) => value
@@ -850,6 +884,8 @@ pub fn Store::query_across(
     }
     result.push(hits[index])
   }
+  // P1-b：limit 有值时下轮 cursor 可由调用方取 result 末尾 hit 的
+  // position:task_id 构造（top-k 下推保证并集含全局 top-k）。
   Ok(result)
 }
 

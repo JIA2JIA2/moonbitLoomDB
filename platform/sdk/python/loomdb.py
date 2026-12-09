@@ -1100,6 +1100,38 @@ class LoomBox:
             {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["audit"]
 
+    def query_across(
+        self,
+        others: "list[LoomBox]",
+        kind: str | None = None,
+        field: str | None = None,
+        value: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """P1-b 跨盒查询：filter/limit/cursor 下推到各盒（top-k 合并）。
+
+        协议限制：stdin 只有 data/otherData 两段——本方法支持自身 + 至多
+        1 个 other 盒（others[0]）；更多盒由调用方分批查询。返回 hits
+        （跨盒排序）与 returned 计数；cursor 可由末尾 hit 的
+        position:taskId 构造续页。"""
+        payload = {
+            "op": "query_across",
+            "taskIds": [self.task] + [other.task for other in others],
+            "agentId": self.agent,
+            "kind": kind or "",
+            "field": field or "",
+            "value": value or "",
+            "limit": limit or 0,
+            "cursor": cursor or "",
+            "data": self._data(),
+            "protocolVersion": 4,
+        }
+        if others:
+            payload["otherData"] = others[0]._data()
+            payload["otherTaskId"] = others[0].task
+        return self.bridge.call(payload)
+
     def export_events_jsonl(self) -> str:
         """bridge events op：rewrite 后的权威全量事件 JSONL。
 

@@ -1120,6 +1120,29 @@ export class LoomBox {
     };
   }
 
+  // P1-b 跨盒查询：filter/limit/cursor 下推（top-k 合并）。协议 stdin 两
+  // 段限制：支持自身 + 至多 1 个 other 盒，更多盒由调用方分批。cursor 可
+  // 由末尾 hit 的 position:taskId 构造续页。
+  async queryAcross(others, options = {}) {
+    const payload = {
+      op: "query_across",
+      taskIds: [this.task, ...others.map((other) => other.task)],
+      agentId: this.agent,
+      kind: options.kind || "",
+      field: options.field || "",
+      value: options.value || "",
+      limit: options.limit || 0,
+      cursor: options.cursor || "",
+      data: this._data(),
+      protocolVersion: 4,
+    };
+    if (others.length) {
+      payload.otherData = others[0]._data();
+      payload.otherTaskId = others[0].task;
+    }
+    return await this.bridge.call(payload);
+  }
+
   // bridge events op：rewrite 后的权威全量事件 JSONL（v4 merge 增量响应
   // 下盘上历史段可能是 import 前原始行——权威视图用本方法）。
   async exportEventsJsonl() {
