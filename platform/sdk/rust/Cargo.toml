@@ -1,0 +1,12 @@
+[package]
+name = "loomdb-sdk-rust"
+version = "0.1.0"
+edition = "2021"
+description = "LoomDB Rust SDK——bridge JSON RPC 的 one-shot 协议 v2 封装（轻量集成）"
+
+[dependencies]
+serde_json = "1"
+
+[[test]]
+name = "end_to_end"
+path = "tests/e2e.rs"
