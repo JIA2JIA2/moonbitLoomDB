@@ -121,8 +121,8 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 |---|---|---|---|
 | Phase 0 | Git-as-transport：`sync-export`/`sync-import` 子命令（bundle 导出/导入，幂等导入） | 两本地目录模拟两机器，merge 收敛 + stateHash 一致探针 | ✅ 已交付（4ad635f，sync_git_probe 9 断言） |
 | Phase 1 | 静态 Hub：`sync-push`/`sync-pull`（Hub 目录=对象存储模拟，最新覆盖） | 三目录 push/pull 交替收敛 + 多轮收敛探针 | ✅ 已交付（507441e，sync_hub_probe 12 断言含离线丢失窗口消除 2598931） |
-| Phase 2 | 轻服务 Hub + 增量锚切片 + token | 双进程并发写入收敛探针 | ⏸ 待产品决策（服务端进程与鉴权为架构级新增） |
-| Phase 3 | P2P/实时（评估后再定） | — | 未启动 |
+| Phase 2 | 轻服务 Hub + 增量锚切片 + token：`platform/sync-hub/server.mjs`（GET/PUT bundle、LOOMBOX_SYNC_TOKEN Bearer 鉴权、GET ?since={clock}:{count} 双锚切片锚不符全量兜底、healthz）+ CLI sync-push/pull 的 --hub 支持 http(s):// URL | Hub server + 两目录客户端探针（token 401/收敛/金标准 hash/切片 11→6 行传输量对比） | ✅ 已交付（af1d395，sync_hub_http_probe 9 断言） |
+| Phase 3 | P2P/实时（评估后再定） | — | ⏸ 待产品决策（实时协同为架构级方向变更） |
 
 > 实际交付命名：`sync-export`/`sync-import`（Phase 0）、`sync-push`/`sync-pull`（Phase 1）——
 > 与本表设计期的 `sync-git` 统称对应；Phase 1 的「bundle 上传对象存储」以静态目录模拟落地
