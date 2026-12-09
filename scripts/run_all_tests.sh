@@ -63,6 +63,7 @@ fi
 run_suite "platform smoke" python3 scripts/platform_smoke.py
 run_suite "encrypt box e2e" python3 scripts/encrypt_box_test.py
 run_suite "p0 acceptance" python3 scripts/p0_acceptance.py
+run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py
 run_suite "two_agent test" python3 scripts/two_agent_test.py
