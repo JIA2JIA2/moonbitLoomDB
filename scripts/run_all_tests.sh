@@ -66,6 +66,7 @@ run_suite "p0 acceptance" python3 scripts/p0_acceptance.py
 # 冷启动敏感套件（p0）之后的套件会留 bridge 孤儿（server/宿主被杀时无法
 # atexit close，等 EOF 自杀 60s）——排 p0 之后避免采样虚高。
 run_suite "devtools probe" node scripts/devtools_probe.mjs
+run_suite "shell sdk probe" bash scripts/shell_sdk_probe.sh
 run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py
