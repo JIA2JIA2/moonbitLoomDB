@@ -18,20 +18,6 @@ test "same-lamport tie is deterministic across merge directions" {
   // 反向：planner 目标
   let backward = expect(@loomdb.merge_to_box(planner, executor))
   let ctxB = expect(backward.context("agent:observer", "issue-plan"))
-  for e in forward.events() {
-    match e.kind {
-      TaskFieldSet(_, field, value) => println("FWD: clock=\{e.clock} author=\{e.author} field=\{field} val=\{value}")
-      _ => ()
-    }
-  }
-  println("forward(executor 目标) status=\{ctxF.status}")
-  for e in backward.events() {
-    match e.kind {
-      TaskFieldSet(_, field, value) => println("BWD: clock=\{e.clock} author=\{e.author} field=\{field} val=\{value}")
-      _ => ()
-    }
-  }
-  println("backward(planner 目标) status=\{ctxB.status}")
   let s1 = "agent:planner"
   let s2 = "agent:executor"
   println("compare(planner,executor)=\{s1.compare(s2)}")
