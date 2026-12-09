@@ -12,7 +12,7 @@
   产物/slots+fields 卡片）/ timeline 时间线（5s 自动刷新）/ why 字段解释回溯
   （M2）。数据读取复用 MCP server 的 dataContent/双锚/组合段实现（export 导
   出，不新增第四处落后检测同步点）；外部写感知指纹语义一致。探针
-  scripts/devtools_probe.mjs 9 断言挂聚合链（10→11 套件），套件排 p0 之后
+  scripts/devtools_probe.mjs 11 断言（含 health/causal）挂聚合链（10→11 套件），套件排 p0 之后
   （server 被杀时其 bridge 短暂孤儿，避免冷启动采样虚高）。
 - **Shell SDK（P3 · 更多 SDK 首交付）**：`platform/sdk/shell/loombox.sh`
   （POSIX sh，~215 行）——bridge JSON RPC 的 one-shot 协议 v2 封装（data 走
