@@ -233,7 +233,7 @@ def command_sync_export(args: argparse.Namespace) -> int:
         "clock": tail_clock,
         "count": len(lines),
     }
-    body = json.dumps(head, ensure_ascii=False) + "\n" + "\n".join(lines)
+    body = json.dumps(head, ensure_ascii=False, separators=(",", ":")) + "\n" + "\n".join(lines)
     if not body.endswith("\n"):
         body += "\n"
     Path(args.out).write_text(body, encoding="utf-8")
@@ -331,14 +331,101 @@ def command_sync_import(args: argparse.Namespace) -> int:
     return 0
 
 
+def is_hub_url(hub: str) -> bool:
+    """--hub 支持 http(s):// URL（Phase 2 轻服务 Hub）或本地目录（Phase 1）。"""
+    return hub.startswith("http://") or hub.startswith("https://")
+
+
+def hub_fetch_url(hub: str, task: str, since: str | None = None) -> str:
+    """GET {hub}/{task}.bundle.jsonl（Phase 2 URL Hub）。"""
+    import urllib.request
+
+    url = f"{hub.rstrip('/')}/{task}.bundle.jsonl"
+    if since:
+        from urllib.parse import quote
+
+        url += f"?since={quote(since, safe='')}"
+    req = urllib.request.Request(url)
+    token = os.environ.get("LOOMBOX_SYNC_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.read().decode("utf-8")
+
+
+def hub_put_url(hub: str, task: str, body: str) -> None:
+    """PUT {hub}/{task}.bundle.jsonl（Phase 2 URL Hub）。"""
+    import urllib.request
+
+    url = f"{hub.rstrip('/')}/{task}.bundle.jsonl"
+    req = urllib.request.Request(url, data=body.encode("utf-8"), method="PUT")
+    token = os.environ.get("LOOMBOX_SYNC_TOKEN")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        if resp.status not in (200, 201):
+            raise RuntimeError(f"hub put: {resp.status}")
+
+
 def command_sync_push(args: argparse.Namespace) -> int:
-    """Phase 1 静态 Hub：bundle 推送到 Hub 目录（{hub}/{task}.bundle.jsonl，
+    """Phase 1 静态 Hub / Phase 2 URL Hub：bundle 推送（{hub}/{task}.bundle.jsonl，
     最新覆盖——Hub 无状态信箱语义）。
 
     P1 增强：push 前先自动 pull+merge——离线场景本机新增的事件会先与
     Hub 的最新 bundle 合并进本地，再导出推送，消除「B push 覆盖 Hub 后
     A 的离线新变更在 Hub 缺失（丢失窗口=A 下次 push）」的并发覆盖风险。
     pull 的导入幂等（merge_events 按 id 去重），对已同步的盒无副作用。"""
+    if is_hub_url(args.hub):
+        # Phase 2 URL Hub：先 GET 合并（离线变更保全），再 PUT 推送
+        box_json = Path(args.root) / args.task / "box.json"
+        if box_json.exists():
+            box = open_box(args, args.task)
+        else:
+            box = LoomBox.create(
+                args.task,
+                agent=getattr(args, "agent", None) or "agent:planner",
+                root=args.root,
+                bridge=args.bridge,
+                passphrase=resolve_passphrase(args),
+            )
+        try:
+            remote = hub_fetch_url(args.hub, args.task)
+            lines = [line for line in remote.splitlines() if line.strip()]
+            if lines and lines[0].startswith("{"):
+                events = [json.loads(line) for line in lines[1:]]
+                box.apply(events)
+        except Exception as error:
+            if "E_NO_BUNDLE" not in str(error):
+                print(f"loombox: hub pull 失败（继续本地导出）: {error}", file=sys.stderr)
+        events = box.export_events_jsonl()
+        lines = [line for line in events.splitlines() if line.strip()]
+        tail_clock = 0
+        if lines:
+            try:
+                tail_clock = int(json.loads(lines[-1]).get("clock", 0))
+            except (json.JSONDecodeError, ValueError, TypeError):
+                tail_clock = 0
+        head = {
+            "bundle": "LOOMSYNC1",
+            "task": args.task,
+            "fromMachine": socket.gethostname(),
+            "clock": tail_clock,
+            "count": len(lines),
+        }
+        bundle_body = (
+            json.dumps(head, ensure_ascii=False, separators=(",", ":"))
+            + "\n"
+            + "\n".join(lines)
+        )
+        try:
+            hub_put_url(args.hub, args.task, bundle_body)
+        except Exception as error:
+            print(f"loombox: hub push 失败: {error}", file=sys.stderr)
+            return 1
+        if not args.json:
+            n = len([l for l in events.splitlines() if l.strip()])
+            print(f"pushed {args.task}: {n} events -> {args.hub}")
+        return 0
     hub = Path(args.hub)
     hub.mkdir(parents=True, exist_ok=True)
     # 先 pull+merge：把 Hub 的最新状态合并进本地（离线变更保全）
@@ -354,7 +441,20 @@ def command_sync_push(args: argparse.Namespace) -> int:
 
 
 def command_sync_pull(args: argparse.Namespace) -> int:
-    """Phase 1 静态 Hub：从 Hub 目录拉 bundle 导入（幂等）。"""
+    """Phase 1 静态 Hub / Phase 2 URL Hub：从 Hub 拉 bundle 导入（幂等）。"""
+    if is_hub_url(args.hub):
+        box_json = Path(args.root) / args.task / "box.json"
+        if not box_json.exists():
+            # 首次拉取：本地盒不存在 → 需 task 明确（URL Hub 无头可预读，先建空盒）
+            LoomBox.create(args.task, agent=getattr(args, "agent", None) or "agent:planner",
+                           root=args.root, bridge=args.bridge,
+                           passphrase=resolve_passphrase(args))
+        remote = hub_fetch_url(args.hub, args.task)
+        bundle_file = Path(args.root) / args.task / ".hub.bundle.jsonl"
+        bundle_file.write_text(remote, encoding="utf-8")
+        pull_args = argparse.Namespace(**vars(args))
+        pull_args.bundle = str(bundle_file)
+        return command_sync_import(pull_args)
     bundle = Path(args.hub) / f"{args.task}.bundle.jsonl"
     if not bundle.exists():
         print(f"loombox: Hub 中无 {args.task} 的 bundle: {bundle}", file=sys.stderr)
@@ -362,7 +462,6 @@ def command_sync_pull(args: argparse.Namespace) -> int:
     pull_args = argparse.Namespace(**vars(args))
     pull_args.bundle = str(bundle)
     return command_sync_import(pull_args)
-    return 0
 
 
 def command_fork(args: argparse.Namespace) -> int:

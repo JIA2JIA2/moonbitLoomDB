@@ -41,6 +41,16 @@
   记忆盒」TreeView + ContextPack/事件流查看命令（只读观察镜）。语法级验证
   （node --check + package.json JSON + stub vscode 读盘逻辑单测）；运行时
   验证（F5/Run Extension）与 vsce 打包须 VS Code 宿主，登记残余。
+- **分布式同步 Phase 2 交付（P3 · 轻服务 Hub）**：`platform/sync-hub/server.mjs`
+  （Node HTTP server ~160 行，无状态信箱零归约零裁决）——GET/PUT
+  `{task}.bundle.jsonl`、token 鉴权（LOOMBOX_SYNC_TOKEN Bearer）、双锚
+  增量切片（GET ?since={clock}:{count}，锚不符全量兜底）、任务名白名单
+  防路径穿越、healthz。CLI sync-push/pull 的 --hub 支持 http(s):// URL
+  （urllib 传输；本地目录形态不变）。探针 scripts/sync_hub_http_probe.sh
+  9 断言（token 401/URL push-pull 收敛/金标准 hash/切片 11→6 行）挂
+  聚合链（16→17 套件）。修复记录：URL 路径后缀剥离还原 task（const→
+  let）、PUT body 须 LOOMSYNC1 头（CLI export_events_jsonl 裸行校验拒）、
+  CLI 头构造紧凑分隔符、URL push 盒不存在自动建盒。
 - **Go SDK（P3 · 更多 SDK）**：`platform/sdk/go/`（~300 行标准库零依赖）——
   one-shot 协议 v2（data=events 全量权威视图、appendedEvents 追加写盘）、
   LoomBox 全命令面（Create/Open/List/Set/Fact/Observe/Context/Timeline/

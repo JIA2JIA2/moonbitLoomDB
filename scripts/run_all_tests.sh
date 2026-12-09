@@ -71,6 +71,7 @@ run_suite "go sdk probe" bash -c 'cd platform/sdk/go && go test ./...'
 run_suite "rust sdk probe" bash -c 'cd platform/sdk/rust && cargo test'
 run_suite "sync git probe" bash scripts/sync_git_probe.sh
 run_suite "sync hub probe" bash scripts/sync_hub_probe.sh
+run_suite "sync hub http probe" bash scripts/sync_hub_http_probe.sh
 run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py

@@ -618,7 +618,7 @@ M0-M4 全部验收后，P3 平台功能按重评条件启动（2026-12-09）：
 | Web DevTools 可视化 | M2 验收后 | ✅ 已交付（`platform/devtools/`：Node 服务 + 四视图只读页面，探针 9 断言挂链） |
 | VS Code 侧边栏插件 | M3 + M4 验收后 | ✅ 骨架已交付（`vscode-extension/`：TreeView+命令，运行时验证须 VS Code 宿主） |
 | 多语言 SDK（Rust / Go） | M1 验收后 | ✅ 三 SDK 已交付：Shell（`platform/sdk/shell/`，11 断言）/Go（`platform/sdk/go/`，8 断言）/Rust（`platform/sdk/rust/`，9 断言含跨 SDK 互读），全部挂聚合链 |
-| 分布式跨机器同步服务 | 产品形态明确后 | ✅ Phase 0（sync-git）+ Phase 1（静态 Hub：`sync-push`/`sync-pull`，Hub 目录=对象存储模拟，探针 9 断言含多轮收敛）已交付；Phase 2（轻服务 Hub）待决策 |
+| 分布式跨机器同步服务 | 产品形态明确后 | ✅ Phase 0（sync-git）+ Phase 1（静态 Hub，探针 12 断言含离线丢失窗口消除）+ Phase 2（轻服务 HTTP Hub：`platform/sync-hub/`，token 鉴权+锚切片，探针 9 断言含切片传输量对比）全交付；Phase 3（P2P/实时）待评估 |
 
 ### 启动 DevTools
 
@@ -637,6 +637,9 @@ bash scripts/sync_git_probe.sh    # 五步金标准探针（收敛+幂等断言�
 python3 platform/cli/loombox.py --root $A sync-push sync-demo --hub /shared/hub
 python3 platform/cli/loombox.py --root $B sync-pull sync-demo --hub /shared/hub
 bash scripts/sync_hub_probe.sh    # 静态 Hub 探针（push/pull 交替多轮收敛）
+LOOMBOX_SYNC_TOKEN=tk node platform/sync-hub/server.mjs --hub /shared/hub --port 7778
+python3 platform/cli/loombox.py --root $A sync-push sync-demo --hub http://127.0.0.1:7778
+bash scripts/sync_hub_http_probe.sh  # 轻服务 Hub 探针（token/收敛/锚切片）
 ```
 
 ### Shell SDK（轻量集成）
