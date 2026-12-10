@@ -1049,6 +1049,11 @@ fn run(
   // 数据，否则各阶段表为空）。不触碰 box/BoxCache，在加载 box 之前分发；
   // reset=true 时读后清零累计表（跨场景隔离）。
   if op == "profile" {
+    // P2-5 协议级开关：enable=true 先开埋点（跨 target 一致——不依赖宿主
+    // env 能力，js/wasm 产物同 op 可开；gate 状态随进程生命周期）。
+    if field_bool(input, "enable") {
+      @loomdb.profile_set_enabled(true)
+    }
     let report = @loomdb.profile_report_json()
     if field_bool(input, "reset") {
       @loomdb.profile_reset()
@@ -1505,6 +1510,11 @@ fn run(
 ///|
 async fn main {
   let args = @env.args()
+  // P2-5：内核 profiler 的 gate/计时源由 bridge 宿主注入（内核不 import
+  // env——bindings/loomdb.mjs 空 import 对象契约不破坏；bridge 本就用 env，
+  // 依赖面零新增）。LOOMBOX_PROFILE=1 环境继承自 SDK/探针。
+  @loomdb.profile_set_enabled(@env.get_env_var("LOOMBOX_PROFILE") is Some("1"))
+  @loomdb.profile_set_clock(fn() { @env.now() })
   let cache = BoxCache::new()
   if args.length() > 1 {
     // argv one-shot 模式：和之前完全兼容

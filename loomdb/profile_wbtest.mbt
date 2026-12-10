@@ -38,7 +38,6 @@ test "profile record/report/reset 往返与降序" {
 ///|
 test "profile_stage 返回闭包值；gate 强制关闭时不记录" {
   profile_gate.val = false
-  profile_probed.val = true
   profile_reset()
   let v = profile_stage("x", () => 42)
   assert_true(v == 42)
@@ -50,7 +49,6 @@ test "profile_stage 返回闭包值；gate 强制关闭时不记录" {
 ///|
 test "profile gate 强制开启时 stage/hit 记录" {
   profile_gate.val = true
-  profile_probed.val = true
   profile_reset()
   let v = profile_stage("stage_a", () => "ok")
   profile_hit("hit_a")

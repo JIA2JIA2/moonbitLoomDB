@@ -77,6 +77,10 @@ run_suite "sync git probe" bash scripts/sync_git_probe.sh
 run_suite "sync hub probe" bash scripts/sync_hub_probe.sh
 run_suite "sync hub http probe" bash scripts/sync_hub_http_probe.sh
 run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
+# 跨 target 差分：同一输入 native/wasm(MVP) 桥进程逐字节比对 + 内核级
+# wbtest 锚三 target（cross_target_wbtest.mbt 经 moon test --target wasm/js，
+# 由 moon test 全量覆盖）。wasm 产物现场构建（build_wasm.sh 含冒烟）。
+run_suite "cross-target probe" bash -c 'sh scripts/build_wasm.sh >/dev/null 2>&1 && python3 scripts/cross_target_probe.py'
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py
 run_suite "two_agent test" python3 scripts/two_agent_test.py

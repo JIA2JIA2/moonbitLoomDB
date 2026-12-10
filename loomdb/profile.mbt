@@ -1,9 +1,11 @@
 ///|
-/// 内核级 profiler：LOOMBOX_PROFILE=1 时启用热点阶段耗时/计数埋点。
+/// 内核级 profiler：宿主经 profile_set_enabled 开启热点阶段耗时/计数埋点
+/// （native bridge 由 profile op 的 enable 字段触发；协议级开关不依赖
+/// 宿主 env 能力）。
 ///
 /// 设计：
-/// - 门控延迟初始化——get_env_var 仅首次 mark 探测一次，未开启时 mark 直接
-///   返回（近零开销；浏览器/wasm 产物 env 缺失天然关闭）
+/// - gate 关闭时 mark 直接返回（近零开销）；wasm/js 产物默认关闭
+///   （计时源未注入时只计 calls，elapsed_ms 停留 0——三 target 一致）
 /// - 计时源 @env.now() 为 ms 精度：毫秒级以上阶段（canonical/rebuild/index
 ///   构建）可测；亚 ms 粒度阶段（upsert/patch 每事件一次）只记 calls
 /// - 嵌套不校正：rebuild 内部的 state_hash→canonical/sha256 会双重计入
@@ -20,21 +22,40 @@ priv struct ProfileStage {
 let profile_gate : Ref[Bool] = Ref(false)
 
 ///|
-let profile_probed : Ref[Bool] = Ref(false)
+/// 计时源由宿主注入（native bridge 注 @env.now()）。内核不 import env——
+/// 包级 env import 会把 wasm/js 产物宿主依赖面扩大（bindings/loomdb.mjs
+/// 空 import 对象契约被破坏：ffi.wasm 引入 moonbitlang/async 模块致
+/// WebAssembly.instantiate 失败——跨 target 差分测试实证）。未注入时
+/// profile_stage 只计 calls 不计时（elapsed_ms 停留 0），三 target 一致。
+let profile_clock : Ref[(() -> UInt64)?] = Ref(None)
 
 ///|
 let profile_stages : Ref[Map[String, ProfileStage]] = Ref(Map([]))
 
 ///|
+/// 宿主显式开启/关闭埋点（bridge 由 profile op 的 enable 字段触发——
+/// 协议级开关，不依赖宿主 env 能力，三 target 行为一致）。
+pub fn profile_set_enabled(on : Bool) -> Unit {
+  profile_gate.val = on
+}
+
+///|
+/// 宿主注入计时源（native bridge 注 @env.now()）。
+pub fn profile_set_clock(f : () -> UInt64) -> Unit {
+  profile_clock.val = Some(f)
+}
+
+///|
 fn profile_on() -> Bool {
-  if !profile_probed.val {
-    profile_probed.val = true
-    match @env.get_env_var("LOOMBOX_PROFILE") {
-      Some(v) => profile_gate.val = v == "1"
-      None => ()
-    }
-  }
   profile_gate.val
+}
+
+///|
+fn profile_tick() -> UInt64 {
+  match profile_clock.val {
+    Some(f) => f()
+    None => 0UL
+  }
 }
 
 ///|
@@ -55,9 +76,9 @@ pub fn[T] profile_stage(name : String, f : () -> T) -> T {
   if !profile_on() {
     return f()
   }
-  let t0 = @env.now()
+  let t0 = profile_tick()
   let result = f()
-  profile_record(name, @env.now() - t0)
+  profile_record(name, profile_tick() - t0)
   result
 }
 

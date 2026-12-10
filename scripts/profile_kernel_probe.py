@@ -68,7 +68,8 @@ def main() -> int:
     report_off = json.loads(proc.stdout)["profile"] if proc.returncode == 0 else "?"
     check("gate off: profile op returns {}", report_off == "{}", f"got {report_off[:40]}")
 
-    # ── 开启 gate（SDK spawn 的 bridge 继承父进程 env）──
+    # ── 开启 gate（SDK spawn 的 bridge 继承父进程 env；bridge main 注入
+    # 读 LOOMBOX_PROFILE——内核本身无 env 依赖，wasm/js 产物依赖面不变）──
     os.environ["LOOMBOX_PROFILE"] = "1"
     from loomdb import LoomBox  # noqa: E402
 
