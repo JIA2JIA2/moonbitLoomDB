@@ -23,12 +23,12 @@ close 前的 CPU 不可见（探针实证 child=0）。因此所有指标走**�
   cold_1k      fresh_open：单元 = open + state_hash + close（新 bridge 进程
                全链 spawn+读盘+load+hash）；5 轮 min
   scale_10k    batch_apply：单元 = create + apply 10k（v2 批量 50 ops/批）
-               + close；context / state_hash：同 200 口径（10k 盒）；
-               merge_10k：同 merge_200（gate-10k-m = post-merge 20k 盒）；
-               fresh_open_20k：同 cold_1k（20k 盒）
+               + close；append_perop_1k：单元 = create + 逐条 fact 1k + close
+               （O(n²) 回归检测——omitStateHash 修复后 ~0.5s/轮，若改回
+               每写重算单轮爆到 ~8s 必 FAIL）；context / state_hash：同 200
+               口径（10k 盒）；merge_10k：同 merge_200（gate-10k-m =
+               post-merge 20k 盒）；fresh_open_20k：同 cold_1k（20k 盒）
 
-不在门禁内：逐条 append（O(n²)，10k 逐条 117s 太重——内核每次 apply 响应
-强制重算 stateHash，见 benchmark.py 注释；stateHash 增量化后再入门禁）。
 IO 等待不计 CPU——盘面/磁盘慢化不可见，由 p0_acceptance 的写盘 wall 指标兜底。
 
 阈值：gate = baseline × 1.5 + floor（read 5 / merge 25 / open 50 / batch 0 ms）。
@@ -85,6 +85,7 @@ KIND: dict[str, str] = {
     "merge_200_idem": "merge",
     "fresh_open_1k": "open",
     "batch_apply_10k": "batch",
+    "append_perop_1k": "batch",
     "context_10k": "read",
     "state_hash_10k": "read",
     "merge_10k_idem": "merge",
@@ -216,6 +217,16 @@ def collect(root: Path) -> dict[str, float]:
         b.bridge.close()
 
     m["batch_apply_10k"] = measure_unit(batch_10k, "batch")
+
+    # P2-4 逐条 append 门禁：O(n²) 已修复（omitStateHash），此指标防回归
+    # ——若改回每写重算，单轮从 ~0.5s 爆到 ~8s 必 FAIL
+    def perop_append() -> None:
+        b = LoomBox.create("gate-perop", agent="agent:gate", root=root)
+        for i in range(1, 1_001):
+            b.fact("repo", f"pk{i:05d}", f"v{i}", source="agent:gate")
+        b.bridge.close()
+
+    m["append_perop_1k"] = measure_unit(perop_append, "batch")
 
     box10b = LoomBox.create("gate-10k-b", agent="agent:other", root=root)
     box10b.apply(make_ops("other", 10_000))

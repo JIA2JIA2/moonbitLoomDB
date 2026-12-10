@@ -20,6 +20,7 @@ import resource
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -72,30 +73,66 @@ def main() -> int:
     from loomdb import LoomBox  # noqa: E402
 
     # ── 场景 2：逐条 append 200 facts（O(n²) 根因量化）──
-    print(f"\n--- per-op append {N_SMALL} facts (O(n²) attribution) ---")
     root2 = ROOT / "append"
     root2.mkdir(parents=True)
     box = LoomBox.create("probe-append", agent="agent:p", root=root2)
-    cpu0 = children_cpu()
+
+    # ── 场景 2：逐条 append 200 facts——A/B 双模式（P2-4 stateHash 延迟化）──
+    print(f"\n--- per-op append {N_SMALL} facts (A/B: omitStateHash) ---")
+
+    # 2a：SDK 默认写路径（omitStateHash=true）——内核跳过 canonical/sha256
+    t0 = time.perf_counter()
     for i in range(1, N_SMALL + 1):
         box.fact("repo", f"key{i:04d}", f"val{i}", source="agent:p")
-    wall_ms = 0.0  # 占比用 bridge CPU 分母
-    meta = box.profile(reset=True)  # 先读后关：close 触发 respawn 会换新进程（累计表清零）
-    box.bridge.close()
-    bridge_cpu_ms = children_cpu() - cpu0
-    can = stage(meta, "canonical")
-    sha = stage(meta, "sha256")
+    wall_omit = (time.perf_counter() - t0) * 1000
+    meta_omit = box.profile(reset=True)  # 先读后关：close 触发 respawn 会换新进程（累计表清零）
+    can_omit = stage(meta_omit, "canonical")
+    sha_omit = stage(meta_omit, "sha256")
     print(
-        f"  bridge CPU total={bridge_cpu_ms:.1f}ms | canonical calls={can['calls']}"
-        f" elapsed={can['elapsedMs']}ms ({pct(can['elapsedMs'], bridge_cpu_ms)})"
-        f" | sha256 elapsed={sha['elapsedMs']}ms ({pct(sha['elapsedMs'], bridge_cpu_ms)})"
+        f"  [omit]   wall={wall_omit:7.1f}ms ({N_SMALL * 1000 / wall_omit:5.0f} ops/s)"
+        f" | canonical calls={can_omit['calls']} sha256 calls={sha_omit['calls']}"
     )
-    check("canonical runs per write (cache miss each apply)", can["calls"] >= N_SMALL, f"calls={can['calls']}")
     check(
-        "canonical+sha256 is the dominant O(n²) cost (>15% of bridge CPU)",
-        can["elapsedMs"] + sha["elapsedMs"] > bridge_cpu_ms * 0.15,
-        f"{pct(can['elapsedMs'] + sha['elapsedMs'], bridge_cpu_ms)}",
+        "omit: kernel skips canonical/sha256 per write (real hit, not just throughput)",
+        can_omit["calls"] == 0 and sha_omit["calls"] == 0,
+        f"can={can_omit['calls']} sha={sha_omit['calls']}",
     )
+
+    # 2b：旧客户端模拟（不带 omitStateHash 字段）——bridge 仍每写重算并回传
+    box_leg = LoomBox.create("probe-legacy", agent="agent:p", root=root2)
+    snap_clock = 0
+    for i in range(1, N_SMALL + 1):
+        r = box_leg.bridge.call(
+            {
+                "op": "apply",
+                "taskId": box_leg.task,
+                "agentId": box_leg.agent,
+                "data": "",
+                "ops": [
+                    {
+                        "op": "put_fact",
+                        "subject": "repo",
+                        "predicate": f"old{i:04d}",
+                        "object": f"val{i}",
+                        "source": "agent:p",
+                    }
+                ],
+                "protocolVersion": 4,
+                "lastSnapshotClock": snap_clock,
+            }
+        )
+        snap_clock = r.get("snapshotClock", snap_clock)
+    meta_legacy = box_leg.profile(reset=True)
+    can_legacy = stage(meta_legacy, "canonical")
+    print(f"  [legacy] canonical calls={can_legacy['calls']} (compat: bridge still computes)")
+    check(
+        "legacy (no omit field): canonical recomputed per write (behavior unchanged)",
+        can_legacy["calls"] == N_SMALL,
+        f"calls={can_legacy['calls']}",
+    )
+
+    box.bridge.close()
+    box_leg.bridge.close()
 
     # ── 场景 3：fresh open 10k 盒（batch 预建）+ context ──
     print(f"\n--- fresh open {N_BIG}-event box (rebuild + index.build) ---")

@@ -37,12 +37,11 @@ READ_LOOPS: dict[int, dict[str, int]] = {
     50_000: {"context": 3, "hash": 5, "timeline": 1, "causal": 1, "health": 3},
 }
 
-# 逐条 append 当前是 O(n²)：内核每次 apply 响应都强制带 stateHash，写后
-# canonical/state_hash 缓存失效 → 每条写全量重算 canonical+sha256
-# （cmd/bridge/main.mbt apply 分支，实测 10k 盒 ~11.8ms/fact、外推 50k ~45min）。
-# 超过此规模的档位默认只测 batch apply（协议 v2 批量写，50 ops/批），
-# --full-per-op 可强制逐条（仅用于复现 O(n²) 曲线）。
-PER_OP_APPEND_MAX = 10_000
+# 逐条 append 的 O(n²) 已修复（P2-4 stateHash 延迟化——内核 apply 响应
+# 支持 omitStateHash，SDK 写路径跳过 canonical+sha256 每写重算）：
+# 10k 逐条 117.5s→6.4s（85→1552 ops/s，18.3×），50k 逐条外推 ~32s 可跑，
+# 全档位默认逐条。旧开销特征复现：不带 omitStateHash 的客户端行为不变。
+PER_OP_APPEND_MAX = 50_000
 
 
 def bench(name: str, fn, loops: int = 1) -> float:

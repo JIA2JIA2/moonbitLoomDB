@@ -145,9 +145,14 @@ def command_write(args: argparse.Namespace) -> int:
     else:
         raise LoomError("E_INVALID_QUERY", args.command)
     if args.json:
+        # P2-4 stateHash 延迟化：SDK 写路径 apply 响应缺省不带 stateHash
+        # （内核跳过每写 canonical+sha256 全量重算，O(n²) 修复）——CLI 保持
+        # 输出契约按需补取（单命令低频，显式 state_hash 一次 O(n)）。
+        if "stateHash" not in result:
+            result["stateHash"] = box.state_hash()
         dump(result)
     else:
-        print(f"ok {result['stateHash']}")
+        print(f"ok {result.get('stateHash') or box.state_hash()}")
     return 0
 
 
@@ -332,7 +337,7 @@ def command_sync_import(args: argparse.Namespace) -> int:
         event_count = result.get("eventCount", "")
         print(
             f"imported {len(events_lines)} events into {bundle_task}: "
-            f"{result['stateHash']} (eventCount={event_count})"
+            f"{result.get('stateHash') or box.state_hash()} (eventCount={event_count})"
         )
     return 0
 

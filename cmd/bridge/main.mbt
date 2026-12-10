@@ -1139,7 +1139,15 @@ fn run(
         }
     }
     let extra : Array[(String, @json.Json)] = []
-    extra.push(("stateHash", jstr(box.state_hash())))
+    // P2-4 stateHash 延迟化：写路径的 canonical+sha256 全量重算是逐条 append
+    // O(n²) 的根因（profiler 实证占 bridge CPU ~68-129%，每写重算 calls=N）。
+    // 无任何 SDK 消费 apply 响应里的 stateHash（Go/Rust/Python 都只在显式
+    // state_hash op 读）——客户端传 omitStateHash=true 时跳过，需要指纹时
+    // 显式调 state_hash op（一次 O(n) 而非每写 O(n)）。缺省 true 字段不传
+    // 时仍返回，旧客户端行为不变（向后兼容）。
+    if !field_bool(input, "omitStateHash") {
+      extra.push(("stateHash", jstr(box.state_hash())))
+    }
     if proto >= 2 {
       extra.push(("appendedEvents", jstr(box.export_events_jsonl_from(before))))
       extra.push(("eventCount", jnum(box.event_count())))

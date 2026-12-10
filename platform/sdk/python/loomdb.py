@@ -1076,6 +1076,12 @@ class LoomBox:
                 "data": self._request_data(),
                 "ops": ops,
                 "lastSnapshotClock": self._last_snapshot_clock,
+                # P2-4 stateHash 延迟化：SDK 写路径不消费 apply 响应里的
+                # stateHash——传 omitStateHash 跳过内核每次 apply 的
+                # canonical+sha256 全量重算（逐条 append O(n²) 根因，
+                # profiler 实证占 bridge CPU ~68-129%）。需要指纹时显式
+                # 调 state_hash()（一次 O(n) 而非每写 O(n)）。
+                "omitStateHash": True,
             }
         )
         appended = result.get("appendedEvents")
