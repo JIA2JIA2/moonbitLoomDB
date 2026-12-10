@@ -264,6 +264,15 @@ fn encode_kind(kind : EventKind) -> String {
     ArtifactRetracted(id) => "artifact-retract|" + escape_field(id)
     TaskFieldCleared(task_id, field) =>
       "task-clear|" + escape_field(task_id) + "|" + escape_field(field)
+    VectorSet(vector_id, components) => {
+      // P2-13：浮点分量逗号串（Double.to_string——confidence 先例已验证
+      // 跨端一致；向量段使 stateHash 覆盖向量变更）
+      let comps : Array[String] = []
+      for value in components {
+        comps.push(value.to_string())
+      }
+      "vec|" + escape_field(vector_id) + "|" + comps.join(",")
+    }
   }
 }
 
@@ -472,6 +481,7 @@ fn canonical_builder(
   field_visibility : Map[String, Bool],
   sensitive_fields : Map[String, Bool],
   integrity_ledger : String?,
+  vectors : Map[String, Array[Double]],
 ) -> String {
   let parts : Array[String] = []
   parts.push("loomdb:state:v1|")
@@ -711,6 +721,20 @@ fn canonical_builder(
     Some(ledger) => parts.push("|seal|" + sha256_hex(ledger))
     None => ()
   }
+  // P2-13：向量归约态段（vectors 非空时出现——旧盘面（无向量）canonical
+  // 逐字节不变，stateHash 值仅在向量能力启用后演进）
+  for vector_id in sorted_keys(vectors) {
+    match vectors.get(vector_id) {
+      Some(components) => {
+        let comps : Array[String] = []
+        for value in components {
+          comps.push(value.to_string())
+        }
+        parts.push("|vector|" + escape_field(vector_id) + "|" + comps.join(","))
+      }
+      None => ()
+    }
+  }
   parts.join("")
 }
 
@@ -739,6 +763,7 @@ fn Box::canonical(self : Box) -> String {
           self.field_visibility,
           self.sensitive_fields,
           self.integrity_ledger,
+          self.vectors,
         )
       })
       self.canonical_cache = Some(built)
@@ -1040,6 +1065,21 @@ pub fn event_json(event : Event) -> String {
       "\",\"field\":\"" +
       json_escape(field) +
       "\""
+    VectorSet(vector_id, components) => {
+      // P2-13：向量 payload（分量数组——浮点 to_string 跨端一致先例
+      // confidence 段已验证）
+      let comps : Array[String] = []
+      for value in components {
+        comps.push(value.to_string())
+      }
+      ",\"kind\":\"vector\",\"vectorId\":\"" +
+      json_escape(vector_id) +
+      "\",\"dim\":" +
+      components.length().to_string() +
+      ",\"components\":[" +
+      comps.join(",") +
+      "]"
+    }
   }
   let payload = "{" + body[1:].to_owned() + "}"
   head +
@@ -1080,6 +1120,7 @@ fn event_type_name(kind : EventKind) -> String {
     ObservationRetracted(_) => "obs-retract"
     ArtifactRetracted(_) => "artifact-retract"
     TaskFieldCleared(_, _) => "task-clear"
+    VectorSet(_, _) => "vector"
   }
 }
 

@@ -18,6 +18,7 @@ fn timeline_kind_name(kind : EventKind) -> String {
     ObservationRetracted(_) => "observation-retract"
     ArtifactRetracted(_) => "artifact-retract"
     TaskFieldCleared(_, _) => "field-clear"
+    VectorSet(_, _) => "vector"
   }
 }
 
@@ -62,6 +63,7 @@ fn timeline_summary(kind : EventKind) -> String {
     ObservationRetracted(id) => "retract observation " + id
     ArtifactRetracted(id) => "retract artifact " + id
     TaskFieldCleared(_, field) => "clear field " + field
+    VectorSet(vector_id, _) => "vector set " + vector_id
   }
 }
 

@@ -30,6 +30,10 @@ pub(all) enum EventKind {
   ObservationRetracted(String)
   ArtifactRetracted(String)
   TaskFieldCleared(String, String)
+  // P2-13：向量持久化事件（id 命名向量、Array[Double] 浮点分量）——
+  // 事件溯源使向量落盘/重放/跨端 bundle 同步全走既有通道；含向量的事件集
+  // 会使 stateHash 值演进（部署级约束：向量能力需全端升级）。
+  VectorSet(String, Array[Double])
 }
 
 ///|

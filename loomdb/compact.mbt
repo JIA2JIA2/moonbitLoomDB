@@ -74,6 +74,7 @@ pub fn Box::compact(
     events_dropped: dropped_before + prefix_count,
     last_event_id: ordered[prefix_count - 1].id,
     clock: ordered[prefix_count - 1].clock,
+    vectors: copy_vectors(self.vectors),
     facts: copy_facts(self.facts),
     tasks: copy_tasks(self.tasks),
     decisions: copy_decisions(self.decisions),

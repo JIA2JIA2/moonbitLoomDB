@@ -134,6 +134,16 @@ pub(all) struct Blocker {
   reason : String
 }
 
+pub(all) enum BoolExpr {
+  All
+  SearchText(String)
+  Kind(String)
+  FieldEq(String, String)
+  And(Array[BoolExpr])
+  Or(Array[BoolExpr])
+  Not(BoolExpr)
+}
+
 pub struct Box {
   task_id : String
   agent_id : String
@@ -160,9 +170,11 @@ pub struct Box {
   sensitive_fields : Map[String, Bool]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
+  vectors : Map[String, Array[Double]]
   mut search_index_cache : Array[SearchHit]?
   mut search_index_id_index : Map[String, Int32]
   mut inverted_index_cache : InvertedIndex?
+  mut fact_range_index_cache : Array[FactRangeEntry]?
   mut agent_clocks_cache : Map[String, Int32]?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
@@ -212,6 +224,7 @@ pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
 pub fn Box::disable_policy(Self, String, String, scope? : String) -> Result[Event, LoomError]
 pub fn Box::equivalence_hash(Self) -> String
+pub fn Box::eval_bool(Self, BoolExpr) -> Result[Array[SearchHit], LoomError]
 pub fn Box::event_count(Self) -> Int32
 pub fn Box::events(Self) -> Array[Event]
 pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
@@ -238,6 +251,7 @@ pub fn Box::permission(Self, String) -> String
 pub fn Box::plan(Self, String) -> Result[PlanView, LoomError]
 pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Box::query(Self, QueryOptions) -> Result[Array[SearchHit], LoomError]
+pub fn Box::query_facts(Self, FactRange, String) -> Array[FactView]
 pub fn Box::recursive_dependencies(Self, Int32) -> Result[Array[DependencyHop], LoomError]
 pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::replay(Self, Array[Event]) -> Result[Self, LoomError]
@@ -445,6 +459,7 @@ pub(all) enum EventKind {
   ObservationRetracted(String)
   ArtifactRetracted(String)
   TaskFieldCleared(String, String)
+  VectorSet(String, Array[Double])
 }
 
 pub(all) struct EventPack {
@@ -489,6 +504,19 @@ pub(all) struct FactExplanation {
   retracted : Bool
 }
 
+pub(all) struct FactRange {
+  valid_from_from : String?
+  valid_from_to : String?
+  valid_to_from : String?
+  valid_to_to : String?
+  clock_from : Int32?
+  clock_to : Int32?
+  confidence_min : Double?
+  confidence_max : Double?
+}
+
+type FactRangeEntry
+
 type FactState
 
 pub(all) struct FactView {
@@ -496,6 +524,7 @@ pub(all) struct FactView {
   predicate : String
   object : String
   event_id : String
+  clock : Int32
   valid_from : String?
   valid_to : String?
   source : String?

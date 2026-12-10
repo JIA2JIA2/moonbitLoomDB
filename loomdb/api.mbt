@@ -237,6 +237,32 @@ fn decode_kind(tokens : Array[String], offset : Int32) -> EventKind? {
         unescape_field(tokens[offset + 2]),
       ),
     )
+  } else if tag == "vec" && tokens.length() >= offset + 3 {
+    // P2-13：向量事件行（id|浮点逗号串）——Double.to_string 往返（confidence
+    // 段先例跨端一致），parse_double 解析失败 → 整行无效
+    let vector_id = unescape_field(tokens[offset + 1])
+    let comps_text = tokens[offset + 2]
+    let components : Array[Double] = []
+    let comps = Array::from_iter(comps_text.split(","))
+    let mut valid = comps.length() > 0
+    for part in comps {
+      if part.length() == 0 {
+        valid = false
+        break
+      }
+      let parsed = Some(@string.parse_double(part)) catch { _ => None }
+      match parsed {
+        Some(value) => components.push(value)
+        None => {
+          valid = false
+          break
+        }
+      }
+    }
+    if !valid {
+      return None
+    }
+    Some(VectorSet(vector_id, components))
   } else {
     None
   }
@@ -351,6 +377,21 @@ fn Box::export_base_text(self : Box) -> String {
           escape_field(value.event_id) +
           "\n",
         )
+      None => ()
+    }
+  }
+  // P2-13：base 段的向量归约态（restore 后 vectors 恢复）
+  for vector_id in sorted_keys(base.vectors) {
+    match base.vectors.get(vector_id) {
+      Some(components) => {
+        let comps : Array[String] = []
+        for value in components {
+          comps.push(value.to_string())
+        }
+        parts.push(
+          "bvec|" + escape_field(vector_id) + "|" + comps.join(",") + "\n",
+        )
+      }
       None => ()
     }
   }
@@ -801,6 +842,7 @@ pub fn import_box(
         events_dropped: dropped,
         last_event_id: unescape_field(tokens[3]),
         clock,
+        vectors: Map([]),
         facts: Map([]),
         tasks: Map([]),
         decisions: Map([]),
@@ -1001,6 +1043,38 @@ pub fn import_box(
       if !decision.depends_on.contains(dependency) {
         decision.depends_on.push(dependency)
       }
+    } else if tokens[0] == "bvec" {
+      // P2-13：base 段的向量归约态（id|浮点逗号串）
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let base = match base_state {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let vector_id = unescape_field(tokens[1])
+      let comps_text = tokens[2]
+      let components : Array[Double] = []
+      let comps = Array::from_iter(comps_text.split(","))
+      let mut valid = comps.length() > 0
+      for part in comps {
+        if part.length() == 0 {
+          valid = false
+          break
+        }
+        let parsed = Some(@string.parse_double(part)) catch { _ => None }
+        match parsed {
+          Some(value) => components.push(value)
+          None => {
+            valid = false
+            break
+          }
+        }
+      }
+      if !valid {
+        return Err(ImportFailed)
+      }
+      base.vectors.set(vector_id, components)
     } else if tokens[0] == "bobs2" {
       if tokens.length() < 7 || tokens.length() > 8 {
         return Err(ImportFailed)
@@ -1337,4 +1411,37 @@ pub fn Box::at_event(self : Box, event_id : String) -> Result[Box, LoomError] {
   box.clock = subset[subset.length() - 1].clock
   box.rebuild()
   Ok(box)
+}
+
+///|
+/// P2-13：向量写入（VectorSet 事件——events.jsonl 落盘 + bundle 跨端同步）。
+/// 向量为独立命名实体（id → 浮点分量），盒内维度不必一致（检索时按维度校验）。
+pub fn Box::set_vector(
+  self : Box,
+  vector_id : String,
+  components : Array[Double],
+) -> Result[Event, LoomError] {
+  if vector_id.is_blank() {
+    return Err(EmptyField)
+  }
+  if components.length() == 0 {
+    return Err(InvalidVector)
+  }
+  Ok(self.append(VectorSet(vector_id, components)))
+}
+
+///|
+/// P2-13：盒内向量检索（self.vectors → VectorEntry → 复用纯函数精确
+/// top-k——确定性 tie-break score 降序+id 序）。向量持久化落地后本方法
+/// 为默认入口；宿主传参形态（search_by_vector）保留纯函数兼容。
+pub fn Box::search_vectors(
+  self : Box,
+  query : Array[Double],
+  limit? : Int32,
+) -> Result[Array[VectorHit], LoomError] {
+  let vectors : Array[VectorEntry] = []
+  for kv in self.vectors {
+    vectors.push({ id: kv.0, vector: kv.1, })
+  }
+  search_by_vector(query, vectors, limit?)
 }

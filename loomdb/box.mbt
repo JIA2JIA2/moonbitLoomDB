@@ -95,6 +95,8 @@ struct BoxBase {
   sensitive_fields : Map[String, Bool]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
+  // P2-13：compact 后的向量归约态（VectorSet 事件归约进 base，否则 compact 丢向量）
+  vectors : Map[String, Array[Double]]
 }
 
 ///|
@@ -124,6 +126,9 @@ pub struct Box {
   sensitive_fields : Map[String, Bool]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
+  // P2-13：盒内持久向量（id → 浮点分量）——VectorSet 事件归约态，落盘
+  // 走 events.jsonl（事件行）+快照（base 段），bundle 跨端同步走既有通道
+  vectors : Map[String, Array[Double]]
   mut search_index_cache : Array[SearchHit]?
   mut search_index_id_index : Map[String, Int32]
   /// P1-a 倒排索引（3-gram 文本 + kind/field 精确匹配），与 search_index 同生命周期
@@ -225,6 +230,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     sensitive_fields: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
+    vectors: Map([]),
     search_index_cache: None,
     search_index_id_index: Map([]),
     inverted_index_cache: None,
@@ -450,11 +456,23 @@ fn copy_bool_map(source : Map[String, Bool]) -> Map[String, Bool] {
 }
 
 ///|
+fn copy_vectors(
+  vectors : Map[String, Array[Double]],
+) -> Map[String, Array[Double]] {
+  let out : Map[String, Array[Double]] = Map([])
+  for kv in vectors {
+    out.set(kv.0, kv.1.copy())
+  }
+  out
+}
+
+///|
 fn BoxBase::copy(self : BoxBase) -> BoxBase {
   {
     events_dropped: self.events_dropped,
     last_event_id: self.last_event_id,
     clock: self.clock,
+    vectors: copy_vectors(self.vectors),
     facts: copy_facts(self.facts),
     tasks: copy_tasks(self.tasks),
     decisions: copy_decisions(self.decisions),
@@ -537,6 +555,7 @@ fn BoxBase::fork(
     decision_ids: self.decision_ids.copy(),
     observations,
     observation_ids: self.observation_ids.copy(),
+    vectors: copy_vectors(self.vectors),
     artifacts: copy_artifacts(self.artifacts),
     artifact_ids: self.artifact_ids.copy(),
     policies,
@@ -1173,6 +1192,9 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         }
         None => ()
       }
+    VectorSet(vector_id, components) =>
+      // P2-13：向量归约维护（id → 浮点分量）——replay/增量 apply 全路径
+      self.vectors.set(vector_id, components)
   }
   // apply 完事件后自动维护 replayed_clock（append / incremental_apply / rebuild replay 全路径受益）
   if event.clock > self.replayed_clock {
@@ -1255,6 +1277,7 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     self.sensitive_fields.clear()
     self.integrity_ledger = None
     self.dependencies.clear()
+    self.vectors.clear()
     match self.base {
       Some(base) => {
         for key in base.facts.keys() {
@@ -1276,6 +1299,12 @@ fn Box::rebuild_inner(self : Box) -> Unit {
           match base.dependencies.get(dep) {
             Some(value) =>
               self.dependencies.set(dep, { event_id: value.event_id, })
+            None => ()
+          }
+        }
+        for vid in base.vectors.keys() {
+          match base.vectors.get(vid) {
+            Some(value) => self.vectors.set(vid, value.copy())
             None => ()
           }
         }
