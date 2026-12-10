@@ -215,17 +215,49 @@ class Bridge:
         - 响应里的 cacheHit 自动更新本地 _cache_tasks 状态
         """
         task_id = payload.get("taskId", "")
+        persistent_error: LoomError | None = None
         if self._use_persistent:
             try:
                 result = self._call_persistent(payload, force_data=force_data)
                 self._update_cache_state(task_id, result)
                 return result
             except LoomError as error:
-                # 仅“桥接级”故障才回退 one-shot；应用级错误（权限/校验等）直接抛出，
-                # 避免回退重发导致丢 data 或重复 apply。
+                # 仅“桥接级”故障才走 respawn/降级；应用级错误（权限/校验等）
+                # 直接抛出，避免回退重发导致丢 data 或重复 apply。
                 if error.code not in ("E_BRIDGE_FAILED", "E_BRIDGE_RESTARTED"):
                     raise
+                persistent_error = error
+            except Exception as raw:  # noqa: BLE001
+                # P2-5 混沌测试（crash_recovery_probe）：BrokenPipeError（write
+                # 到被 kill -9 的 bridge）等 OSError 是「进程死」的另一种表现
+                # ——与 LoomError 同路径处置（respawn 重试/降级）。此前该分支
+                # 无条件降级，kill 后吞吐从 1606 ops/s 崩回 spawn 开销且永不恢复。
+                persistent_error = LoomError("E_BRIDGE_FAILED", f"unexpected: {raw}")
+            if persistent_error is not None:
+                # P2-5：kill -9 后「进程死」不该永久降级——respawn 新进程干净
+                # （_ensure_running 清缓存标记 + data 全量重传）。区分两类故障：
+                #   进程已死（kill/崩溃）→ respawn 重试一次 persistent；
+                #   进程仍活但响应污染（半行 JSON 等）→ one-shot 降级
+                #   （moonc 20261207 stdio 教训防御：respawn 后崩点可能复发）。
+                # died 判定用 wait(timeout) 而非 poll()：SIGKILL 是异步的——
+                # readline 抛错瞬间进程可能尚未终止（poll 仍 None，混沌探针
+                # 实证该窗口致 died 误判 False 走降级）；SIGKILL 后必在数百
+                # ms 内终止，wait 立即返回 True；真活进程（污染）0.5s 超时。
+                died = False
+                if self._proc is not None:
+                    try:
+                        self._proc.wait(timeout=0.5)
+                        died = True
+                    except subprocess.TimeoutExpired:
+                        died = False  # 仍活——协议污染路径（one-shot 降级）
                 self.close()
+                if died:
+                    try:
+                        result = self._call_persistent(payload, force_data=force_data)
+                        self._update_cache_state(task_id, result)
+                        return result
+                    except (LoomError, OSError):
+                        pass  # respawn 重试仍败 → 落入 one-shot 降级兜底
                 self._use_persistent = False
                 # P2 修复：降级后持久缓存标记已失效，原 payload 的 data 可能
                 # 是「cache hit 省略」的空串——one-shot 新进程 cache miss 时
@@ -234,9 +266,6 @@ class Bridge:
                 # 模式回落真实数据（_request_data 在此时刻已不走持久缓存）。
                 if self._on_persistent_loss is not None:
                     self._on_persistent_loss(payload)
-            except Exception:  # noqa: BLE001
-                self.close()
-                self._use_persistent = False
         result = self._call_one_shot(payload, force_data=force_data)
         self._update_cache_state(task_id, result)
         return result
