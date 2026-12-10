@@ -26,7 +26,9 @@ pub fn derive_key_hex(String, String, Int32) -> Result[String, LoomError]
 
 pub fn encode_event(Event) -> String
 
-pub fn encrypt_container_text(String, String, String, String) -> Result[String, LoomError]
+pub fn encode_events_jsonl(Array[Event]) -> String
+
+pub fn encrypt_container_text(String, String, String, String, Int32, Int32) -> Result[String, LoomError]
 
 pub fn encrypt_event_line(String, String, String, String) -> Result[String, LoomError]
 
@@ -50,6 +52,8 @@ pub fn merge_three_way(Box, Box, Box) -> Result[Box, LoomError]
 
 pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
 
+pub fn merge_to_box_with_report(Box, Box) -> Result[(Box, MergeReport), LoomError]
+
 pub fn new_store() -> Store
 
 pub fn pack_events(Array[Event]) -> EventPack
@@ -57,6 +61,18 @@ pub fn pack_events(Array[Event]) -> EventPack
 pub fn pbkdf2_hmac_sha256(Array[UInt32], Array[UInt32], Int32, Int32) -> Array[UInt32]
 
 pub fn poly1305_tag(Array[UInt32], Array[UInt32]) -> Array[UInt32]
+
+pub fn profile_hit(String) -> Unit
+
+pub fn profile_report_json() -> String
+
+pub fn profile_reset() -> Unit
+
+pub fn profile_set_clock(() -> UInt64) -> Unit
+
+pub fn profile_set_enabled(Bool) -> Unit
+
+pub fn[T] profile_stage(String, () -> T) -> T
 
 pub fn restore_snapshot(String, String) -> Result[Box, LoomError]
 
@@ -146,6 +162,8 @@ pub struct Box {
   dependencies : Map[String, DependencyState]
   mut search_index_cache : Array[SearchHit]?
   mut search_index_id_index : Map[String, Int32]
+  mut inverted_index_cache : InvertedIndex?
+  mut agent_clocks_cache : Map[String, Int32]?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
@@ -172,6 +190,7 @@ pub fn Box::add_observation(Self, String, String, String, task_id? : String, out
 pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Event], LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::aggregate(Self, String) -> Result[Array[AggregateGroup], LoomError]
+pub fn Box::apply_delta_events(Self, Array[Event]) -> Int32
 pub fn Box::apply_events_incremental(Self, Array[Event]) -> Self
 pub fn Box::approve_action(Self, String) -> Result[Event, LoomError]
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
@@ -199,11 +218,13 @@ pub fn Box::explain_rules(Self, String) -> Result[Array[RuleHit], LoomError]
 pub fn Box::export_audit(Self) -> String
 pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_events_jsonl_from(Self, Int32) -> String
+pub fn Box::export_search_index(Self, String, String) -> Result[(Int32, Int32, Array[SearchHit]), LoomError]
 pub fn Box::export_text(Self) -> String
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::has_base(Self) -> Bool
 pub fn Box::health(Self) -> HealthReport
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
+pub fn Box::import_search_index(Self, Int32, Int32, Array[SearchHit]) -> Bool
 pub fn Box::increment(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::list_decisions(Self) -> Array[DecisionView]
@@ -504,6 +525,12 @@ pub(all) struct IntegrityReport {
   actual_hash : String?
 }
 
+pub(all) struct InvertedIndex {
+  gram_positions : Map[String, Array[Int32]]
+  kind_positions : Map[String, Array[Int32]]
+  field_positions : Map[String, Array[Int32]]
+}
+
 pub(all) enum LoomError {
   EmptyTaskId
   EmptyAgentId
@@ -569,6 +596,8 @@ pub(all) struct MergeReport {
   added : Int32
   duplicates : Int32
   state_hash : String
+  new_events : Array[Event]
+  conflicts : Array[ConflictEntry]
 }
 
 pub(all) struct ObservationInput {

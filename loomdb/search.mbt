@@ -1,6 +1,62 @@
 ///|
 
 ///|
+/// P2-11 搜索归一化字符分类：索引与查询两侧共用同一函数保证对称。
+/// 保留并折叠：ASCII 大写→小写、小写/数字恒等；CJK 统一表意/扩展 A/
+/// 假名/谚文/emoji 恒等（中文/日文无大小写干扰，n-gram 字符级匹配下
+/// 连续文本天然覆盖）。剥除：空白、ASCII 标点、全角标点、其余符号——
+/// 「Alpha, Beta!」与「alpha  beta」归一为「alphabeta」等价（空白/标点
+/// 在 n-gram 字符级语义中无意义），多词连续查询自然工作。
+fn search_normalize_char(code : Int32) -> Int32? {
+  if code >= 0x41 && code <= 0x5A {
+    return Some(code + 0x20) // A-Z → a-z
+  }
+  if (code >= 0x61 && code <= 0x7A) || (code >= 0x30 && code <= 0x39) {
+    return Some(code) // a-z / 0-9
+  }
+  if code >= 0x4E00 && code <= 0x9FFF {
+    return Some(code) // CJK 统一表意
+  }
+  if code >= 0x3400 && code <= 0x4DBF {
+    return Some(code) // CJK 扩展 A
+  }
+  if code >= 0x3040 && code <= 0x30FF {
+    return Some(code) // 假名
+  }
+  if code >= 0xAC00 && code <= 0xD7AF {
+    return Some(code) // 谚文
+  }
+  if code >= 0x1F300 {
+    return Some(code) // emoji/符号区（可搜索性）
+  }
+  None // 空白、ASCII/全角标点、其余符号剥除
+}
+
+///|
+/// 归一化串：逐字符映射后拼接——gram 切分与 contains 验证的统一入口
+/// （索引侧 inverted_grams 与查询侧 search 均经此函数，两侧对称）。
+fn search_normalize(text : String) -> String {
+  let out : Array[Char] = []
+  let mut i = 0
+  while i < text.length() {
+    match text.get_char(i) {
+      Some(char) =>
+        match search_normalize_char(char.to_int()) {
+          Some(mapped) =>
+            match mapped.to_char() {
+              Some(out_char) => out.push(out_char)
+              None => ()
+            }
+          None => ()
+        }
+      None => ()
+    }
+    i += 1
+  }
+  String::from_iter(out.iter())
+}
+
+///|
 /// P1-a 倒排索引：3-gram 文本倒排（保持 contains 子串语义：查询串的
 /// 全部 3-gram 命中为候选，contains 验证过滤假阳性）+ kind/field|value
 /// 精确匹配倒排。位置数组升序（hits 下标），查询结果序与全量扫描一致。
@@ -25,6 +81,9 @@ fn build_inverted_index(hits : Array[SearchHit]) -> InvertedIndex {
 
 ///|
 fn inverted_grams(text : String) -> Array[String] {
+  // P2-11：索引侧归一化（与查询侧 search 同函数，两侧对称）——gram 切分
+  // 基于 normalize 后文本。
+  let text = search_normalize(text)
   // P1-a：gram 去重（同一文本中重复 gram 只索引一次，否则位置数组含
   // 重复下标 → 同一 hit 被查询返回多次）。
   let seen : Map[String, Bool] = Map([])
@@ -361,13 +420,20 @@ pub fn Box::search(
   if text.is_blank() {
     return Err(InvalidQuery)
   }
+  // P2-11：查询侧归一化（与索引侧 inverted_grams 同函数对称）——大小写
+  // 折叠、空白/标点剥除后 gram 匹配与 contains 验证；normalize 后为空
+  // （纯标点查询）对齐 blank 语义拒绝。
+  let normalized = search_normalize(text)
+  if normalized.length() == 0 {
+    return Err(InvalidQuery)
+  }
   let hits = self.search_index()
   // P1-a：3-gram 倒排候选 + contains 验证——候选集与事件数解耦。
-  // 短查询（<3 字符）无 gram 可用 → 全量扫描（原语义）。
-  if text.length() < 3 {
+  // 短查询（<3 字符）无 gram 可用 → 全量扫描（原语义，归一化对称）。
+  if normalized.length() < 3 {
     let fallback : Array[SearchHit] = []
     for hit in hits {
-      if hit.text.contains(text) {
+      if search_normalize(hit.text).contains(normalized) {
         fallback.push(hit)
       }
     }
@@ -378,8 +444,8 @@ pub fn Box::search(
   // → 必无子串命中，直接空结果。
   let mut seed : Array[Int32]? = None
   let mut i = 0
-  while i + 3 <= text.length() {
-    let gram = text[i:i + 3].to_owned()
+  while i + 3 <= normalized.length() {
+    let gram = normalized[i:i + 3].to_owned()
     match inverted.gram_positions.get(gram) {
       Some(positions) =>
         match seed {
@@ -399,7 +465,9 @@ pub fn Box::search(
       for pos in positions {
         let hit = hits[pos]
         // gram 命中是超集（gram 位置可不连续），contains 验证过滤假阳性
-        if hit.text.contains(text) {
+        // （验证对称：两侧均归一化后比对——剥除空白/标点后原文本的子串
+        // 可能不连续，须比对归一化视图）
+        if search_normalize(hit.text).contains(normalized) {
           result.push(hit)
         }
       }
