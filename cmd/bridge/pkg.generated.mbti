@@ -12,10 +12,15 @@ import {
 // Types and methods
 pub struct BoxCache {
   boxes : Map[String, @loomdb.Box]
+  touched : Map[String, Int64]
+  capacity : Int32
+  ttl_ms : Int64
 }
 pub fn BoxCache::get_or_load(Self, String, String, String, Bool) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError]
 pub fn BoxCache::new() -> Self
 pub fn BoxCache::set(Self, String, @loomdb.Box) -> Unit
+
+type LineBuf
 
 // Type aliases
 
