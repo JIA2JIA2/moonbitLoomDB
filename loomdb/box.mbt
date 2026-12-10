@@ -128,6 +128,9 @@ pub struct Box {
   mut search_index_id_index : Map[String, Int32]
   /// P1-a 倒排索引（3-gram 文本 + kind/field 精确匹配），与 search_index 同生命周期
   mut inverted_index_cache : InvertedIndex?
+  // P2-11 字段级范围索引（valid_from 升序条目，query_facts 用）——invalidate
+  // 后惰性重建（同 inverted_index 缓存模式）
+  mut fact_range_index_cache : Array[FactRangeEntry]?
   /// P1-c 版本向量增量缓存：author → max clock（None=未初始化）
   mut agent_clocks_cache : Map[String, Int32]?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
@@ -225,6 +228,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     search_index_cache: None,
     search_index_id_index: Map([]),
     inverted_index_cache: None,
+    fact_range_index_cache: None,
     agent_clocks_cache: None,
     event_index_cache: None,
     cache_version: 0,
@@ -704,6 +708,8 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         source,
         confidence,
       })
+      // P2-11：fact 字段变化使范围索引失效（query_facts 惰性重建）
+      self.fact_range_index_cache = None
     }
     DependencyAdded(_, dependency) =>
       self.dependencies.set(dependency, { event_id: event.id, })
@@ -726,6 +732,8 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
           None => None
         },
       })
+      // P2-11：retract 使范围索引失效（query_facts 惰性重建时排除）
+      self.fact_range_index_cache = None
     }
     TaskFieldSet(task_id, field, value) => {
       let fields = self.tasks.get_or_init(task_id, fn() {
@@ -1421,6 +1429,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.search_index_cache = None
   self.search_index_id_index = Map([])
   self.inverted_index_cache = None
+  self.fact_range_index_cache = None
   self.event_index_cache = None
   self.agent_clocks_cache = None
   self.cache_version = self.cache_version + 1

@@ -382,6 +382,7 @@ fn Box::fact_views(
         predicate: parts[1].to_owned(),
         object: state.object,
         event_id: state.event_id,
+        clock: event_clock_of(state.event_id),
         valid_from: state.valid_from,
         valid_to: state.valid_to,
         source: state.source,
@@ -392,6 +393,173 @@ fn Box::fact_views(
   }
   if sort_order == "confidence" {
     views.sort_by(compare_fact_confidence)
+  }
+  views
+}
+
+///|
+/// P2-11：event_id（"agent#clock"）的 clock 段解析——agent_id 不含 #
+/// （valid_agent_id 校验），单 # 定界；解析失败防御 0。
+fn event_clock_of(event_id : String) -> Int32 {
+  let parts = Array::from_iter(event_id.split("#"))
+  if parts.length() >= 2 {
+    match parse_int(parts[parts.length() - 1].to_owned()) {
+      Some(value) => return value
+      None => ()
+    }
+  }
+  0
+}
+
+///|
+/// P2-11 字段级范围索引条目：valid_from 为排序键（None → ""，字典序最前；
+/// 范围过滤时字段缺失语义对齐 query 字段过滤——有约束端存在则 None 不
+/// 匹配），过滤维度 = valid_to（None=无终点直通，对齐 valid_at）/
+/// confidence（None=-1.0，对齐 compare_fact_confidence）/ clock。
+struct FactRangeEntry {
+  valid_from_key : String
+  key : String
+  valid_to : String?
+  confidence : Double?
+  clock : Int32
+}
+
+///|
+/// 范围索引：按 valid_from 升序的条目数组——invalidate 后惰性重建
+/// （同 inverted_index 缓存模式），retracted 事实不入索引。
+fn Box::fact_range_index(self : Box) -> Array[FactRangeEntry] {
+  match self.fact_range_index_cache {
+    Some(cached) => cached
+    None => {
+      let entries : Array[FactRangeEntry] = []
+      for entry in self.facts.to_array() {
+        let (key, state) = entry
+        if !state.retracted {
+          entries.push({
+            valid_from_key: match state.valid_from {
+              Some(value) => value
+              None => ""
+            },
+            key,
+            valid_to: state.valid_to,
+            confidence: state.confidence,
+            clock: event_clock_of(state.event_id),
+          })
+        }
+      }
+      entries.sort_by(fn(a, b) { a.valid_from_key.compare(b.valid_from_key) })
+      self.fact_range_index_cache = Some(entries)
+      entries
+    }
+  }
+}
+
+///|
+/// 四维度范围过滤（双端闭区间）：valid_from 的字段缺失语义对齐 query
+/// 字段过滤（有约束端存在则 None 不匹配）；valid_to None=无终点直通
+/// （对齐 valid_at）；confidence None=-1.0 直通值域（对齐 compare_fact_
+/// confidence 排序语义——confidence_min>0 时无置信度事实不命中）。
+fn fact_range_matches(entry : FactRangeEntry, range : FactRange) -> Bool {
+  match range.valid_from_from {
+    Some(from) =>
+      match entry.valid_from_key {
+        "" => return false
+        value => if value.compare(from) < 0 { return false }
+      }
+    None => ()
+  }
+  match range.valid_from_to {
+    Some(to) =>
+      match entry.valid_from_key {
+        "" => return false
+        value => if value.compare(to) > 0 { return false }
+      }
+    None => ()
+  }
+  // valid_to 的字段缺失语义与 valid_from 同构：字段值范围查询（valid_to ∈
+  // [X,Y]）中 None（永续/无到期时间）在有约束端不匹配——对齐 query 字段
+  // 过滤先例（fields.get None→false），而非 valid_at 的直通语义（那是
+  // 时间窗判定，与字段值范围查询是两个维度）。
+  match range.valid_to_from {
+    Some(from) =>
+      match entry.valid_to {
+        Some(value) => if value.compare(from) < 0 { return false }
+        None => return false
+      }
+    None => ()
+  }
+  match range.valid_to_to {
+    Some(to) =>
+      match entry.valid_to {
+        Some(value) => if value.compare(to) > 0 { return false }
+        None => return false
+      }
+    None => ()
+  }
+  let confidence = match entry.confidence {
+    Some(value) => value
+    None => -1.0
+  }
+  match range.confidence_min {
+    Some(min) => if confidence < min { return false }
+    None => ()
+  }
+  match range.confidence_max {
+    Some(max) => if confidence > max { return false }
+    None => ()
+  }
+  match range.clock_from {
+    Some(from) => if entry.clock < from { return false }
+    None => ()
+  }
+  match range.clock_to {
+    Some(to) => if entry.clock > to { return false }
+    None => ()
+  }
+  true
+}
+
+///|
+/// P2-11 字段级范围查询：valid_from/valid_to/clock/confidence 双端闭区间
+/// 过滤。输出按 fact key 排序（对齐 fact_views 默认序，确定性）；
+/// sort_order="confidence" 时按置信度降序对齐 fact_views。
+pub fn Box::query_facts(
+  self : Box,
+  range : FactRange,
+  sort_order : String,
+) -> Array[FactView] {
+  let index = self.fact_range_index()
+  let views : Array[FactView] = []
+  for entry in index {
+    if !fact_range_matches(entry, range) {
+      continue
+    }
+    match self.facts.get(entry.key) {
+      Some(state) =>
+        if !state.retracted {
+          let parts = Array::from_iter(entry.key.split("\u{1f}"))
+          if parts.length() == 2 {
+            views.push({
+              subject: parts[0].to_owned(),
+              predicate: parts[1].to_owned(),
+              object: state.object,
+              event_id: state.event_id,
+              clock: entry.clock,
+              valid_from: state.valid_from,
+              valid_to: state.valid_to,
+              source: state.source,
+              confidence: state.confidence,
+              confidence_display: confidence_display(state.confidence),
+            })
+          }
+        }
+      None => ()
+    }
+  }
+  if sort_order == "confidence" {
+    views.sort_by(compare_fact_confidence)
+  } else {
+    views.sort_by(fn(a, b) { fact_key(a).compare(fact_key(b)) })
   }
   views
 }

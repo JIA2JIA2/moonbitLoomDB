@@ -170,11 +170,29 @@ pub(all) struct FactView {
   predicate : String
   object : String
   event_id : String
+  clock : Int32
   valid_from : String?
   valid_to : String?
   source : String?
   confidence : Double?
   confidence_display : String?
+}
+
+///|
+/// P2-11 字段级范围索引的查询参数：四字段（valid_from/valid_to 为 ISO
+/// 字典序时间窗、clock 为分配时钟数值、confidence 为 0.0-1.0 置信度）的
+/// 双端闭区间；None 端=该端无约束。None 字段值的语义对齐 valid_at
+/// （valid_from None=无起点恒匹配 valid_from 范围；confidence None=-1.0
+/// 对齐 compare_fact_confidence 先例——即 confidence_min>0 时 None 不命中）。
+pub(all) struct FactRange {
+  valid_from_from : String?
+  valid_from_to : String?
+  valid_to_from : String?
+  valid_to_to : String?
+  clock_from : Int32?
+  clock_to : Int32?
+  confidence_min : Double?
+  confidence_max : Double?
 }
 
 ///|
