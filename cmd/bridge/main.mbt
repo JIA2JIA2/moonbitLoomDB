@@ -349,7 +349,7 @@ pub fn BoxCache::new() -> BoxCache {
 }
 
 ///|
-fn query_across_op(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
+fn query_across_op(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
   let agent_id = field_string(input, "agentId")
   // P1-b 跨盒查询：filter/limit/cursor 下推到各盒（各自 top-limit），
   // 合并按 task/position/kind/id 排序后全局截断。
@@ -393,8 +393,11 @@ fn query_across_op(input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] 
     } else {
       "" // 三盒以上需协议多段扩展，当前分批查询
     }
-    let box = match load_box(task_id, agent_id, data) {
-      Ok(value) => value
+    // P2-14：走 BoxCache（cache-hit 盒直用——SDK cache 标记省略 data="" 的
+    // 空盒退化修复；data 非空=调用方声明权威盘面 → load_box 重载 fresh）
+    let reload_flag = field_bool(input, "reload")
+    let box = match cache.get_or_load(task_id, agent_id, data, reload_flag) {
+      Ok(pair) => pair.0
       Err(error) => return Err(error)
     }
     let task_cursor : String? = match cursor {
@@ -642,6 +645,11 @@ pub fn BoxCache::get_or_load(
   reload : Bool,
 ) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError] {
   self.evict_stale()
+  // P2-14 尝试过的「data 非空 → reload」隐式 fresh 通道已撤回：batch_apply
+  // 场景（create 后 _cache_tasks 被 discard）每批 data 非空 → 每批 load_box
+  // 全量重载 → O(n²) 回归 25×（perf gate 实证 8.81s vs 基线 350ms）。
+  // fresh 自愈由 mtime 检测 → invalidate → reload=true 的显式通道覆盖
+  // （P3 冻结修复语义不变）。
   if !reload {
     match self.boxes.get(task_id) {
       Some(box) => {
@@ -1043,7 +1051,7 @@ fn run(
   }
   // P1-b query_across：跨盒查询（无单一 taskId），在加载 box 之前分发。
   if op == "query_across" {
-    return query_across_op(input)
+    return query_across_op(cache, input)
   }
   // 内核 profiler：读累计埋点报告（LOOMBOX_PROFILE=1 时 bridge 进程才有
   // 数据，否则各阶段表为空）。不触碰 box/BoxCache，在加载 box 之前分发；

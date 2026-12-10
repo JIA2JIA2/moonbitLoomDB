@@ -1069,8 +1069,21 @@ class LoomBox:
         bridge 持久进程已缓存该 box（且非 reload）时直接返回空串：
         bridge 的 cache hit 完全忽略 data，读取整份快照只是无谓的磁盘 IO。
         cache miss / 非持久模式 / 进程重启后一律回退到真实数据。
-        """
+
+        P2-14 盘面新鲜度检测：events.jsonl mtime 变化 = 外部进程（其他机器/
+        探针/另一 SDK 实例）更新了盘面——cache 标记失准时 bridge cache-hit
+        忽略 data 会冻结旧状态（daemon 冻结同源变体），mtime O(1) 检测触发
+        invalidate（reload 通道）+ 返回 fresh data——自愈闭环。mtime=0.0
+        （本地写后缓存失效标记）视为未知，首次请求记录不触发。"""
         if self.bridge.is_cached(self.task):
+            try:
+                mtime = self.events_path.stat().st_mtime
+                if self._events_cache_mtime != 0.0 and mtime != self._events_cache_mtime:
+                    self.bridge.invalidate(self.task)
+                    return self._data()
+                self._events_cache_mtime = mtime
+            except FileNotFoundError:
+                pass
             return ""
         return self._data()
 
@@ -1347,6 +1360,10 @@ class LoomBox:
         position:taskId 构造续页。"""
         payload = {
             "op": "query_across",
+            # P2-14：taskId 键使 _prepare_request 的 reload pending 注入生效
+            # （invalidate 后 reload=true 强制 load_box 重载——否则 bridge
+            # cache-hit 忽略 fresh data，外部更新被冻结丢失）
+            "taskId": self.task,
             "taskIds": [self.task] + [other.task for other in others],
             "agentId": self.agent,
             "kind": kind or "",
@@ -1354,10 +1371,17 @@ class LoomBox:
             "value": value or "",
             "limit": limit or 0,
             "cursor": cursor or "",
-            "data": self._data(),
+            # P2-14：filter/limit/cursor 下推 bridge（各盒 top-limit 后合并）
+            # + data 走 cache 标记（self 的 bridge BoxCache cache-hit 省略
+            # data 传输与 load_box 重建；盘面外部更新经 mtime 检测触发
+            # invalidate→reload 自愈）——「全量拉取」消除
+            "data": self._request_data(),
             "protocolVersion": 4,
         }
         if others:
+            # other 盒必须全量 _data()：other 的 cache 标记属于 other 的
+            # bridge 进程，与本 bridge 的 BoxCache 无关——省略会落
+            # create_box 空盒（b1 丢失实证）
             payload["otherData"] = others[0]._data()
             payload["otherTaskId"] = others[0].task
         return self.bridge.call(payload)
