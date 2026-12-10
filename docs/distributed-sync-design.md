@@ -1,7 +1,7 @@
 # LoomDB 分布式跨机器同步 · 设计文档（P3 · 先设计后决策）
 
-> 状态：**Phase 0/1/2 已实现交付**（2026-12-10：sync-export/import、sync-push/pull、轻服务 HTTP Hub，
-> 聚合链 17/17 全绿；Phase 3 P2P/实时待产品决策）。本文档 v0.1 为设计稿，实现过程中 §4.3/§6-1/§7
+> 状态：**Phase 0/1/2 + Phase 3 轮询 daemon 已实现交付**（2026-12-10：sync-export/import、sync-push/pull、轻服务 HTTP Hub、sync-watch 轮询 daemon + 冻结回归修复；
+> 聚合链 20/20 全绿；长连接推送为可选增强留需求触发、P2P 维持非目标 §7.2）。本文档 v0.1 为设计稿，实现过程中 §4.3/§6-1/§7
 > 已按实证修正（tie 确定性反转、阶段状态标注见 §7 表格）。
 > 定位边界回顾：LoomDB 是「本地任务记忆本」，**不是云端数据库**。本设计同步的是「盒子副本」，
 > 交付形态仍是本地优先（offline-first），同步是可选叠加能力。
@@ -124,7 +124,7 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 | Phase 0 | Git-as-transport：`sync-export`/`sync-import` 子命令（bundle 导出/导入，幂等导入） | 两本地目录模拟两机器，merge 收敛 + stateHash 一致探针 | ✅ 已交付（4ad635f，sync_git_probe 9 断言） |
 | Phase 1 | 静态 Hub：`sync-push`/`sync-pull`（Hub 目录=对象存储模拟，最新覆盖） | 三目录 push/pull 交替收敛 + 多轮收敛探针 | ✅ 已交付（507441e，sync_hub_probe 12 断言含离线丢失窗口消除 2598931） |
 | Phase 2 | 轻服务 Hub + 增量锚切片 + token：`platform/sync-hub/server.mjs`（GET/PUT bundle、LOOMBOX_SYNC_TOKEN Bearer 鉴权、GET ?since={clock}:{count} 双锚切片锚不符全量兜底、healthz）+ CLI sync-push/pull 的 --hub 支持 http(s):// URL | Hub server + 两目录客户端探针（token 401/收敛/金标准 hash/切片 11→6 行传输量对比） | ✅ 已交付（af1d395，sync_hub_http_probe 9 断言） |
-| Phase 3 | P2P/实时（评估后再定） | — | ⏸ 待产品决策（实时协同为架构级方向变更） |
+| Phase 3 | 自动化同步 daemon：sync-watch 轮询（--hub 多值/--interval/--once）；长连接推送（可选增强）；P2P（非目标 §1） | sync_watch_probe 双 daemon 收敛/反向/hash 一致（冻结回归修复后时序稳定化） | ✅ 轮询 daemon 已交付（cb8dbde + 冻结回归修复）；长连接推送 ⏸ 可选增强留需求触发；P2P 维持非目标（§1） |
 
 > 实际交付命名：`sync-export`/`sync-import`（Phase 0）、`sync-push`/`sync-pull`（Phase 1）——
 > 与本表设计期的 `sync-git` 统称对应；Phase 1 的「bundle 上传对象存储」以静态目录模拟落地
@@ -132,6 +132,30 @@ verify: stateHash 对账（可选，拉远端 stateHash 比对）  # 收敛判�
 
 每个阶段的验收都以「**两副本独立演化 → 各自 merge 对方 → 事件集相等 → stateHash 相等**」为
 金标准（Phase 0 即可全部复用既有 merge/锚/hash 设施，内核零改动）。
+
+### 7.2 Phase 3 评估（2026-12-10，轮询形态交付后）
+
+**已交付**：sync-watch 轮询 daemon（--hub 多值/--interval/--once，cb8dbde）——对全部 hub 交替
+pull+push，秒级延迟（interval 可调）。**满足 §1 目标与「非实时协同编辑」边界**（§1 明示秒级
+延迟可接受；长连接/SSE 留后续评估的声明兑现为本节评估结论）。
+
+**冻结缺陷修复（本轮实证）**：daemon 长驻进程的 bridge 端 BoxCache cache-hit 时
+get_or_load 直接返回缓存盒（data 参数被忽略）——SDK invalidate 只清 SDK 侧缓存标记，
+bridge 端盒无法重载盘面（双 daemon 实证：live 事件 10s 不传播、Hub bundle 冻结 7 行）。
+修复=invalidate 后下次调用自动带 reload=true 走 load_box 全量重载（dbg 对照：B live=0
+冻结 → B live=2 / hub live_in_hub=2 全链路传播）。探针时序稳定化：固定 sleep 1.5 改轮询
+daemon.log 首轮完成标志（冷启动高负载下的时序窗口依赖消除）。
+
+**长连接推送（SSE/WebSocket）评估**：收益=同步延迟 interval(1s)→即时；成本=server.mjs
+连接管理（有状态连接、断线重连、事件流协议扩展）——**服务端从无状态信箱变有状态，架构级
+新增**。登记为可选增强，触发条件=「秒级轮询延迟不满足的真实工作流」出现；当前 §1 边界内
+不需要。
+
+**P2P 直连评估**：维持 §1 非目标（NAT 穿透/节点发现为部署级限制——daemon docstring 已声明
+peers 须显式可达地址）。
+
+**结论**：Phase 3 的自动化同步目标由轮询 daemon 满足（sync_watch probe 挂聚合链）；剩余的
+长连接推送为可选增强留需求触发，P2P 维持非目标——**Phase 3 无未决的产品决策阻塞**。
 
 ### 7.1 Phase 0 实施细节（拍板材料）
 
