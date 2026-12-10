@@ -111,17 +111,17 @@ fn Box::is_sensitive_field(self : Box, field : String) -> Bool {
 ///|
 fn Box::build_integrity_ledger(self : Box) -> String {
   let (ordered, _, _) = self.build_event_index()
-  let mut output = ""
+  // P2-10：Array 收集 + join 替代循环内 String 累加——原 `output = output +`
+  // 每次拼接分配新串（长度递增），n 条事件的字节拷贝总量 O(n²)
+  // （10k 盒 ≈ GB 级内存流量）；join 为 O(n) 总量。语义等价：join("\n")
+  // 与「行间插 \n」逐字节一致。
+  let lines : Array[String] = []
   for index in 0..<ordered.length() {
-    if index > 0 {
-      output = output + "\n"
-    }
-    output = output +
-      ordered[index].id +
-      "|" +
-      sha256_hex(encode_event(ordered[index]))
+    lines.push(
+      ordered[index].id + "|" + sha256_hex(encode_event(ordered[index])),
+    )
   }
-  output
+  lines.join("\n")
 }
 
 ///|
