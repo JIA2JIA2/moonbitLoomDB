@@ -514,6 +514,42 @@ pub fn Box::query(
     }
     None => ()
   }
+  // P2-10：kind-only（kind 有、field 无）走 kind_positions 倒排直取——
+  // O(命中) 替代全量线性遍历（该索引此前建而未用）。positions 为
+  // sorted_insert 严格升序（=hits_all 下标序），cursor 过滤用 hit.position
+  // （事件 position，与线性版同字段），输出顺序与线性遍历一致——语义等价。
+  // field-only（field 有、value 无）保留线性：field_positions 是 field|value
+  // 复合键，field-only 无法直取（两级索引重构另评估）；无 kind 形态为
+  // 全量列举语义（分页遍历），线性即本体。
+  match options.kind {
+    Some(kind) =>
+      match options.field {
+        None => {
+          let hits : Array[SearchHit] = []
+          let inverted = self.inverted_index()
+          let positions = match inverted.kind_positions.get(kind) {
+            Some(value) => value
+            None => return Ok(hits)
+          }
+          let mut taken = 0
+          for pos in positions {
+            let hit = hits_all[pos]
+            if hit.position <= cursor {
+              continue
+            }
+            hits.push(hit)
+            taken = taken + 1
+            match limit {
+              Some(maximum) => if taken >= maximum { break }
+              None => ()
+            }
+          }
+          return Ok(hits)
+        }
+        Some(_) => ()
+      }
+    None => ()
+  }
   let hits : Array[SearchHit] = []
   let mut taken = 0
   for hit in hits_all {
