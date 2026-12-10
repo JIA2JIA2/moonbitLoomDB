@@ -657,6 +657,139 @@ pub fn Box::query(
 }
 
 ///|
+/// P2-12 布尔查询组合（SearchHit 集合代数）：叶子复用既有倒排设施
+/// （SearchText=归一化 3-gram、Kind/FieldEq=kind/field|value 倒排直取），
+/// 组合=And（交集，最小集驱动）/Or（并集，hits_all 序确定）/Not（全集补集
+/// ——全集=search_index() 的全部可检索条目）。括号由结构化 AST 构造天然
+/// 支持；输出统一按 hits_all 序（确定性）。
+pub(all) enum BoolExpr {
+  All
+  SearchText(String)
+  Kind(String)
+  FieldEq(String, String)
+  And(Array[BoolExpr])
+  Or(Array[BoolExpr])
+  Not(BoolExpr)
+}
+
+///|
+fn hits_by_id(hits : Array[SearchHit]) -> Map[String, Bool] {
+  let ids : Map[String, Bool] = Map([])
+  for hit in hits {
+    ids.set(hit.id, true)
+  }
+  ids
+}
+
+///|
+/// 布尔表达式求值：返回按 hits_all 序排列的命中集合。
+pub fn Box::eval_bool(
+  self : Box,
+  expr : BoolExpr,
+) -> Result[Array[SearchHit], LoomError] {
+  match expr {
+    All => Ok(self.search_index())
+    SearchText(text) => self.search(text)
+    Kind(kind) =>
+      self.query({
+        kind: Some(kind),
+        field: None,
+        value: None,
+        limit: None,
+        cursor: None,
+      })
+    FieldEq(field, value) =>
+      self.query({
+        kind: None,
+        field: Some(field),
+        value: Some(value),
+        limit: None,
+        cursor: None,
+      })
+    And(children) => {
+      let evaluated : Array[Array[SearchHit]] = []
+      for child in children {
+        match self.eval_bool(child) {
+          Ok(hits) => evaluated.push(hits)
+          Err(err) => return Err(err)
+        }
+      }
+      // 空子结果短路：AND 含空集 → 空结果
+      for hits in evaluated {
+        if hits.length() == 0 {
+          return Ok([])
+        }
+      }
+      // 数学恒等：空 And = 全集
+      if evaluated.length() == 0 {
+        return Ok(self.search_index())
+      }
+      // 按 size 升序驱动——最小集遍历 + 其余子结果的 id 集合查询
+      evaluated.sort_by(fn(a, b) { a.length().compare(b.length()) })
+      let rest_ids : Array[Map[String, Bool]] = []
+      let mut i = 1
+      while i < evaluated.length() {
+        rest_ids.push(hits_by_id(evaluated[i]))
+        i += 1
+      }
+      let out : Array[SearchHit] = []
+      for hit in evaluated[0] {
+        let mut in_all = true
+        let mut ri = 0
+        while ri < rest_ids.length() && in_all {
+          match rest_ids[ri].get(hit.id) {
+            Some(_) => ()
+            None => in_all = false
+          }
+          ri += 1
+        }
+        if in_all {
+          out.push(hit)
+        }
+      }
+      Ok(out)
+    }
+    Or(children) => {
+      let merged : Map[String, Bool] = Map([])
+      for child in children {
+        match self.eval_bool(child) {
+          Ok(hits) =>
+            for hit in hits {
+              merged.set(hit.id, true)
+            }
+          Err(err) => return Err(err)
+        }
+      }
+      // 并集 ⊆ 全集——按 hits_all 序输出（确定性）
+      let all = self.search_index()
+      let out : Array[SearchHit] = []
+      for hit in all {
+        match merged.get(hit.id) {
+          Some(_) => out.push(hit)
+          None => ()
+        }
+      }
+      Ok(out)
+    }
+    Not(child) => {
+      let excluded = match self.eval_bool(child) {
+        Ok(hits) => hits_by_id(hits)
+        Err(err) => return Err(err)
+      }
+      let all = self.search_index()
+      let out : Array[SearchHit] = []
+      for hit in all {
+        match excluded.get(hit.id) {
+          Some(_) => ()
+          None => out.push(hit)
+        }
+      }
+      Ok(out)
+    }
+  }
+}
+
+///|
 pub fn Box::aggregate(
   self : Box,
   group_by : String,
