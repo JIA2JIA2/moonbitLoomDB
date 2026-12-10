@@ -17,7 +17,7 @@ test "profile record/report/reset 往返与降序" {
   // 降序：rebuild(20ms) 行在 canonical(8ms) 行之前
   let lines : Array[String] = []
   for line in json.split("\n") {
-    lines.push(line.to_string())
+    lines.push(line.to_owned())
   }
   let mut rebuild_idx = -1
   let mut canonical_idx = -1
