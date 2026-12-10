@@ -76,6 +76,9 @@ run_suite "rust sdk probe" bash -c 'cd platform/sdk/rust && cargo test'
 run_suite "sync git probe" bash scripts/sync_git_probe.sh
 run_suite "sync hub probe" bash scripts/sync_hub_probe.sh
 run_suite "sync hub http probe" bash scripts/sync_hub_http_probe.sh
+# Phase 3 自动化同步 daemon：双 daemon 收敛/反向/hash 一致——冻结回归修复
+# （invalidate→reload 通道）后时序窗口依赖已消除（daemon 首轮标志轮询）
+run_suite "sync watch probe" bash scripts/sync_watch_probe.sh
 run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 # 跨 target 差分：同一输入 native/wasm(MVP) 桥进程逐字节比对 + 内核级
 # wbtest 锚三 target（cross_target_wbtest.mbt 经 moon test --target wasm/js，

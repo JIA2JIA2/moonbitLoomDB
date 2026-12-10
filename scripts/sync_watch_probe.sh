@@ -66,9 +66,22 @@ LOOMBOX_DEBUG=1 LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$A" sync-watc
 DA_A=$!
 LOOMBOX_DEBUG=1 LOOMBOX_BRIDGE="$BRIDGE" python3 -u "$CLI" --root "$B" sync-watch "$TASK" --hub "$HUB" --interval 1 >"$B/daemon.log" 2>&1 &
 DA_B=$!
-sleep 1.5  # 等 daemon 首轮
+# 等 daemon 首轮完成——替代固定 sleep 1.5（时序稳定化：冷启动 python+bridge
+# spawn 在高负载下可超 1.5s，固定等待是时序窗口依赖残余——首轮未完成时
+# live 写入与 daemon 轮询错位，收敛循环兜底但 dbg 观测混乱）。轮询
+# daemon.log 的 "watch round 1 done" 标志（每轮必打），最多 15s。
+first_round=0
+for i in $(seq 1 30); do
+  sleep 0.5
+  if grep -q "watch round 1 done" "$A/daemon.log" 2>/dev/null &&
+     grep -q "watch round 1 done" "$B/daemon.log" 2>/dev/null; then
+    first_round=1
+    break
+  fi
+done
 kill -0 "$DA_A" 2>/dev/null && echo "  daemon A 存活" || echo "  daemon A 已死"
 kill -0 "$DA_B" 2>/dev/null && echo "  daemon B 存活" || echo "  daemon B 已死"
+check "5-pre. 双 daemon 首轮完成（watch round 1 done 标志）" "$([ "$first_round" = "1" ] && echo 1)" "1"
 python3 - <<PYEOF
 import sys
 sys.path.insert(0, r"$REPO/platform/sdk/python")

@@ -109,6 +109,12 @@ class Bridge:
         self._lock = threading.Lock()
         self._use_persistent = os.environ.get("LOOMBOX_BRIDGE_PERSISTENT", "1") != "0"
         self._cache_tasks: set[str] = set()  # 已知在 bridge BoxCache 里的 task_id
+        # P3 残余修复：invalidate 后待 reload 的 task——bridge 端 BoxCache
+        # cache-hit 时 get_or_load 直接返回缓存盒（data 参数被忽略），SDK 侧
+        # 清标记/重传 data 均无法让 bridge 端盒重载盘面 → daemon 长驻进程
+        # 盒冻结旧状态（sync_watch_probe 双 daemon 实证）。invalidate 时
+        # 加入 pending，下一次 call 自动带 reload=true 走 load_box 全量重载。
+        self._reload_pending: set[str] = set()
         # P2：持久→one-shot 降级回调（LoomBox 注册）。降级后「cache hit 省略
         # data」的空串语义失效，回调负责按当前模式重算 payload data。
         self._on_persistent_loss = None
@@ -158,12 +164,17 @@ class Bridge:
         return task_id in self._cache_tasks
 
     def invalidate(self, task_id: str) -> None:
-        """外部进程更新盘面后强制失效持久缓存标记（下次调用重传全量 data）。
+        """外部进程更新盘面后强制失效持久缓存标记（下次调用重传全量 data 并
+        带 reload=true）。
 
         daemon 长驻进程场景：events.jsonl 被外部（其他机器/探针/另一 SDK
         进程）写入后，daemon 进程内 _cache_tasks 仍标记已缓存——bridge 端
-        cache-hit 省略 data 导致 bridge 端盒停在旧状态（stale 冻结）。"""
+        cache-hit 时 get_or_load 直接返回缓存盒（data 参数被忽略），仅清
+        SDK 标记/重传 data 会导致 bridge 端盒停在旧状态（stale 冻结，
+        sync_watch_probe 双 daemon 实证）——invalidate 同时加入
+        _reload_pending，下一次调用带 reload=true 强制 load_box 全量重载。"""
         self._cache_tasks.discard(task_id)
+        self._reload_pending.add(task_id)
 
     def close(self) -> None:
         # 锁保护：idle timer 的 daemon 线程回调与主线程 call 并发
@@ -284,6 +295,11 @@ class Bridge:
         # 旧 bridge 忽略未知字段，仍按旧行为返回全量 events（能力探测降级）。
         payload.setdefault("protocolVersion", 4)
         task_id = payload.get("taskId", "")
+        # P3 残余修复：invalidate 后首次调用带 reload=true——bridge 端
+        # get_or_load 走 load_box 全量重载（cache-hit 忽略 data 的语义缺口）。
+        if task_id and task_id in self._reload_pending:
+            payload["reload"] = True
+            self._reload_pending.discard(task_id)
         reload_flag = bool(payload.get("reload"))
         segments: list[str] = []
 
