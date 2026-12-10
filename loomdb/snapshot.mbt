@@ -69,8 +69,14 @@ pub fn Box::snapshot_at(
   let prefix_box = new_box(self.task_id, self.agent_id)
   prefix_box.template = self.template
   prefix_box.slots = self.slots.copy()
+  // P2-9：base 只读共享（省 O(base) copy）——prefix_box 是临时盒，其操作
+  // （rebuild 归约/export_text/state_hash）对 base 全程只读（rebuild 的
+  // base 遍历/rebuild_entity_indexes/export_base_text 均无 mutate），与
+  // compact 的 old_base 共享同模式（df6a329）。rebuild 本身语义必要
+  // （snapshot 的 hash/content 依赖前缀归约态——canonical 基于派生状态，
+  // 事件集无法直接算），不可省略。
   prefix_box.base = match self.base {
-    Some(base) => Some(base.copy())
+    Some(base) => Some(base)
     None => None
   }
   prefix_box.now = self.now
