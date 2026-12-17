@@ -1,5 +1,5 @@
 // Web DevTools 端到端探针：server 启动 + API 断言（boxes/context/timeline/why/html）
-import { LoomBox } from "/home/alice/moonbitLoomDB/bindings/loomdb-sdk.mjs";
+import { LoomBox } from "../bindings/loomdb-sdk.mjs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

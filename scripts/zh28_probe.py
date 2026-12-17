@@ -2,8 +2,9 @@
 """zh28：P1 10k 序列全信息探针（每片 data 形态、时钟、降级、最终 hash）。"""
 import sys, os, tempfile, pathlib
 
-sys.path.insert(0, "/home/alice/moonbitLoomDB/platform/sdk/python")
-os.environ["LOOMBOX_BRIDGE"] = "/home/alice/moonbitLoomDB/_build/native/release/build/cmd/bridge/bridge.exe"
+REPO = str(pathlib.Path(__file__).resolve().parents[1])
+sys.path.insert(0, REPO + "/platform/sdk/python")
+os.environ["LOOMBOX_BRIDGE"] = REPO + "/_build/native/release/build/cmd/bridge/bridge.exe"
 os.environ["LOOMBOX_BRIDGE_PERSISTENT"] = "1"
 from loomdb import LoomBox  # noqa: E402
 

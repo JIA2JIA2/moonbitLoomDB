@@ -23,7 +23,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-REPO = "/home/alice/moonbitLoomDB"
+REPO = str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, REPO + "/platform/sdk/python")
 os.environ.setdefault("LOOMBOX_BRIDGE", REPO + "/_build/native/release/build/cmd/bridge/bridge.exe")
 os.environ.setdefault("LOOMBOX_BRIDGE_PERSISTENT", "1")

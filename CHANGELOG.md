@@ -153,7 +153,7 @@
 - MCP eventsTailClockOf 尾窗 8KB→64KB（74dbf9f）：大事件行 >10KB 落 object
   值内部致时钟提取 None——对齐双端 P1 教训
 
-## [0.1.2] - 2026-12-09
+## [0.4.0] - 2026-12-09
 
 ### Added
 
