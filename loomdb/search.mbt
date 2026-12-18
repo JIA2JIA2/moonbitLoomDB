@@ -57,21 +57,35 @@ fn search_normalize(text : String) -> String {
 }
 
 ///|
-/// P1-a 倒排索引：3-gram 文本倒排（保持 contains 子串语义：查询串的
-/// 全部 3-gram 命中为候选，contains 验证过滤假阳性）+ kind/field|value
-/// 精确匹配倒排。位置数组升序（hits 下标），查询结果序与全量扫描一致。
+/// InvertedIndex：gram/kind/field 三类倒排（P1-a——保持 contains 子串
+/// 语义：查询串的全部 3-gram 命中为候选，contains 验证过滤假阳性；
+/// 位置数组按 hits 下标升序，查询结果序与全量扫描一致）+ position 单调
+/// 不变量（C9 stream_search 二分定位前提——hits 数组经 LWW 原地替换
+/// 可能出现 position 局部乱序，upsert 时 O(1) 失序检查置 false，
+/// stream_search 单调走二分、失序走线性兜底）。
 pub(all) struct InvertedIndex {
   gram_positions : Map[String, Array[Int32]]
   kind_positions : Map[String, Array[Int32]]
   field_positions : Map[String, Array[Int32]]
+  mut position_monotonic : Bool
 }
 
 ///|
+/// 构建：先扫描 hits 的 position 单调性（失效重建的 hits 可能已因 LWW
+/// 乱序），再逐条插入（位置数组下标升序）。
 fn build_inverted_index(hits : Array[SearchHit]) -> InvertedIndex {
-  let index = InvertedIndex::{
+  let mut monotonic = true
+  for i in 1..<hits.length() {
+    if hits[i].position < hits[i - 1].position {
+      monotonic = false
+      break
+    }
+  }
+  let index : InvertedIndex = {
     gram_positions: Map([]),
     kind_positions: Map([]),
     field_positions: Map([]),
+    position_monotonic: monotonic,
   }
   for pos in 0..<hits.length() {
     index_insert_hit(index, hits[pos], pos)
@@ -849,9 +863,12 @@ pub fn Box::stream_search(
   text : String,
   cursor? : String,
 ) -> Result[SearchHit?, LoomError] {
-  let hits = match self.search(text) {
-    Ok(value) => value
-    Err(error) => return Err(error)
+  if text.is_blank() {
+    return Err(InvalidQuery)
+  }
+  let normalized = search_normalize(text)
+  if normalized.length() == 0 {
+    return Err(InvalidQuery)
   }
   let position = match cursor {
     Some(value) =>
@@ -860,6 +877,83 @@ pub fn Box::stream_search(
         Err(error) => return Err(error)
       }
     None => -1
+  }
+  // C9：长查询走倒排单种子 + 验证早停——替代「全量 search() 构建排序
+  // 命中集 + 线性找游标」的每页 O(候选验证 + 命中构建 + 命中 log 命中排序)
+  // 成本：
+  // - 候选完备性（P1-a 子串性质）：命中 hit 的归一化文本含 query 全部
+  //   3-gram → 任一 query gram 的位置数组 ⊇ 命中集，contains 验证过滤
+  //   假阳性后即命中集；某 gram 无位置数组 → 必无命中（Ok(None)）；
+  // - 序严格等价：位置数组按 hits 下标升序（sorted_insert_pos），与
+  //   search() 结果（同一下标序遍历验证）同序——本实现边遍历边验证早停
+  //   与「先全验证构建 result 再线性找」同构（同序同谓词同 cursor 判断），
+  //   hits 下标序经 LWW 原地替换可能 position 局部乱序，故不做二分；
+  // - 成本：cursor 之前候选仅整数比较跳过（不验证），验证量 = cursor 后
+  //   候选数 → 分页遍历总验证量 O(总候选)（旧路径每页全候选验证 + 每页
+  //   排序），验证成本域严格 O(N) 达 PLAN 验收；排序消除为最大收益项。
+  if normalized.length() >= 3 {
+    profile_hit("stream.inverted")
+    let inverted = self.inverted_index()
+    // 种子 = 最短 gram 位置数组（与 search() 同选择，平手取先见 gram——
+    // inverted_grams 顺序确定性）
+    let mut seed : Array[Int32]? = None
+    let mut seed_len = -1
+    for gram in inverted_grams(normalized) {
+      match inverted.gram_positions.get(gram) {
+        Some(arr) =>
+          if seed_len < 0 || arr.length() < seed_len {
+            seed = Some(arr)
+            seed_len = arr.length()
+          }
+        None => return Ok(None)
+      }
+    }
+    match seed {
+      Some(arr) => {
+        let hits = self.search_index()
+        if inverted.position_monotonic {
+          // 单调：二分定位第一个 position > cursor 的候选起点（O(log)），
+          // 假阳性为零的查询每页验证 O(1) → 分页遍历总验证 O(M) 达 PLAN
+          // 验收「O(N·页数) → O(N)」
+          let mut low = 0
+          let mut high = arr.length()
+          while low < high {
+            let mid = (low + high) / 2
+            if hits[arr[mid]].position <= position {
+              low = mid + 1
+            } else {
+              high = mid
+            }
+          }
+          for idx in low..<arr.length() {
+            let hit = hits[arr[idx]]
+            if search_normalize(hit.text).contains(normalized) {
+              return Ok(Some(hit))
+            }
+          }
+          return Ok(None)
+        }
+        // 失序兜底：线性全扫（下标序），cursor 前仅整数比较跳过（不验证）
+        profile_hit("stream.linear")
+        for idx in 0..<arr.length() {
+          let hit = hits[arr[idx]]
+          if hit.position <= position {
+            continue
+          }
+          if search_normalize(hit.text).contains(normalized) {
+            return Ok(Some(hit))
+          }
+        }
+        return Ok(None)
+      }
+      None => return Ok(None)
+    }
+  }
+  // 短查询（<3 字符）无 gram 可用 → 全量 fallback（原语义，归一化对称）
+  profile_hit("stream.fallback")
+  let hits = match self.search(text) {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
   for hit in hits {
     if hit.position > position {

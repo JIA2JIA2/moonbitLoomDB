@@ -1597,7 +1597,11 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
   profile_hit("index.patch")
   match event.kind {
     FactSet(subj, pred, obj, _, _, _, _) => {
-      let key = "fact:" + subj + "\u{1f}" + pred
+      // key 须与 build_search_index_inner 的 id_index 键公式一致
+      //（hit.kind + ":" + hit.id = "fact:subj#pred"）——此前误用
+      // "\u{1f}" 分隔与 build 不匹配，LWW 覆写走追加分支产生同 id
+      // 重复 hit（P1-a 遗留，C9 盘点时实证修复）
+      let key = "fact:" + subj + "#" + pred
       let position = self.current_position(event.id)
       let fields : Map[String, String] = Map([])
       fields.set("subject", subj)
@@ -1616,7 +1620,7 @@ fn Box::patch_search_index(self : Box, event : Event) -> Unit {
       self.upsert_search_hit(key, hit)
     }
     FactRetracted(subj, pred) => {
-      let key = "fact:" + subj + "\u{1f}" + pred
+      let key = "fact:" + subj + "#" + pred
       self.remove_search_hit(key)
     }
     DecisionAdded(id, question, choice, rationale, _) => {
@@ -1752,12 +1756,35 @@ fn Box::upsert_search_hit(
         Some(pos) => {
           let old_hit = hits[pos]
           hits[pos] = hit // LWW 覆盖同 id
+          // C9：LWW 原地替换可能破坏 hits 的 position 单调（stream_search
+          // 二分定位前提）——O(1) 失序检查置 false（线性兜底）
+          match self.inverted_index_cache {
+            Some(index) =>
+              if index.position_monotonic &&
+                (pos > 0 && hits[pos - 1].position > hit.position ||
+                pos + 1 < hits.length() &&
+                hit.position > hits[pos + 1].position) {
+                index.position_monotonic = false
+              }
+            None => ()
+          }
           // P1-a 倒排细粒度同步：旧 hit 的 gram/field 移除、新 hit 插入
           self.inverted_replace_hit(old_hit, hit, pos)
         }
         None => {
           self.search_index_id_index.set(index_key, hits.length())
           hits.push(hit)
+          // C9：追加尾部——position 仍须大于前尾（事件 clock 递增前提），
+          // 失序（如 delta merge 交错）置 false
+          match self.inverted_index_cache {
+            Some(index) =>
+              if index.position_monotonic &&
+                hits.length() > 1 &&
+                hits[hits.length() - 2].position > hit.position {
+                index.position_monotonic = false
+              }
+            None => ()
+          }
           self.inverted_insert_hit(hit, hits.length() - 1)
         }
       }

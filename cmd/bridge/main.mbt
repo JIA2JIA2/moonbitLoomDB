@@ -1414,6 +1414,52 @@ fn run(
         )
       Err(error) => Err(error)
     }
+  } else if op == "search" {
+    // C9 探针入口 + Store::search 的 bridge 暴露：全文检索（P1-a 倒排
+    // 候选 + contains 验证，命中集确定性排序）。hit 字段对齐
+    // dump_search_index 的 JSON 契约（不含 fields 可省——流式/对照口径
+    // 只要 id/position/eventId）。
+    let text = field_string(input, "text")
+    match box.search(text) {
+      Ok(hits) => {
+        let hits_json : Array[@json.Json] = []
+        for hit in hits {
+          let hit_obj : Map[String, @json.Json] = Map([])
+          hit_obj.set("kind", jstr(hit.kind))
+          hit_obj.set("id", jstr(hit.id))
+          hit_obj.set("text", jstr(hit.text))
+          hit_obj.set("eventId", jstr(hit.event_id))
+          hit_obj.set("position", jnum(hit.position))
+          hits_json.push(@json.Json::object(hit_obj))
+        }
+        Ok(
+          ok_response(cache_hit, [("hits", @json.Json::array(hits_json))]),
+        )
+      }
+      Err(error) => Err(error)
+    }
+  } else if op == "stream_search" {
+    // C9 量化探针入口：流式检索单步（cursor 缺省 = 从头；hit 的 eventId
+    // 作为下一页 cursor 往返）。
+    let text = field_string(input, "text")
+    let cursor = field_optional(input, "cursor")
+    match box.stream_search(text, cursor?=cursor) {
+      Ok(Some(hit)) =>
+        Ok(
+          ok_response(cache_hit, [
+            (
+              "hit",
+              jobj([
+                ("id", jstr(hit.id)),
+                ("position", jnum(hit.position)),
+                ("eventId", jstr(hit.event_id)),
+              ]),
+            ),
+          ]),
+        )
+      Ok(None) => Ok(ok_response(cache_hit, [("hit", @json.Json::null())]))
+      Err(error) => Err(error)
+    }
   } else if op == "context" {
     let as_of = field_optional(input, "asOf")
     let view = field_optional(input, "view")

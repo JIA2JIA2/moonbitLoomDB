@@ -565,6 +565,7 @@ pub(all) struct InvertedIndex {
   gram_positions : Map[String, Array[Int32]]
   kind_positions : Map[String, Array[Int32]]
   field_positions : Map[String, Array[Int32]]
+  mut position_monotonic : Bool
 }
 
 pub(all) struct IvfIndex {
