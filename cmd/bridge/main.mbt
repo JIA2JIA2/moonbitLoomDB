@@ -1320,6 +1320,12 @@ fn run(
     // 轻量只读 op：调用方只要 stateHash 时避免导出整份 events/snapshot。
     // box.state_hash() 命中缓存后为 O(1)，无需全量序列化。
     Ok(ok_response(cache_hit, [("stateHash", jstr(box.state_hash()))]))
+  } else if op == "equivalence_hash" {
+    // B7 量化探针入口：跨 taskId 语义等价指纹（canonical 缓存命中后主要
+    // 耗时为归一化 replace_all + utf8 编码 + sha256）。
+    Ok(ok_response(cache_hit, [
+      ("equivalenceHash", jstr(box.equivalence_hash())),
+    ]))
   } else if op == "context" {
     let as_of = field_optional(input, "asOf")
     let view = field_optional(input, "view")

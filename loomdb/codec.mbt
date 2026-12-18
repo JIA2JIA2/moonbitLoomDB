@@ -896,6 +896,130 @@ pub fn Box::state_hash(self : Box) -> String {
 }
 
 ///|
+/// B7：equivalence_hash 归一化单遍编码——canonical 的 code unit 流上从左
+/// 到右非重叠匹配 old（escaped taskId），匹配段直接输出 "<task>" 的 ASCII
+/// UTF-8 字节（固定 6 字节），其余逐码点编码，产出字节流直接喂
+/// sha256_bytes。替代「整串 replace_all 构建 normalized 串（O(N) 扫描 +
+/// 大串分配）→ utf8_encode 再两遍迭代」的三次遍历两次分配路径。
+/// 等价性（与 utf8_encode(canonical.replace_all(old, "<task>")) 逐字节
+/// 一致，wbtest 以真实 replace_all 路径为基准锁死）：
+/// - replace_all 为 code unit 序列匹配（探针实证：BMP old 不命中代理对
+///   内部 unit、代理对/孤立代理 old 均按 unit 序列非重叠从左到右替换），
+///   本扫描同语义 → 匹配位置集合一致；
+/// - "<task>" 为 ASCII，UTF-8 固定 6 字节 == utf8_encode("<task>")；
+/// - 非匹配段手动 code unit 配对（高代理+低代理合并为 ≥0x10000 码点，
+///   孤立/低代理原样，与 for ch in 迭代器语义一致——探针实证
+///   [D83C,D83C,DFB0] → [D83C, 0x1F3B0]）+ utf8_write_char ==
+///   utf8_encode 的逐码点编码（孤立代理按常规 3 字节，实证 ED A0 BC）。
+/// 注：不用 get_char——其对孤立代理有 quirk（非零位置返回 None，与迭代
+/// 器语义不一致），手动配对才是对齐基准。
+fn match_units_at(
+  units : ArrayView[UInt16],
+  old_units : Array[UInt16],
+  at : Int32,
+) -> Bool {
+  let len = old_units.length()
+  let mut j = 1
+  while j < len {
+    if units.unsafe_get(at + j) != old_units[j] {
+      return false
+    }
+    j = j + 1
+  }
+  true
+}
+
+///|
+/// 位置 i 的码点（调用方按 code >= 0x10000 推断 unit 宽度：2 或 1）。
+fn decode_unit_at(units : ArrayView[UInt16], n : Int32, i : Int32) -> Int32 {
+  let unit = units.unsafe_get(i).to_int()
+  if unit >= 0xD800 && unit < 0xDC00 && i + 1 < n {
+    let next = units.unsafe_get(i + 1).to_int()
+    if next >= 0xDC00 && next < 0xE000 {
+      return 0x10000 + ((unit - 0xD800) << 10) + (next - 0xDC00)
+    }
+  }
+  unit
+}
+
+///|
+fn equivalence_normalized_utf8(
+  canonical : String,
+  old : String,
+) -> Array[UInt32] {
+  let old_len = old.length()
+  // 防御分支：空 old 无匹配（build_box 的 task_id 非空白校验下不可达）
+  if old_len == 0 {
+    return utf8_encode(canonical)
+  }
+  let old_units : Array[UInt16] = Array::make(old_len, 0)
+  for j in 0..<old_len {
+    old_units[j] = old.get(j).unwrap_or(0)
+  }
+  let units = canonical.code_units()
+  let n = canonical.length()
+  let first = old_units[0]
+  // pass1：匹配扫描 + 精确字节数计数（匹配段 6 字节，非匹配段按码点
+  // utf8_char_len）——匹配起点收集后 pass2 免重复匹配检测。
+  let matches : Array[Int32] = []
+  let mut total = 0
+  let mut i = 0
+  while i < n {
+    let unit = units.unsafe_get(i)
+    if unit.to_int() < 0x80 {
+      // ASCII 快路径（canonical 以 ASCII 为主）：免函数调用，单字节
+      if unit == first && match_units_at(units, old_units, i) {
+        matches.push(i)
+        total = total + 6
+        i = i + old_len
+      } else {
+        total = total + 1
+        i = i + 1
+      }
+    } else if unit == first && match_units_at(units, old_units, i) {
+      matches.push(i)
+      total = total + 6
+      i = i + old_len
+    } else {
+      let code = decode_unit_at(units, n, i)
+      total = total + utf8_char_len(code)
+      i = i + (if code >= 0x10000 { 2 } else { 1 })
+    }
+  }
+  // pass2：按匹配起点分段填充（"<task>" 6 字节 + 逐码点 utf8_write_char）
+  let bytes : Array[UInt32] = Array::make(total, 0U)
+  let mut pos = 0
+  let mut i = 0
+  let mut m = 0
+  let m_count = matches.length()
+  while i < n {
+    let unit = units.unsafe_get(i)
+    if m < m_count && i == matches[m] {
+      // "<task>" = 3C 74 61 73 6B 3E
+      bytes[pos] = 0x3CU
+      bytes[pos + 1] = 0x74U
+      bytes[pos + 2] = 0x61U
+      bytes[pos + 3] = 0x73U
+      bytes[pos + 4] = 0x6BU
+      bytes[pos + 5] = 0x3EU
+      pos = pos + 6
+      i = i + old_len
+      m = m + 1
+    } else if unit.to_int() < 0x80 {
+      // ASCII 快路径：单字节直写，免函数调用
+      bytes[pos] = unit.to_int().reinterpret_as_uint()
+      pos = pos + 1
+      i = i + 1
+    } else {
+      let code = decode_unit_at(units, n, i)
+      pos = utf8_write_char(code, bytes, pos)
+      i = i + (if code >= 0x10000 { 2 } else { 1 })
+    }
+  }
+  bytes
+}
+
+///|
 /// 跨 taskId 语义等价指纹：stateHash 含 taskId（盒子归属是状态的一部分），
 /// fork 出不同 taskId 的盒双向合并后 stateHash 天然不同、不可直接比较。
 /// 本指纹把 canonical 中本盒 taskId 的全部出现（头部、任务字段键、观测
@@ -905,11 +1029,15 @@ pub fn Box::state_hash(self : Box) -> String {
 /// 注意：这是辅助对比工具，非权威指纹；若其他字段恰好包含 taskId 文本
 /// 会被一并归一（对称发生，只可能把不同状态判为等价，不会把相同状态
 /// 判为不同）。stateHash 契约不变。
+/// B7：归一化与 UTF-8 编码单遍完成（equivalence_normalized_utf8），免
+/// normalized 整串分配；哈希值逐字节不变。
 pub fn Box::equivalence_hash(self : Box) -> String {
-  let normalized = self
-    .canonical()
-    .replace_all(old=escape_field(self.task_id), new="<task>")
-  "sha256:" + sha256_hex(normalized)
+  "sha256:" +
+  hex_encode(
+    sha256_bytes(
+      equivalence_normalized_utf8(self.canonical(), escape_field(self.task_id)),
+    ),
+  )
 }
 
 ///|
