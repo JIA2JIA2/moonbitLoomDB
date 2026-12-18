@@ -1326,6 +1326,25 @@ fn run(
     Ok(ok_response(cache_hit, [
       ("equivalenceHash", jstr(box.equivalence_hash())),
     ]))
+  } else if op == "aggregate" {
+    // C8 量化探针入口：分组聚合（kind 走倒排直取，其余字段全量遍历）。
+    let group_by = field_string(input, "groupBy")
+    match box.aggregate(group_by) {
+      Ok(groups) =>
+        Ok(
+          ok_response(cache_hit, [
+            (
+              "groups",
+              jarr(
+                groups.map(fn(g) {
+                  jobj([("key", jstr(g.key)), ("count", jnum(g.count))])
+                }),
+              ),
+            ),
+          ]),
+        )
+      Err(error) => Err(error)
+    }
   } else if op == "context" {
     let as_of = field_optional(input, "asOf")
     let view = field_optional(input, "view")

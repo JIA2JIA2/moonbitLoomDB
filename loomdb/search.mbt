@@ -805,21 +805,33 @@ pub fn Box::aggregate(
   if !allowed {
     return Err(InvalidQuery)
   }
+  // C8：kind 分组走倒排直取——kind_positions[k] 的位置数组与 search_index
+  // 严格同步（upsert 细粒度 patch / remove 惰性重建，box.mbt upsert_search_hit
+  // / remove_search_hit），数组长度即该 kind 命中数，O(kind 数) 替代
+  // O(命中数) 全量遍历（10k 盒 ~5 键 vs 10k hits）。等价性：index_insert_hit
+  // 对每个 hit 的 kind（单值）恰记一次位置——计数与遍历 hits 逐键一致。
+  // 其余字段分组维持全量遍历：field_positions 是 "field|value" 拼接键 Map
+  //（无按字段分组结构），高基数字段（如 10k 唯一 predicate → 30k 键）的
+  // 前缀枚举反比 O(hits) 慢，不做无谓劣化。
   let counts : Map[String, Int32] = Map([])
-  for hit in self.search_index() {
-    let key = if group_by == "kind" {
-      hit.kind
-    } else {
-      match hit.fields.get(group_by) {
+  if group_by == "kind" {
+    profile_hit("aggregate.kind_inverted")
+    let inverted = self.inverted_index()
+    for kv in inverted.kind_positions {
+      counts.set(kv.0, kv.1.length())
+    }
+  } else {
+    for hit in self.search_index() {
+      let key = match hit.fields.get(group_by) {
         Some(value) => value
         None => continue
       }
+      let current = match counts.get(key) {
+        Some(value) => value
+        None => 0
+      }
+      counts.set(key, current + 1)
     }
-    let current = match counts.get(key) {
-      Some(value) => value
-      None => 0
-    }
-    counts.set(key, current + 1)
   }
   let groups : Array[AggregateGroup] = []
   for key in sorted_keys(counts) {
