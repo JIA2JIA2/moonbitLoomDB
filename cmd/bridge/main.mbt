@@ -1352,8 +1352,11 @@ fn run(
       Ok(value) => value
       Err(error) => return Err(error)
     }
-    match @loomdb.merge_to_box_with_report(box, other) {
-      Ok((merged, report)) => {
+    // B2：变异式合并——主盒驻留 cache 且派生状态已 replay，直接原地
+    // merge（后缀形态零拷贝零 rebuild），merged 即 box 本体。
+    match @loomdb.merge_into_box(box, other) {
+      Ok((report)) => {
+        let merged = box
         cache.set(task_id, merged)
         // P0-d v4：merge 增量响应——appendedEvents（新增事件 O(m) encode）
         // 取代全量 events 导出（O(N)），SDK 追加写盘 O(增量)。旧客户端

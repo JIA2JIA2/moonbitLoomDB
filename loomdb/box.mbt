@@ -1774,9 +1774,13 @@ fn Box::remove_search_hit(self : Box, index_key : String) -> Unit {
 }
 
 ///|
-/// 合并专用浅拷贝：只复制原始事件与元信息，不重建派生状态。
-/// 调用方紧接着 merge_events() 会全量 rebuild，提前 rebuild 是冗余开销。
-fn Box::copy_box_for_merge(self : Box) -> Box {
+/// 合并专用拷贝：复制原始事件与元信息。deep=true 时同时复制派生状态
+/// （B2：merge 复用增量路径的前提——apply_events_incremental 契约要求
+/// 「已 rebuild 好的 Box」），使 merge_events 能对纯新增事件走增量 apply
+/// 而免全量 rebuild。派生状态逐字段对照 rebuild 全量路径的 base copy 段，
+/// 碰撞索引由 rebuild_entity_indexes 从状态重建（零遗漏）；5 个缓存与
+/// agent_clocks_cache 不复制（惰性重建，new_box 默认即空）。
+fn Box::copy_box_for_merge(self : Box, deep? : Bool) -> Box {
   let copy = new_box(self.task_id, self.agent_id)
   copy.template = self.template
   copy.slots = self.slots.copy()
@@ -1787,6 +1791,151 @@ fn Box::copy_box_for_merge(self : Box) -> Box {
   }
   copy.now = self.now
   copy.clock = self.clock
+  if deep.unwrap_or(false) {
+    for key in self.facts.keys() {
+      match self.facts.get(key) {
+        Some(value) =>
+          copy.facts.set(key, {
+            object: value.object,
+            event_id: value.event_id,
+            retracted: value.retracted,
+            valid_from: value.valid_from,
+            valid_to: value.valid_to,
+            source: value.source,
+            confidence: value.confidence,
+          })
+        None => ()
+      }
+    }
+    for dep in self.dependencies.keys() {
+      match self.dependencies.get(dep) {
+        Some(value) => copy.dependencies.set(dep, { event_id: value.event_id, })
+        None => ()
+      }
+    }
+    for vid in self.vectors.keys() {
+      match self.vectors.get(vid) {
+        Some(value) => copy.vectors.set(vid, value.copy())
+        None => ()
+      }
+    }
+    for task_id in self.tasks.keys() {
+      match self.tasks.get(task_id) {
+        Some(fields) => copy.tasks.set(task_id, copy_fields(fields))
+        None => ()
+      }
+    }
+    for id in self.decision_ids {
+      match self.decisions.get(id) {
+        Some(value) =>
+          copy.decisions.set(id, {
+            id: value.id,
+            question: value.question,
+            choice: value.choice,
+            rationale: value.rationale,
+            supersedes: value.supersedes,
+            superseded_by: value.superseded_by,
+            depends_on: value.depends_on.copy(),
+          })
+        None => ()
+      }
+      copy.decision_ids.push(id)
+    }
+    for id in self.observation_ids {
+      match self.observations.get(id) {
+        Some(value) =>
+          copy.observations.set(id, {
+            id: value.id,
+            tool: value.tool,
+            status: value.status,
+            summary: value.summary,
+            task_id: value.task_id,
+            output_ref: value.output_ref,
+          })
+        None => ()
+      }
+      copy.observation_ids.push(id)
+    }
+    for id in self.artifact_ids {
+      match self.artifacts.get(id) {
+        Some(value) =>
+          copy.artifacts.set(id, {
+            id: value.id,
+            name: value.name,
+            uri: value.uri,
+            content_hash: value.content_hash,
+          })
+        None => ()
+      }
+      copy.artifact_ids.push(id)
+    }
+    for sk in self.policies.keys() {
+      match self.policies.get(sk) {
+        Some(v) =>
+          copy.policies.set(sk, {
+            scope: v.scope,
+            key: v.key,
+            value: v.value,
+            enabled: v.enabled,
+          })
+        None => ()
+      }
+    }
+    for f in self.merge_strategies.keys() {
+      match self.merge_strategies.get(f) {
+        Some(v) => copy.merge_strategies.set(f, v)
+        None => ()
+      }
+    }
+    for a in self.permissions.keys() {
+      match self.permissions.get(a) {
+        Some(v) => copy.permissions.set(a, v)
+        None => ()
+      }
+    }
+    for k in self.field_visibility.keys() {
+      match self.field_visibility.get(k) {
+        Some(v) => copy.field_visibility.set(k, v)
+        None => ()
+      }
+    }
+    for f in self.sensitive_fields.keys() {
+      match self.sensitive_fields.get(f) {
+        Some(v) => copy.sensitive_fields.set(f, v)
+        None => ()
+      }
+    }
+    match self.integrity_ledger {
+      Some(v) => copy.integrity_ledger = Some(v)
+      None => ()
+    }
+    for id in self.action_ids {
+      match self.actions.get(id) {
+        Some(value) =>
+          copy.actions.set(id, {
+            id: value.id,
+            key: value.key,
+            description: value.description,
+            priority: value.priority,
+            depends_on: value.depends_on.copy(),
+            requires_approval: value.requires_approval,
+            retry_delay: value.retry_delay,
+            retry_max: value.retry_max,
+            attempts: value.attempts,
+            status: value.status,
+            observation_id: value.observation_id,
+            plan_id: value.plan_id,
+          })
+        None => ()
+      }
+      copy.action_ids.push(id)
+    }
+    // 三件套与源盒对齐（派生状态精确 = replay(events) 的产物）；碰撞索引
+    // 从复制后的状态重建（与 rebuild 全量路径同一函数，零字段遗漏）。
+    copy.replayed_clock = self.replayed_clock
+    copy.replayed_count = self.replayed_count
+    copy.rebuild_entity_indexes()
+  }
   copy
 }
 
@@ -3461,6 +3610,46 @@ fn valid_event(event : Event) -> Bool {
 }
 
 ///|
+/// B2 后缀判定（去重口径）：新增事件 = incoming 中 id 不在 existing 的部分。
+/// 新增事件按 compare_event 排序后整体位于既有事件之后（min(new) > last）
+/// ⇒ 增量 apply 顺序与全量 replay 的 sorted 序一致，派生状态逐字节等价
+/// ⇒ 免全量 rebuild。O(N) id 集与 merge_events 的 known 构建同款成本；
+/// 调用方（deep 拷贝决策）与 merge_events 内部以同一 (existing, incoming)
+/// 判定，结果必然一致。无新增（幂等）或既有为空均视为后缀。
+fn merge_suffix_eligible(
+  existing_events : Array[Event],
+  incoming : Array[Event],
+) -> Bool {
+  if incoming.is_empty() {
+    return true
+  }
+  let ids : Map[String, Unit] = Map([])
+  for event in existing_events {
+    ids.set(event.id, ())
+  }
+  let mut mn : Event? = None
+  for event in incoming {
+    if ids.contains(event.id) {
+      continue
+    }
+    match mn {
+      None => mn = Some(event)
+      Some(cur) => if compare_event(event, cur) < 0 {
+        mn = Some(event)
+      }
+    }
+  }
+  match mn {
+    None => true
+    Some(m) =>
+      match existing_events.last() {
+        None => true
+        Some(last) => compare_event(m, last) > 0
+      }
+  }
+}
+
+///|
 fn Box::merge_events(
   self : Box,
   incoming : Array[Event],
@@ -3500,7 +3689,41 @@ fn Box::merge_events(
       self.clock = event.clock
     }
   }
-  self.rebuild()
+  let events_len = self.events.length()
+  // B2：新增事件整体位于既有事件之后（后缀形态，delta 同步 merge 的常态）
+  // ⇒ 既有序 ++ sorted(新增) 即全量 replay 序，逐个增量 apply 与 rebuild
+  // 全量重放逐字节等价 ⇒ 免全量 rebuild。判定在 push 前以同一口径执行
+  // （self.events 未变）。派生状态就绪防御（deep 拷贝产物 replayed_count
+  // == push 前事件数）：调用方漏传 deep 时性能回退而非正确性问题——回退
+  // 现状全量路径。
+  let suffix_ok = merge_suffix_eligible(self.events, incoming) &&
+    self.replayed_count == events_len - added
+  if suffix_ok {
+    // ═══ B2 增量路径 ═══ 派生状态已就绪（= replay(既有事件)），新事件
+    // 按 compare_event 序逐个增量 apply——顺序与全量 replay 一致；尾段
+    // 写回排序结果维持 events 已排序契约。
+    let sorted_new = sorted_events(new_events)
+    for event in sorted_new {
+      self.apply_one_event(event)
+      self.incremental_update_caches(event)
+    }
+    let mut w = events_len - added
+    for event in sorted_new {
+      self.events[w] = event
+      w = w + 1
+    }
+    self.normalize_observation_ids()
+    self.decision_ids.sort_by(compare_storage_key)
+    self.artifact_ids.sort_by(compare_storage_key)
+    self.action_ids.sort_by(compare_storage_key)
+    self.rewrite_references()
+    // 三件套同步：replayed_clock 已由 apply_one_event 推至全局 max
+    // （compare_event clock 首键 ⇒ sorted_new 的 clock 非降）。
+    self.replayed_count = events_len
+    self.append_base_clock = -1
+  } else {
+    self.rebuild()
+  }
   Ok({
     added,
     duplicates,
@@ -3509,6 +3732,34 @@ fn Box::merge_events(
     // P1-c 冲突可观测：merge 后派生 conflict_log（同字段/键相邻翻转统计）
     conflicts: self.conflict_log(),
   })
+}
+
+///|
+/// B2 变异式合并：直接把 b 的事件合并进 a（a 原地变异，不产生副本）。
+/// bridge merge op 的主盒驻留 cache 且已 replay（派生状态就绪）——后缀
+/// 形态（delta 同步 merge 的常态）走 merge_events 增量路径，零拷贝零
+/// rebuild；fork 交错形态回退全量 rebuild（语义刚性）。copy 语义的
+/// merge_boxes / merge_to_box_*（a 不变异契约）不受影响。
+pub fn merge_into_box(a : Box, b : Box) -> Result[MergeReport, LoomError] {
+  if a.template != b.template {
+    return Err(TemplateMismatch)
+  }
+  if !a.can_write(a.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if a.base is Some(_) {
+    return Err(CompactedSource)
+  }
+  if b.base is Some(_) {
+    return Err(CompactedSource)
+  }
+  let events_to_merge = if a.task_id != b.task_id {
+    // 跨 taskId 合并：改写 b 事件里的 task kind 字段归 a
+    b.events.map(fn(e) { rewrite_event_for_task(e, b.task_id, a.task_id) })
+  } else {
+    b.events
+  }
+  a.merge_events(events_to_merge)
 }
 
 ///|
@@ -3525,13 +3776,17 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   if b.base is Some(_) {
     return Err(CompactedSource)
   }
-  let merged = a.copy_box_for_merge()
   let events_to_merge = if a.task_id != b.task_id {
     // 跨 taskId 合并：改写 b 事件里的 task kind 字段归 a
     b.events.map(fn(e) { rewrite_event_for_task(e, b.task_id, a.task_id) })
   } else {
     b.events
   }
+  // B2：后缀判定（与 merge_events 内部同输入同口径）——纯新增形态
+  // （delta 同步 merge 的常态）deep 拷贝派生状态，使 merged 满足增量
+  // apply 前提、免全量 rebuild；fork 交错形态回退现状全量路径。
+  let deep = merge_suffix_eligible(a.events, events_to_merge)
+  let merged = a.copy_box_for_merge(deep=deep)
   merged.merge_events(events_to_merge)
 }
 

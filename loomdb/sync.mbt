@@ -282,7 +282,10 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
   } else {
     b.events
   }
-  let merged = a.copy_box_for_merge()
+  // B2：后缀判定（与 merge_events 内部同输入同口径）——纯新增形态
+  // deep 拷贝派生状态走增量免 rebuild，否则现状全量路径。
+  let deep = merge_suffix_eligible(a.events, events_to_merge)
+  let merged = a.copy_box_for_merge(deep=deep)
   match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)

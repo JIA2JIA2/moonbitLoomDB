@@ -48,6 +48,8 @@ pub fn import_events_jsonl(String, String, agent_id? : String, template? : Strin
 
 pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
+pub fn merge_into_box(Box, Box) -> Result[MergeReport, LoomError]
+
 pub fn merge_three_way(Box, Box, Box) -> Result[Box, LoomError]
 
 pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
