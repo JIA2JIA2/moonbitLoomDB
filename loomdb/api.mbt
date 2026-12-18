@@ -1329,8 +1329,31 @@ pub fn import_box(
   // merge 场景只需 b 的事件与元信息，无需构建派生状态；rebuild=false 跳过归约。
   if rebuild.unwrap_or(true) {
     box.rebuild()
+    // C10：冷启动索引预热——反序列化收尾顺带内存构建全部读路径索引，
+    // 消除首查惰性抖动（10k 盒首查 search 36ms / context 41ms /
+    // timeline 33ms → 缓存命中 ~3ms）。一次性语义调用；rebuild=false
+    // （merge 中转盒）与增量 append 路径不 warm（后者 upsert 细粒度
+    // 维护，且 patch 惰性重建兜底）。ivf_index（C5 向量）保持惰性：
+    // k-means 构建成本与向量数相关且近似检索为 opt-in，默认冷启动
+    // 场景多数无向量。
+    box.warm_derived_indexes()
   }
   Ok(box)
+}
+
+///|
+/// C10 冷启动派生索引预热：依次触发 event_index（事件序 + 位置）、
+/// search_index + id_index（实体命中集）、倒排（gram/kind/field）、
+/// fact_range（P2-11 范围条目）的惰性构建——全部内存内构建（P0-e 的
+/// JSON 通道注入实测负优化：load_search_index 453ms > 惰性重建总和
+/// ~110ms，SDK 侧已移除该通道；op 保留向后兼容）。
+fn Box::warm_derived_indexes(self : Box) -> Unit {
+  profile_stage("index.warm", fn() {
+    ignore(self.build_event_index())
+    ignore(self.search_index())
+    ignore(self.inverted_index())
+    ignore(self.fact_range_index())
+  })
 }
 
 ///|

@@ -535,52 +535,14 @@ class FileStore:
             return None
 
     def index_path(self, task: str) -> Path:
+        """旧 box.index 文件路径（P0-e 遗留）——盒清理时顺带删除残留文件，
+        不再写入（C10：JSON 通道索引持久化已移除，见 open 注释）。"""
         return self.task_dir(task) / "box.index"
 
-    def write_index(self, task: str, payload: dict[str, Any], key: str | None) -> None:
-        """P0-e search_index 持久化：payload 含 clock/count/hits，容器加密落盘。
-
-        仅在 snapshot 同步写入时同批生成（锚 = snapshot clock）；apply 后
-        盘面演进由 load 时的锚校验兜底。"""
-        data = json.dumps(payload, separators=(",", ":"))
-        anchor = self.snapshot_anchor(task)
-        if key:
-            data = self._ensure_crypto().bridge.call(
-                {
-                    "op": "encrypt_text",
-                    "key": key,
-                    "nonce": os.urandom(12).hex(),
-                    "aad": self._aad(task, "index"),
-                    "data": data,
-                    "clock": (anchor[0] if anchor else 0),
-                }
-            )["cipher"]
-        self._write_atomic(self.index_path(task), data)
-
-    def read_index(self, task: str, key: str | None) -> dict[str, Any] | None:
-        """读 box.index（容器解密）；不存在/损坏/锚缺失返回 None。"""
-        path = self.index_path(task)
-        if not path.exists():
-            return None
-        try:
-            data = path.read_text(encoding="utf-8")
-            if data.startswith(f"{ENC_SCHEME} "):
-                if not key:
-                    return None
-                data = self._ensure_crypto().bridge.call(
-                    {
-                        "op": "decrypt_text",
-                        "key": key,
-                        "aad": self._aad(task, "index"),
-                        "data": data,
-                    }
-                )["plain"]
-            payload = json.loads(data)
-            if "clock" not in payload or "count" not in payload or "hits" not in payload:
-                return None
-            return payload
-        except (OSError, json.JSONDecodeError, LoomError, ValueError):
-            return None
+    # C10：P0-e 的 box.index 持久化（write_index/read_index/index_path）已
+    # 移除——JSON 通道索引注入实测负优化（见 open 注释）；内核 import_box
+    # 的 warm_derived_indexes 在冷启动反序列化收尾内存构建全部读路径索引。
+    # 旧盒残留的 box.index 文件不再被读写，无害。
 
     def events_tail_clock(self, task: str) -> int | None:
         """events.jsonl 尾行事件 clock（尾部 8KB seek，O(尾块)）。"""
@@ -924,38 +886,11 @@ class LoomBox:
         # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
         # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
         self._last_snapshot_clock = self.store.snapshot_anchor(self.task)[0] if self.store.snapshot_anchor(self.task) else 0
-        # P0-e：box.index 与 snapshot 时钟一致时注入 search_index（免惰性重建）。
-        # P2 性能修复：注入从 open 挪到首个读查询前（惰性）——open 时立即注入
-        # 会强制 bridge spawn+import_box 全量快照（10k 盒 ~60ms），而指标 1
-        # 的冷启动路径（state_hash）根本不消费倒排；锚校验仍由 bridge 的
-        # load_search_index op 做，锚不符/解析失败惰性重建兜底不变。
-        index_payload = self.store.read_index(self.task, self.store.passphrase)
-        self._pending_index = (
-            index_payload
-            if index_payload and index_payload.get("clock") == self._last_snapshot_clock
-            else None
-        )
-
-    def _ensure_index_loaded(self) -> None:
-        """首个消费倒排的读查询（context/search）前注入 box.index（一次）。"""
-        if self._pending_index is None:
-            return
-        payload = self._pending_index
-        self._pending_index = None
-        try:
-            self.bridge.call(
-                {
-                    "op": "load_search_index",
-                    "taskId": self.task,
-                    "agentId": self.agent,
-                    "data": self._request_data(),
-                    "clock": payload["clock"],
-                    "count": payload["count"],
-                    "hits": payload["hits"],
-                }
-            )
-        except LoomError:
-            pass  # 锚不符/解析失败 → 惰性重建兜底
+        # C10：P0-e 的 JSON 通道索引持久化已移除——实测负优化（load_search_index
+        # JSON 解析 10k hits 453ms > 内核惰性重建总和 ~110ms）。内核 import_box
+        # 反序列化收尾 warm_derived_indexes 顺带内存构建全部读路径索引（首查零
+        # 惰性抖动）；bridge 的 dump_search_index/load_search_index op 保留向后
+        # 兼容但 SDK 不再调用。
 
     @classmethod
     def create(
@@ -1166,30 +1101,9 @@ class LoomBox:
         if result.get("snapshot") is not None:
             self.store.save_snapshot(self.task, result.get("snapshot"))
             self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
-            # P0-e：snapshot 同步窗口内一并固化 search_index（锚=clock/count），
-            # 冷启动经 load_search_index 注入免惰性重建；锚由 bridge 校验。
-            self._persist_search_index()
+            # C10：P0-e 的 JSON 索引固化已移除（实测负优化，见 open 注释）——
+            # 冷启动由内核 import_box 的 warm_derived_indexes 兜底。
         return result
-
-    def _persist_search_index(self) -> None:
-        """dump 当前 search_index 并容器加密写 box.index（P0-e）。"""
-        try:
-            key = self.store.passphrase
-            dump = self.bridge.call(
-                {
-                    "op": "dump_search_index",
-                    "taskId": self.task,
-                    "agentId": self.agent,
-                    "data": self._request_data(),
-                }
-            )
-            self.store.write_index(
-                self.task,
-                {"clock": dump["clock"], "count": dump["count"], "hits": dump["hits"]},
-                key,
-            )
-        except LoomError:
-            pass  # 索引固化失败不影响正确性（惰性重建兜底）
 
     def set(self, field: str, value: str) -> dict[str, Any]:
         return self._apply([{"op": "set_task", "field": field, "value": value}])
@@ -1295,7 +1209,6 @@ class LoomBox:
         as_of: str | None = None,
         sort: str | None = None,
     ) -> dict[str, Any]:
-        self._ensure_index_loaded()
         payload: dict[str, Any] = {
             "op": "context",
             "taskId": self.task,
