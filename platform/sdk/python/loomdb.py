@@ -607,11 +607,11 @@ class FileStore:
         meta: dict[str, Any] = {"task": task, "agent": agent}
         if encrypt:
             meta["encryption"] = self._new_encryption_meta()
-        (directory / "box.json").write_text(
-            json.dumps(meta, indent=2) + "\n",
-            encoding="utf-8",
+        # D6：原子替换统一（create 新文件同目录 tmp + os.replace）
+        self._write_atomic(
+            directory / "box.json", json.dumps(meta, indent=2) + "\n"
         )
-        (directory / "events.jsonl").write_text("", encoding="utf-8")
+        self._write_atomic(directory / "events.jsonl", "")
 
     def metadata(self, task: str) -> dict[str, str]:
         path = self.metadata_path(task)
@@ -663,8 +663,11 @@ class FileStore:
         return self._read_events(task, path.read_text(encoding="utf-8"))
 
     def save_events(self, task: str, events: str) -> None:
-        self.events_path(task).write_text(
-            self._write_events(task, events), encoding="utf-8"
+        # D6：原子替换统一——全量覆盖写（旧 bridge 回退/降级路径）崩溃时
+        # 不产生半截文件（与追加写 O(增量) 路径并存，后者由 A7 混沌测试
+        # 的重开校验兜底）
+        self._write_atomic(
+            self.events_path(task), self._write_events(task, events)
         )
 
     def append_events(self, task: str, events: str) -> None:
@@ -747,7 +750,9 @@ class FileStore:
                     "count": snap_count,
                 }
             )["cipher"]
-        self.snapshot_path(task).write_text(snapshot, encoding="utf-8")
+        # D6：原子替换统一——snapshot 全量覆盖（659KB 级）崩溃时不再产生
+        # 半截快照（旧快照保留可回退）
+        self._write_atomic(self.snapshot_path(task), snapshot)
 
     # ── checkpoint 管理 ──────────────────────────────────────────
 
@@ -838,8 +843,12 @@ class FileStore:
                         "data": checkpoint_events,
                     }
                 )["cipherData"] + "\n"
-        self.checkpoint_path(task).write_text(cp_text, encoding="utf-8")
-        self.checkpoint_events_path(task).write_text(checkpoint_events, encoding="utf-8")
+        # D6：原子替换统一——checkpoint 双文件各自原子（两文件的事务一致性
+        # 属 D2 WAL 范畴；此处保证崩溃不产生半截单文件）
+        self._write_atomic(self.checkpoint_path(task), cp_text)
+        self._write_atomic(
+            self.checkpoint_events_path(task), checkpoint_events
+        )
         return cp
 
     def clear_checkpoint(self, task: str) -> None:
@@ -1387,9 +1396,10 @@ class LoomBox:
             fork_meta["encryption"] = self.store._new_encryption_meta(
                 iterations=int(enc_src.get("iterations", DEFAULT_KDF_ITERATIONS))
             )
-        (fork_dir / "box.json").write_text(
+        # D6：原子替换统一（新目录新文件，同目录 tmp + os.replace）
+        self.store._write_atomic(
+            fork_dir / "box.json",
             json.dumps(fork_meta, indent=2) + "\n",
-            encoding="utf-8",
         )
         self.store.save_events(new_task_id, result["events"])
         self.store.save_snapshot(new_task_id, result.get("snapshot"))
