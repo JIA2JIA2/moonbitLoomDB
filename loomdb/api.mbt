@@ -1437,17 +1437,85 @@ pub fn Box::set_vector(
 }
 
 ///|
+/// C5 IVF 索引缓存：惰性构建（id 升序 entries——Map 迭代序无关化，
+/// k-means 确定性前提）；VectorSet 写时失效 / invalidate 清空后此处重建。
+fn Box::ivf_index(self : Box) -> IvfIndex {
+  match self.ivf_index_cache {
+    Some(index) => index
+    None => {
+      let ids : Array[String] = []
+      for kv in self.vectors {
+        ids.push(kv.0)
+      }
+      ids.sort_by(fn(a, b) { a.compare(b) })
+      let entries : Array[(String, Array[Double])] = []
+      for vid in ids {
+        match self.vectors.get(vid) {
+          Some(vec) => entries.push((vid, vec))
+          None => ()
+        }
+      }
+      let index = build_ivf_index(
+        entries,
+        ivf_cluster_count(entries.length()),
+        8,
+      )
+      self.ivf_index_cache = Some(index)
+      index
+    }
+  }
+}
+
+///|
 /// P2-13：盒内向量检索（self.vectors → VectorEntry → 复用纯函数精确
 /// top-k——确定性 tie-break score 降序+id 序）。向量持久化落地后本方法
 /// 为默认入口；宿主传参形态（search_by_vector）保留纯函数兼容。
+/// C5：nprobe 可选参数启用 IVF 近似检索（opt-in——默认精确路径与既有
+/// 行为完全一致）；nprobe ≥ 簇数时覆盖全部簇退化为精确解。近似模式语义
+/// 边界：维度校验对质心进行（免 O(N) 全量遍历），簇内成员维度不符防御
+/// 性跳过；确定性由 k-means 全路径无随机源保证（同向量同数据 → 同结果）。
 pub fn Box::search_vectors(
   self : Box,
   query : Array[Double],
   limit? : Int32,
+  nprobe? : Int32,
 ) -> Result[Array[VectorHit], LoomError] {
+  if query.length() == 0 {
+    return Err(InvalidVector)
+  }
+  match limit {
+    Some(value) => if value <= 0 { return Err(InvalidVector) }
+    None => ()
+  }
+  match nprobe {
+    Some(value) => if value < 1 { return Err(InvalidVector) }
+    None => ()
+  }
   let vectors : Array[VectorEntry] = []
   for kv in self.vectors {
     vectors.push({ id: kv.0, vector: kv.1, })
   }
-  search_by_vector(query, vectors, limit?)
+  match nprobe {
+    None => search_by_vector(query, vectors, limit?=limit)
+    Some(np) => {
+      if vectors.is_empty() {
+        return Ok([])
+      }
+      // 近似模式维度校验：对质心进行（索引构建自向量集，质心维度 = 集内
+      // 向量维度）；免 O(N) 全量遍历——与「检索耗时与规模解耦」一致
+      let index = self.ivf_index()
+      if index.centroids.length() > 0 &&
+        index.centroids[0].length() != query.length() {
+        return Err(InvalidVector)
+      }
+      let lookup : (String) -> Array[Double]? = fn(vid) {
+        self.vectors.get(vid)
+      }
+      let capacity = match limit {
+        Some(value) => value
+        None => vectors.length()
+      }
+      Ok(ivf_search(index, lookup, query, capacity, np))
+    }
+  }
 }

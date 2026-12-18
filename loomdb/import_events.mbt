@@ -386,6 +386,35 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
       None => return Err(ImportFailed)
     }
     TaskFieldCleared(task_id, field)
+  } else if kind_name == "vector" {
+    // P2-13 对称修复：encode_events_jsonl 输出 "kind":"vector" 行
+    // （codec.mbt VectorSet 段——含 "dim" 字段）但 decode 缺失，导出的
+    // 事件流重导入会在该行报 ImportFailed 且丢失向量归约态。对齐 encode
+    // 格式（vectorId + dim + components），dim 与分量数不符判格式损坏。
+    let vector_id = match text_field(fields, "vectorId") {
+      Some(value) => value
+      None => return Err(ImportFailed)
+    }
+    let components : Array[Double] = []
+    match fields.get("components") {
+      Some(Array(items)) =>
+        for item in items {
+          match item {
+            Number(value, ..) => components.push(value)
+            _ => return Err(ImportFailed)
+          }
+        }
+      _ => return Err(ImportFailed)
+    }
+    match fields.get("dim") {
+      Some(Number(dim, ..)) =>
+        if dim.to_int() != components.length() {
+          return Err(ImportFailed)
+        }
+      Some(Null) | None => ()
+      _ => return Err(ImportFailed)
+    }
+    VectorSet(vector_id, components)
   } else {
     return Err(ImportFailed)
   }

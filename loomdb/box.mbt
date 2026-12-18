@@ -138,6 +138,9 @@ pub struct Box {
   mut fact_range_index_cache : Array[FactRangeEntry]?
   /// P1-c 版本向量增量缓存：author → max clock（None=未初始化）
   mut agent_clocks_cache : Map[String, Int32]?
+  /// C5 IVF 向量索引缓存（近似检索 opt-in）——VectorSet 写时精确失效、
+  /// invalidate 惰性重建（同 inverted_index 缓存模式）
+  mut ivf_index_cache : IvfIndex?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
@@ -247,6 +250,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     inverted_index_cache: None,
     fact_range_index_cache: None,
     agent_clocks_cache: None,
+    ivf_index_cache: None,
     event_index_cache: None,
     cache_version: 0,
     state_hash_cache: None,
@@ -1205,9 +1209,13 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         }
         None => ()
       }
-    VectorSet(vector_id, components) =>
+    VectorSet(vector_id, components) => {
       // P2-13：向量归约维护（id → 浮点分量）——replay/增量 apply 全路径
       self.vectors.set(vector_id, components)
+      // C5：IVF 索引随向量集变化失效（写时精确失效，惰性重建——增量
+      // 维护留给簇内归位优化，第一版正确性优先）
+      self.ivf_index_cache = None
+    }
   }
   // apply 完事件后自动维护 replayed_clock（append / incremental_apply / rebuild replay 全路径受益）
   if event.clock > self.replayed_clock {
@@ -1535,6 +1543,7 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.search_index_id_index = Map([])
   self.inverted_index_cache = None
   self.fact_range_index_cache = None
+  self.ivf_index_cache = None
   self.event_index_cache = None
   self.agent_clocks_cache = None
   self.cache_version = self.cache_version + 1

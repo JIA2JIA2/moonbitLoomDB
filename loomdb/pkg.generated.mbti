@@ -178,6 +178,7 @@ pub struct Box {
   mut inverted_index_cache : InvertedIndex?
   mut fact_range_index_cache : Array[FactRangeEntry]?
   mut agent_clocks_cache : Map[String, Int32]?
+  mut ivf_index_cache : IvfIndex?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
   mut state_hash_cache : String?
@@ -266,7 +267,7 @@ pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::retract_observation(Self, String) -> Result[Event, LoomError]
 pub fn Box::seal_integrity(Self) -> Result[Event, LoomError]
 pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
-pub fn Box::search_vectors(Self, Array[Double], limit? : Int32) -> Result[Array[VectorHit], LoomError]
+pub fn Box::search_vectors(Self, Array[Double], limit? : Int32, nprobe? : Int32) -> Result[Array[VectorHit], LoomError]
 pub fn Box::set_field_visibility(Self, String, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_merge_strategy(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
@@ -564,6 +565,11 @@ pub(all) struct InvertedIndex {
   gram_positions : Map[String, Array[Int32]]
   kind_positions : Map[String, Array[Int32]]
   field_positions : Map[String, Array[Int32]]
+}
+
+pub(all) struct IvfIndex {
+  centroids : Array[Array[Double]]
+  members : Array[Array[String]]
 }
 
 pub(all) enum LoomError {

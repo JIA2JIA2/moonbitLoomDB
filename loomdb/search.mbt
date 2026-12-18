@@ -938,6 +938,93 @@ pub fn Box::recursive_dependencies(
 }
 
 ///|
+///|
+/// C5：VectorHit 排序键（score 降序、id 升序 tie-break——确定性输出契约）
+fn vector_hit_rank(a : VectorHit, b : VectorHit) -> Int32 {
+  if a.score > b.score {
+    -1
+  } else if a.score < b.score {
+    1
+  } else {
+    a.id.compare(b.id)
+  }
+}
+
+///|
+/// C5：VectorHit 优劣序（worse = 排序更靠后）——堆选择的比较基准，与
+/// vector_hit_rank 同一优劣序（保证堆保留集与全量排序截断一致）
+fn vector_hit_worse(a : VectorHit, b : VectorHit) -> Bool {
+  vector_hit_rank(a, b) > 0
+}
+
+///|
+/// C5：k 容量小顶堆（堆顶 = 保留集中最差者）——top-k 选择 O(N log k)
+/// 替代全量排序 O(N log N)。集合等价：经典「优于堆顶则替换」保留的正是
+/// 全量排序的前 k 个（比较基准与排序键同一优劣序）；调用方输出前按排序
+/// 键重排 O(k log k)——与全量排序截断逐元素一致（wbtest 对照锁死）。
+fn vector_hit_heap_offer(
+  heap : Array[VectorHit],
+  capacity : Int32,
+  hit : VectorHit,
+) -> Unit {
+  if heap.length() < capacity {
+    heap.push(hit)
+    let mut i = heap.length() - 1
+    while i > 0 {
+      let parent = (i - 1) / 2
+      if vector_hit_worse(heap[i], heap[parent]) {
+        let tmp = heap[i]
+        heap[i] = heap[parent]
+        heap[parent] = tmp
+        i = parent
+      } else {
+        break
+      }
+    }
+    return
+  }
+  if heap.length() == 0 {
+    return
+  }
+  if !vector_hit_worse(heap[0], hit) {
+    return
+  }
+  heap[0] = hit
+  let n = heap.length()
+  let mut i = 0
+  let mut moving = true
+  while moving {
+    let left = i * 2 + 1
+    let right = i * 2 + 2
+    let mut worst = i
+    if left < n && vector_hit_worse(heap[left], heap[worst]) {
+      worst = left
+    }
+    if right < n && vector_hit_worse(heap[right], heap[worst]) {
+      worst = right
+    }
+    if worst == i {
+      moving = false
+    } else {
+      let tmp = heap[i]
+      heap[i] = heap[worst]
+      heap[worst] = tmp
+      i = worst
+    }
+  }
+}
+
+///|
+/// C5：点积（分量求和顺序固定——确定性）
+fn vector_dot(a : Array[Double], b : Array[Double]) -> Double {
+  let mut score = 0.0
+  for index in 0..<a.length() {
+    score = score + a[index] * b[index]
+  }
+  score
+}
+
+///|
 pub fn search_by_vector(
   query : Array[Double],
   vectors : Array[VectorEntry],
@@ -962,30 +1049,25 @@ pub fn search_by_vector(
   }
   let hits : Array[VectorHit] = []
   for entry in vectors {
-    let mut score = 0.0
-    for index in 0..<query.length() {
-      score = score + query[index] * entry.vector[index]
-    }
-    hits.push({ id: entry.id, score, })
+    hits.push({ id: entry.id, score: vector_dot(query, entry.vector), })
   }
-  hits.sort_by(fn(a, b) {
-    if a.score > b.score {
-      -1
-    } else if a.score < b.score {
-      1
-    } else {
-      a.id.compare(b.id)
+  match maximum {
+    Some(maximum) => {
+      // C5：top-k 堆选择 O(N log k) 替代全量排序 O(N log N)——堆保留集
+      // 与全量排序截断一致（vector_hit_worse 与排序键同一优劣序），输出
+      // 前重排 O(k log k)，逐元素等价（wbtest 对照锁死）
+      let heap : Array[VectorHit] = []
+      for hit in hits {
+        vector_hit_heap_offer(heap, maximum, hit)
+      }
+      heap.sort_by(vector_hit_rank)
+      Ok(heap)
     }
-  })
-  let result : Array[VectorHit] = []
-  for index in 0..<hits.length() {
-    match maximum {
-      Some(maximum) => if index >= maximum { break }
-      None => ()
+    None => {
+      hits.sort_by(vector_hit_rank)
+      Ok(hits)
     }
-    result.push(hits[index])
   }
-  Ok(result)
 }
 
 ///|

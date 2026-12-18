@@ -249,6 +249,40 @@ fn field_int(input : @json.Json, key : String) -> Int32 {
 }
 
 ///|
+/// C5：可选整数字段（缺省语义——区分「未提供」与 0）
+fn field_optional_int(input : @json.Json, key : String) -> Int32? {
+  match input {
+    Object(map) =>
+      match map.get(key) {
+        Some(Number(number, ..)) => Some(number.to_int())
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
+/// C5：浮点数组字段（向量 query 分量）
+fn field_doubles(input : @json.Json, key : String) -> Array[Double] {
+  let result : Array[Double] = []
+  match input {
+    Object(map) =>
+      match map.get(key) {
+        Some(Array(items)) =>
+          for item in items {
+            match item {
+              Number(number, ..) => result.push(number)
+              _ => ()
+            }
+          }
+        _ => ()
+      }
+    _ => ()
+  }
+  result
+}
+
+///|
 fn field_strings(input : @json.Json, key : String) -> Array[String] {
   let result : Array[String] = []
   match input {
@@ -831,6 +865,18 @@ fn apply_ops(
         Ok(_) => ()
         Err(error) => return Err(error)
       }
+    } else if op == "set_vector" {
+      // P2-13 对称补全：apply 批量 items 支持向量写（事件 append；内核
+      // VectorSet 分支随写失效 IVF 索引缓存）。components 走 field_doubles
+      //（JSON 数字数组）。
+      match
+        box.set_vector(
+          field_string(item, "vectorId"),
+          field_doubles(item, "components"),
+        ) {
+        Ok(_) => ()
+        Err(error) => return Err(error)
+      }
     } else {
       return Err(@loomdb.InvalidEvent)
     }
@@ -1338,6 +1384,29 @@ fn run(
               jarr(
                 groups.map(fn(g) {
                   jobj([("key", jstr(g.key)), ("count", jnum(g.count))])
+                }),
+              ),
+            ),
+          ]),
+        )
+      Err(error) => Err(error)
+    }
+  } else if op == "search_vectors" {
+    // C5 量化探针入口：盒内向量检索（nprobe 缺省 = 精确暴力；提供 =
+    // IVF 近似 opt-in）。score 输出走 Double.to_string（P2-13 向量段
+    // 跨端一致先例）。
+    let query = field_doubles(input, "query")
+    let limit = field_optional_int(input, "limit")
+    let nprobe = field_optional_int(input, "nprobe")
+    match box.search_vectors(query, limit?=limit, nprobe?=nprobe) {
+      Ok(hits) =>
+        Ok(
+          ok_response(cache_hit, [
+            (
+              "hits",
+              jarr(
+                hits.map(fn(h) {
+                  jobj([("id", jstr(h.id)), ("score", jstr(h.score.to_string()))])
                 }),
               ),
             ),
