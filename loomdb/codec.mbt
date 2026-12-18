@@ -298,25 +298,57 @@ fn as_uint(value : Int32) -> UInt32 {
 }
 
 ///|
+/// B4：单字符 UTF-8 编码字节数（快路径 ASCII=1）
+fn utf8_char_len(code : Int32) -> Int32 {
+  if code < 0x80 {
+    1
+  } else if code < 0x800 {
+    2
+  } else if code < 0x10000 {
+    3
+  } else {
+    4
+  }
+}
+
+///|
+/// 单字符 UTF-8 编码写入（bytes 预分配，写入位置由调用方推进）
+fn utf8_write_char(code : Int32, bytes : Array[UInt32], pos : Int32) -> Int32 {
+  let mut i = pos
+  if code < 0x80 {
+    bytes[i] = as_uint(code)
+    i = i + 1
+  } else if code < 0x800 {
+    bytes[i] = 0xC0U | as_uint(code >> 6)
+    bytes[i + 1] = 0x80U | as_uint(code & 0x3F)
+    i = i + 2
+  } else if code < 0x10000 {
+    bytes[i] = 0xE0U | as_uint(code >> 12)
+    bytes[i + 1] = 0x80U | as_uint((code >> 6) & 0x3F)
+    bytes[i + 2] = 0x80U | as_uint(code & 0x3F)
+    i = i + 3
+  } else {
+    bytes[i] = 0xF0U | as_uint(code >> 18)
+    bytes[i + 1] = 0x80U | as_uint((code >> 12) & 0x3F)
+    bytes[i + 2] = 0x80U | as_uint((code >> 6) & 0x3F)
+    bytes[i + 3] = 0x80U | as_uint(code & 0x3F)
+    i = i + 4
+  }
+  i
+}
+
+///|
+/// B4：UTF-8 编码一次预分配（原 push 动态扩容改为两遍遍历 + 确切长度
+/// make，消除大数组的多次扩容拷贝；HMAC / PBKDF2 共用路径同受益）。
 fn utf8_encode(text : String) -> Array[UInt32] {
-  let bytes : Array[UInt32] = []
+  let mut total = 0
   for char in text {
-    let code = char.to_int()
-    if code < 0x80 {
-      bytes.push(as_uint(code))
-    } else if code < 0x800 {
-      bytes.push(0xC0U | as_uint(code >> 6))
-      bytes.push(0x80U | as_uint(code & 0x3F))
-    } else if code < 0x10000 {
-      bytes.push(0xE0U | as_uint(code >> 12))
-      bytes.push(0x80U | as_uint((code >> 6) & 0x3F))
-      bytes.push(0x80U | as_uint(code & 0x3F))
-    } else {
-      bytes.push(0xF0U | as_uint(code >> 18))
-      bytes.push(0x80U | as_uint((code >> 12) & 0x3F))
-      bytes.push(0x80U | as_uint((code >> 6) & 0x3F))
-      bytes.push(0x80U | as_uint(code & 0x3F))
-    }
+    total = total + utf8_char_len(char.to_int())
+  }
+  let bytes : Array[UInt32] = Array::make(total, 0U)
+  let mut pos = 0
+  for char in text {
+    pos = utf8_write_char(char.to_int(), bytes, pos)
   }
   bytes
 }
@@ -326,6 +358,22 @@ fn utf8_encode(text : String) -> Array[UInt32] {
 /// 内部做填充，返回 32 字节摘要（每元素一字节）。
 /// 注意：会 mutate 输入数组（追加填充字节），调用方须传临时数组。
 /// sha256_hex / HMAC / PBKDF2 共用本函数。
+///|
+/// B4：SHA-256 轮常数提升为包级常量（原每次调用重建 64 元素数组）
+let sha256_constants : Array[UInt32] = [
+    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
+    0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+    0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
+    0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+    0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
+    0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
+    0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+]
+
 fn sha256_bytes(message : Array[UInt32]) -> Array[UInt32] {
   let original_length = message.length()
   message.push(0x80U)
@@ -345,39 +393,27 @@ fn sha256_bytes(message : Array[UInt32]) -> Array[UInt32] {
     0x6a09e667U, 0xbb67ae85U, 0x3c6ef372U, 0xa54ff53aU, 0x510e527fU, 0x9b05688cU,
     0x1f83d9abU, 0x5be0cd19U,
   ]
-  let constants : Array[UInt32] = [
-    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
-    0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
-    0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
-    0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
-    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
-    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
-    0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
-    0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
-    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
-    0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
-    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
-  ]
+  let constants = sha256_constants
   let schedule : Array[UInt32] = Array::make(64, 0U)
   let mut offset = 0
   while offset < message.length() {
+    // B4：unsafe_get 跳过边界检查——offset 循环不变量（padding 后长度为
+    // 64 的倍数）保证 base+3 < length；调度展开的同理（索引 0..63 恒界内）
     for index in 0..<16 {
       let base = offset + index * 4
-      schedule[index] = (message[base] << 24) |
-        (message[base + 1] << 16) |
-        (message[base + 2] << 8) |
-        message[base + 3]
+      schedule[index] = (message.unsafe_get(base) << 24) |
+        (message.unsafe_get(base + 1) << 16) |
+        (message.unsafe_get(base + 2) << 8) |
+        message.unsafe_get(base + 3)
     }
     for index in 16..<64 {
-      let small0 = rotate_right(schedule[index - 15], 7) ^
-        rotate_right(schedule[index - 15], 18) ^
-        (schedule[index - 15] >> 3)
-      let small1 = rotate_right(schedule[index - 2], 17) ^
-        rotate_right(schedule[index - 2], 19) ^
-        (schedule[index - 2] >> 10)
-      schedule[index] = schedule[index - 16] +
+      let s15 = schedule.unsafe_get(index - 15)
+      let s2 = schedule.unsafe_get(index - 2)
+      let small0 = rotate_right(s15, 7) ^ rotate_right(s15, 18) ^ (s15 >> 3)
+      let small1 = rotate_right(s2, 17) ^ rotate_right(s2, 19) ^ (s2 >> 10)
+      schedule[index] = schedule.unsafe_get(index - 16) +
         small0 +
-        schedule[index - 7] +
+        schedule.unsafe_get(index - 7) +
         small1
     }
     let mut a = state[0]
@@ -393,7 +429,8 @@ fn sha256_bytes(message : Array[UInt32]) -> Array[UInt32] {
         rotate_right(e, 11) ^
         rotate_right(e, 25)
       let choose = (e & f) ^ ((e ^ 0xFFFFFFFFU) & g)
-      let temp1 = h + sigma1 + choose + constants[index] + schedule[index]
+      let temp1 = h + sigma1 + choose + constants.unsafe_get(index) +
+        schedule.unsafe_get(index)
       let sigma0 = rotate_right(a, 2) ^
         rotate_right(a, 13) ^
         rotate_right(a, 22)
