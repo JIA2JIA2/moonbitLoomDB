@@ -1081,6 +1081,7 @@ fn run(
   let is_write = op == "apply" ||
     op == "merge" ||
     op == "fork" ||
+    op == "compact" ||
     op == "restore_checkpoint"
   if op != "ping" {
     if is_write {
@@ -1283,6 +1284,21 @@ fn run(
         )
       }
       _ => return Err(@loomdb.InvalidEvent)
+    }
+  } else if op == "compact" {
+    // B5 量化探针入口：Store::compact 直通（at 可选——全切/at 切点两形态）。
+    let at = field_optional(input, "at")
+    match box.compact(at?) {
+      Ok(report) =>
+        Ok(
+          ok_response(cache_hit, [
+            ("stateHash", jstr(report.state_hash)),
+            ("removed", jnum(report.removed)),
+            ("kept", jnum(report.kept)),
+            ("eventCount", jnum(report.event_count)),
+          ]),
+        )
+      Err(error) => Err(error)
     }
   } else if op == "state_hash" {
     // 轻量只读 op：调用方只要 stateHash 时避免导出整份 events/snapshot。
