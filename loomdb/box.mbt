@@ -151,6 +151,13 @@ pub struct Box {
   mut append_base_clock : Int32
   /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
   mut canonical_cache : String?
+  /// B3 增量 canonical 行级缓存（锚定自愈）。key = 类型前缀 + 状态键
+  /// （f/d/t），value = (锚 event_id, 行串)。行内容由锚唯一确定——状态
+  /// 最后写事件的 event_id（同 id 必同状态：事件重放确定性 + id 唯一）。
+  /// 写路径零埋设：写后锚不匹配 → 行自动重生成；rebuild 重放后锚匹配 →
+  /// 行复用（invalidate 不清此缓存）。锚不匹配只造成缓存 miss 回退，
+  /// 不会产生脏行。
+  canonical_line_cache : Map[String, (String, String)]
   /// 引用索引缓存：dependencies()/dependency_views()/dangling 复用，状态变更时清空。
   mut reference_index_cache : ReferenceIndex?
   /// 碰撞消解辅助索引：origin/display → 存储键集合，避免 apply/查询线性扫描。
@@ -247,6 +254,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     replayed_count: 0,
     append_base_clock: -1,
     canonical_cache: None,
+    canonical_line_cache: Map([]),
     reference_index_cache: None,
     decision_origin_index: Map([]),
     decision_display_index: Map([]),

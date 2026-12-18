@@ -185,6 +185,7 @@ pub struct Box {
   mut replayed_count : Int32
   mut append_base_clock : Int32
   mut canonical_cache : String?
+  canonical_line_cache : Map[String, (String, String)]
   mut reference_index_cache : ReferenceIndex?
   decision_origin_index : Map[String, Array[String]]
   decision_display_index : Map[String, Array[String]]

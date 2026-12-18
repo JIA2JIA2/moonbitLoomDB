@@ -461,9 +461,102 @@ fn[V] sorted_keys(map : Map[String, V]) -> Array[String] {
 }
 
 ///|
+/// B3 增量 canonical：fact 行生成（从 canonical_builder 抽出，拼接内容
+/// 逐字符一致——hash 契约不变）。
+fn fact_canonical_line(key : String, fact : FactState) -> String {
+  "|fact|" +
+  escape_field(key) +
+  "|" +
+  escape_field(fact.object) +
+  "|" +
+  escape_field(fact.event_id) +
+  "|" +
+  (if fact.retracted { "1" } else { "0" }) +
+  "|" +
+  (match fact.valid_from {
+    Some(value) => escape_field(value)
+    None => ""
+  }) +
+  "|" +
+  (match fact.valid_to {
+    Some(value) => escape_field(value)
+    None => ""
+  }) +
+  "|" +
+  (match fact.source {
+    Some(value) => escape_field(value)
+    None => ""
+  }) +
+  "|" +
+  (match fact.confidence {
+    Some(value) => value.to_string()
+    None => ""
+  })
+}
+
+///|
+/// B3 增量 canonical：dependency 行生成。
+fn dependency_canonical_line(
+  dependency : String,
+  state : DependencyState,
+) -> String {
+  "|dependency|" + escape_field(dependency) + "|" + escape_field(state.event_id)
+}
+
+///|
+/// B3 增量 canonical：task field 行生成。
+fn field_canonical_line(
+  task_id_key : String,
+  field : String,
+  value : FieldState,
+) -> String {
+  "|field|" +
+  escape_field(task_id_key) +
+  "|" +
+  escape_field(field) +
+  "|" +
+  escape_field(value.value) +
+  "|" +
+  escape_field(value.event_id)
+}
+
+///|
+/// B3 增量 canonical 行缓存读取：锚（状态最后写事件的 event_id）匹配则
+/// 取缓存行，否则生成并回填。行内容由锚唯一确定（事件重放确定性 + id
+/// 唯一）→ 锚匹配 ⇔ 行新鲜；写路径零埋设（写后锚自然不匹配 → 重生成）。
+fn canonical_line_cached(
+  cache : Map[String, (String, String)],
+  cache_key : String,
+  anchor : String,
+  generate : () -> String,
+) -> String {
+  match cache.get(cache_key) {
+    Some((cached_anchor, line)) =>
+      if cached_anchor == anchor {
+        profile_hit("canonical.line_hit")
+        line
+      } else {
+        profile_hit("canonical.line_miss")
+        let line = generate()
+        cache.set(cache_key, (anchor, line))
+        line
+      }
+    None => {
+      profile_hit("canonical.line_miss")
+      let line = generate()
+      cache.set(cache_key, (anchor, line))
+      line
+    }
+  }
+}
+
+///|
 /// canonical() 的 builder：collect 所有片段 → 一次性 join。
 /// 替代 repeated `output = output +`（O(n²) 累积分配）。
+/// B3：facts/dependencies/tasks 三类（状态大头）走锚定行缓存——行拼接
+/// 只发生在状态变更后首次重建；其余类型数量小保持全量拼接。
 fn canonical_builder(
+  line_cache : Map[String, (String, String)],
   task_id : String,
   facts : Map[String, FactState],
   dependencies : Map[String, DependencyState],
@@ -490,33 +583,8 @@ fn canonical_builder(
     match facts.get(key) {
       Some(fact) =>
         parts.push(
-          "|fact|" +
-          escape_field(key) +
-          "|" +
-          escape_field(fact.object) +
-          "|" +
-          escape_field(fact.event_id) +
-          "|" +
-          (if fact.retracted { "1" } else { "0" }) +
-          "|" +
-          (match fact.valid_from {
-            Some(value) => escape_field(value)
-            None => ""
-          }) +
-          "|" +
-          (match fact.valid_to {
-            Some(value) => escape_field(value)
-            None => ""
-          }) +
-          "|" +
-          (match fact.source {
-            Some(value) => escape_field(value)
-            None => ""
-          }) +
-          "|" +
-          (match fact.confidence {
-            Some(value) => value.to_string()
-            None => ""
+          canonical_line_cached(line_cache, "f" + key, fact.event_id, fn() {
+            fact_canonical_line(key, fact)
           }),
         )
       None => ()
@@ -526,10 +594,12 @@ fn canonical_builder(
     match dependencies.get(dependency) {
       Some(state) =>
         parts.push(
-          "|dependency|" +
-          escape_field(dependency) +
-          "|" +
-          escape_field(state.event_id),
+          canonical_line_cached(
+            line_cache,
+            "d" + dependency,
+            state.event_id,
+            fn() { dependency_canonical_line(dependency, state) },
+          ),
         )
       None => ()
     }
@@ -541,14 +611,12 @@ fn canonical_builder(
           match fields.get(field) {
             Some(value) =>
               parts.push(
-                "|field|" +
-                escape_field(task_id_key) +
-                "|" +
-                escape_field(field) +
-                "|" +
-                escape_field(value.value) +
-                "|" +
-                escape_field(value.event_id),
+                canonical_line_cached(
+                  line_cache,
+                  "t" + task_id_key + "\u{1f}" + field,
+                  value.event_id,
+                  fn() { field_canonical_line(task_id_key, field, value) },
+                ),
               )
             None => ()
           }
@@ -746,6 +814,7 @@ fn Box::canonical(self : Box) -> String {
     None => {
       let built = profile_stage("canonical", fn() {
         canonical_builder(
+          self.canonical_line_cache,
           self.task_id,
           self.facts,
           self.dependencies,
