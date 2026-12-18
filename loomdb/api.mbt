@@ -625,6 +625,9 @@ fn Box::export_base_text(self : Box) -> String {
 /// 返回实际应用的事件数（调用方校验静默跳过）。
 pub fn Box::apply_delta_events(self : Box, delta : Array[Event]) -> Int32 {
   let before = self.events.length()
+  // B1：快照进入批量前的 replayed_clock（= 前缀最大 clock，自洽契约推论），
+  // 供 rebuild 纯追加快速路径判定「尾段全部为已 apply 的新事件」。
+  self.append_base_clock = self.replayed_clock
   for event in delta {
     self.events.push(event)
     // P2 修复：推进分配时钟。rebuild 只维护 replayed_clock，self.clock

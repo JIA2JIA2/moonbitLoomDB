@@ -145,6 +145,10 @@ pub struct Box {
   mut replayed_clock : Int32
   /// 最后一次 rebuild 时 replay 的 events 数量（快速路径检测 events 集合变化）
   mut replayed_count : Int32
+  /// 进入批量增量 apply（apply_delta_events）前的 replayed_clock 快照（= 前缀
+  /// 最大 clock）。-1 = 无 pending 批量；rebuild 纯追加快速路径据此判定
+  /// 「尾段事件全部晚于前缀」——O(增量) 收尾的前提。rebuild 收尾统一重置 -1。
+  mut append_base_clock : Int32
   /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
   mut canonical_cache : String?
   /// 引用索引缓存：dependencies()/dependency_views()/dangling 复用，状态变更时清空。
@@ -241,6 +245,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     state_hash_cache: None,
     replayed_clock: 0,
     replayed_count: 0,
+    append_base_clock: -1,
     canonical_cache: None,
     reference_index_cache: None,
     decision_origin_index: Map([]),
@@ -1246,11 +1251,12 @@ fn Box::rebuild_inner(self : Box) -> Unit {
   // ── 2. 检测：是否存在 back-dated 事件 ────────────────────────
   // 如果 events 里有 clock <= replayed_clock 的事件，说明 events 集合被改过
   // （比如 merge 加了 back-dated、fork rewrite、compact 改了 events）
-  // 这种情况下必须 clear + base copy + 全量 replay
-  let sorted_for_check = sorted_events(self.events)
+  // 这种情况下必须 clear + base copy + 全量 replay。
+  // B1：存在性判断与顺序无关，线性扫描即可——原先在此先做 O(N) 排序再扫
+  // 前缀，纯追加场景白白付出 copy+check 成本；排序延迟到真正需要序的分支内。
   let mut has_backdated : Bool = self.replayed_clock <= 0
   if !has_backdated {
-    for e in sorted_for_check {
+    for e in self.events {
       if e.clock <= self.replayed_clock {
         has_backdated = true
         break
@@ -1258,8 +1264,67 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     }
   }
 
+  // ── 2.5 纯追加快速路径（B1，apply_delta_events 批量场景 O(k log k)）──
+  // 契约与「集合未变快速路径」同一信任基座：进入批量 apply 时
+  // (events, replayed_clock, replayed_count) 自洽（append / 增量 apply /
+  // 上轮 rebuild 维护），期间 events 只被尾部 push（apply_delta_events
+  // 结构保证）。尾部 k 个事件已逐个 apply_one_event——replayed_clock 已
+  // 推至 max（replayed_clock == max_clock 为硬守卫，未 apply 的整体替换
+  // 场景必不成立）——replayed_count 尚未更新。append_base_clock 是进入
+  // 批量前的基线（= 前缀最大 clock，-1 = 无 pending）：尾段全部严格 > 基线
+  // ⇒ compare_event（clock 主键）全序下尾段整体位于前缀之后 ⇒ 前缀无需
+  // 重排，仅排尾段 O(k log k)。同 clock 并发事件（clock == 基线）可能插入
+  // 前缀同 clock 段中间，不满足「前缀不动」前提 → 拒绝快速路径退回全量
+  // 重放（保守正确，与 P1「delta 契约 clock>基线不成立」修正呼应）。
+  let new_count = self.events.length()
+  let mut pure_append : Bool = new_count > self.replayed_count &&
+    self.append_base_clock >= 0 && self.replayed_clock == max_clock
+  if pure_append {
+    let base = self.append_base_clock
+    let start = self.replayed_count
+    let mut i = start
+    while i < new_count {
+      if self.events[i].clock <= base {
+        pure_append = false
+        break
+      }
+      i = i + 1
+    }
+  }
+  if pure_append {
+    // 尾段收集 → 排序 → 原地写回：O(k log k)，前缀零拷贝零移动。
+    // （此处不做 sorted_events 全量调用——它必须 copy 整数组。）
+    profile_hit("rebuild.fast_tail")
+    let start = self.replayed_count
+    let tail : Array[Event] = []
+    let mut i = start
+    while i < new_count {
+      tail.push(self.events[i])
+      i = i + 1
+    }
+    tail.sort_by(compare_event)
+    let mut j : Int32 = 0
+    let mut w = start
+    while w < new_count {
+      self.events[w] = tail[j]
+      j = j + 1
+      w = w + 1
+    }
+    self.normalize_observation_ids()
+    self.decision_ids.sort_by(compare_storage_key)
+    self.artifact_ids.sort_by(compare_storage_key)
+    self.action_ids.sort_by(compare_storage_key)
+    self.rewrite_references()
+    self.replayed_clock = max_clock
+    self.replayed_count = new_count
+    self.append_base_clock = -1
+    return
+  }
+
+  let mut ordered : Array[Event] = []
   if has_backdated {
     // ═══ 全量重建路径 ═══ clear 所有派生状态 + base copy + replay 所有事件
+    profile_hit("rebuild.full")
     self.facts.clear()
     self.tasks.clear()
     self.decisions.clear()
@@ -1424,13 +1489,15 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     }
     // base 已复制到当前状态，先据其重建碰撞索引，再 replay 剩余事件。
     self.rebuild_entity_indexes()
-    let ordered = sorted_for_check
+    // B1：排序延迟到分支内（原先函数头部无条件排序，纯追加快速路径不经过此处）
+    ordered = sorted_events(self.events)
     for event in ordered {
       self.apply_one_event(event)
     }
   } else {
     // ═══ 增量重建路径 ═══ events 全是 clock > replayed_clock 的新增事件
-    let ordered = sorted_for_check
+    profile_hit("rebuild.incremental")
+    ordered = sorted_events(self.events)
     for event in ordered {
       if event.clock > self.replayed_clock {
         self.apply_one_event(event)
@@ -1440,7 +1507,7 @@ fn Box::rebuild_inner(self : Box) -> Unit {
 
   // 将按 compare_event 排好序的事件写回 self.events：后续 export / sorted_events
   // 直接走 O(n) 已排序快速路径，避免对同一批事件再次全量排序。
-  self.events = sorted_for_check
+  self.events = ordered
   self.normalize_observation_ids()
   self.decision_ids.sort_by(compare_storage_key)
   self.artifact_ids.sort_by(compare_storage_key)
@@ -1448,6 +1515,7 @@ fn Box::rebuild_inner(self : Box) -> Unit {
   self.rewrite_references()
   self.replayed_clock = max_clock
   self.replayed_count = current_count
+  self.append_base_clock = -1
   // 不在此预计算 state_hash：rebuild 开头已 invalidate_caches 清空 state_hash_cache，
   // 首次查询时惰性计算并缓存即可。多数读路径（context/why/timeline/health）不读 hash，
   // 预计算会白白构建 canonical 大字符串 + sha256，拖慢冷启动。
