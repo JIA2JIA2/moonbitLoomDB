@@ -1300,6 +1300,22 @@ fn run(
         )
       Err(error) => Err(error)
     }
+  } else if op == "snapshot_at" {
+    // B6 量化探针入口：asOf 快照（不回传大 content，返回摘要字段——
+    // content 在服务端生成、耗时公平计入）。
+    let at = field_string(input, "at")
+    match box.snapshot_at(at) {
+      Ok(snap) =>
+        Ok(
+          ok_response(cache_hit, [
+            ("stateHash", jstr(snap.state_hash)),
+            ("position", jnum(snap.position)),
+            ("eventCount", jnum(snap.event_count)),
+            ("contentLen", jnum(snap.content.length().to_int())),
+          ]),
+        )
+      Err(error) => Err(error)
+    }
   } else if op == "state_hash" {
     // 轻量只读 op：调用方只要 stateHash 时避免导出整份 events/snapshot。
     // box.state_hash() 命中缓存后为 O(1)，无需全量序列化。

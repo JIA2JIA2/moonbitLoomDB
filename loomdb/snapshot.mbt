@@ -60,11 +60,19 @@ pub fn Box::snapshot_at(
           break
         }
       }
-      if !found {
-        return Err(UnknownEvent)
-      }
-      position = dropped + position
+    if !found {
+      return Err(UnknownEvent)
     }
+    position = dropped + position
+  }
+  }
+  // B6：at 对齐当前末位（prefix == 全部事件）时，prefix 状态 == 主盒状态
+  // （events/base/now/template/slots 全同，hash/content 逐字节一致）——快照
+  // 直接从主盒构造，零重放零拷贝。diff 的 to=当前末位、history 的 E{末位}
+  // 为常态命中；历史中点时点的前缀状态提取仍需重放（LWW 覆盖不可逆，
+  // 语义必需），维持 prefix_box 路径。
+  if prefix.length() == ordered.length() {
+    return Ok(snapshot_from_box(self, event_id, position))
   }
   let prefix_box = new_box(self.task_id, self.agent_id)
   prefix_box.template = self.template
