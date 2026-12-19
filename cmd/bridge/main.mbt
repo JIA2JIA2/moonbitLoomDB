@@ -1339,6 +1339,22 @@ fn run(
       }
       _ => return Err(@loomdb.InvalidEvent)
     }
+  } else if op == "seal_integrity" {
+    // D4 校验全链入口：seal（ledger 固化）——verify_integrity 的对照锚。
+    match box.seal_integrity() {
+      Ok(_) => Ok(ok_response(cache_hit, [("sealed", jbool(true))]))
+      Err(error) => Err(error)
+    }
+  } else if op == "verify_integrity" {
+    // D4 校验入口：内核 verify_integrity 直通（大盒 100k 事件校验实测）。
+    let report = box.verify_integrity()
+    Ok(
+      ok_response(cache_hit, [
+        ("ok", jbool(report.ok)),
+        ("checked", jnum(report.checked)),
+        ("tamperedPosition", jnum(report.tampered_position)),
+      ]),
+    )
   } else if op == "compact" {
     // B5 量化探针入口 → D3 冷热分层落盘通道：Store::compact 直通（at 可选
     // ——全切/at 切点两形态）。响应回传 suffix events（热段 JSONL）与完整
