@@ -698,6 +698,58 @@ class FileStore:
     def snapshot_path(self, task: str) -> Path:
         return self.task_dir(task) / "box.snapshot"
 
+    # ── D3 冷热分层：prefix 事件归档 ───────────────────────────
+
+    def archive_path(self, task: str) -> Path:
+        """compact 后 prefix 事件行归档（冷段事件本体，热查询不消费）。"""
+        return self.task_dir(task) / "box.archive.jsonl"
+
+    def append_archive(self, task: str, lines: list[str]) -> None:
+        """归档 prefix 事件行（加密盒 encrypt_lines 一批包装后原子落盘）。"""
+        if not lines:
+            return
+        body = "\n".join(lines) + "\n"
+        enc = self._encryption_meta(task)
+        if enc:
+            key = self._require_key(task, enc)
+            body = (
+                self._ensure_crypto()
+                .bridge.call(
+                    {
+                        "op": "encrypt_lines",
+                        "key": key,
+                        "nonceSeed": os.urandom(8).hex(),
+                        "aad": self._aad(task, "archive"),
+                        "data": body,
+                    }
+                )["cipherData"]
+                + "\n"
+            )
+        existing = ""
+        path = self.archive_path(task)
+        if path.exists():
+            existing = path.read_text(encoding="utf-8")
+        self._write_atomic(path, existing + body)
+
+    def read_archive(self, task: str) -> str:
+        """读归档事件行（加密盒自动解密；不存在返回空串）——冷查询按需。"""
+        path = self.archive_path(task)
+        if not path.exists():
+            return ""
+        raw = path.read_text(encoding="utf-8")
+        enc = self._encryption_meta(task)
+        if not enc:
+            return raw
+        key = self._require_key(task, enc)
+        return self._ensure_crypto().bridge.call(
+            {
+                "op": "decrypt_lines",
+                "key": key,
+                "aad": self._aad(task, "archive"),
+                "data": raw,
+            }
+        )["plainData"]
+
     def has_snapshot(self, task: str) -> bool:
         return self.snapshot_path(task).exists()
 
@@ -1367,6 +1419,56 @@ class LoomBox:
             self.store.save_snapshot(self.task, result.get("snapshot"))
             self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         return result
+
+    def compact(self, at: str | None = None) -> dict[str, Any]:
+        """D3 冷热分层：compact 老事件进 base 归约态，盘面三件套分层落盘。
+
+        落盘顺序（D6 原子替换，各文件独立原子）：
+        1. box.archive.jsonl ← prefix 事件行（冷段归档，加密盒加密；
+           事件本体保留可查——read_archive 按需冷查询）
+        2. events.jsonl      ← suffix 事件行（热段——主日志收缩）
+        3. box.snapshot      ← 完整快照（base 归约态 + suffix event|）
+        snapshot 最后写 = 新状态生效开关；崩溃窗口由旧快照兜底自愈
+        （旧快照含全量 event|，恢复链 stateHash 与 compact 契约一致）。
+        节流锚同步更新（_last_snapshot_clock = 盘面 events 尾 clock）。
+        """
+        lines = [
+            line
+            for line in self.store.events_path(self.task)
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        result = self.bridge.call(
+            {
+                "op": "compact",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self._request_data(),
+                **({"at": at} if at else {}),
+            }
+        )
+        removed = int(result["removed"])
+        # 盘面分层落盘（D6 原子序：archive → events → snapshot）
+        prefix_lines = lines[:removed]
+        suffix_lines = lines[removed:]
+        self.store.append_archive(self.task, prefix_lines)
+        self.store._write_atomic(
+            self.store.events_path(self.task),
+            "\n".join(suffix_lines) + ("\n" if suffix_lines else ""),
+        )
+        self.store.save_snapshot(self.task, result["snapshot"])
+        # 节流锚与读缓存同步（suffix 尾 clock 为新快照锚）
+        self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
+        self._events_cache = None
+        self._events_cache_mtime = 0.0
+        return {
+            "stateHash": result["stateHash"],
+            "removed": removed,
+            "kept": int(result["kept"]),
+            "eventCount": int(result["eventCount"]),
+            "archived": len(prefix_lines),
+        }
 
     def fork(self, new_task_id: str) -> "LoomBox":
         """Fork 当前 box 到一个新 task_id，事件和派生状态自动重写。

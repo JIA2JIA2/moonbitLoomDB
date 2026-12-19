@@ -1340,7 +1340,10 @@ fn run(
       _ => return Err(@loomdb.InvalidEvent)
     }
   } else if op == "compact" {
-    // B5 量化探针入口：Store::compact 直通（at 可选——全切/at 切点两形态）。
+    // B5 量化探针入口 → D3 冷热分层落盘通道：Store::compact 直通（at 可选
+    // ——全切/at 切点两形态）。响应回传 suffix events（热段 JSONL）与完整
+    // 快照（base 归约态 + suffix event|），SDK 据此分层落盘（archive 前缀
+    // 归档 / events.jsonl 热段 / snapshot），恢复链经 _data() 组合语义。
     let at = field_optional(input, "at")
     match box.compact(at?) {
       Ok(report) =>
@@ -1350,6 +1353,8 @@ fn run(
             ("removed", jnum(report.removed)),
             ("kept", jnum(report.kept)),
             ("eventCount", jnum(report.event_count)),
+            ("events", jstr(box.export_events_jsonl())),
+            ("snapshot", jstr(box.export_text())),
           ]),
         )
       Err(error) => Err(error)
