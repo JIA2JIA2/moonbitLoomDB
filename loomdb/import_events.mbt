@@ -57,15 +57,36 @@ fn bool_field(fields : Map[String, @json.Json], key : String) -> Bool? {
 }
 
 ///|
+/// D2 WAL 语义：事件流解码容忍**尾部截断**——断电撕裂只会发生在追加写
+/// 的文件尾：最后一行解析失败（ImportFailed）且原始数据不以换行结尾
+/// （写入中断特征）→ 跳过尾部半行（截断在 JSON 闭合前必解析失败；闭合
+/// 后截断的行完整合法正常解析）；中间行损坏仍硬失败（数据损坏不得静默
+/// 跳过）。语义性错误（InvalidEvent 等）即使位于尾部也不容忍——那是
+/// 数据损坏而非撕裂。
 pub fn decode_events_jsonl(data : String) -> Result[Array[Event], LoomError] {
   let events : Array[Event] = []
-  for line in data.split("\n") {
-    if line.trim().is_empty() {
+  let lines = Array::from_iter(data.split("\n"))
+  let last = lines.length() - 1
+  let ends_with_newline = data.length() > 0 &&
+    data.get(data.length() - 1) == Some(10)
+  for index in 0..<lines.length() {
+    let line = lines[index].trim().to_owned()
+    if line.is_empty() {
       continue
     }
-    let event = match decode_event_jsonl(line.trim()) {
+    let event = match decode_event_jsonl(line) {
       Ok(value) => value
-      Err(error) => return Err(error)
+      Err(error) => {
+        if index == last &&
+          !ends_with_newline &&
+          error.code() == "E_IMPORT_FAILED" &&
+          // 撕裂特征二次确认：JSON 本身不可解析（半行）——完整 JSON 的
+          // 语义校验错误（字段缺失/事件非法等）即使位于尾部也硬失败
+          parse_json_object(line) is None {
+          break // 尾部半行（断电撕裂）——跳过，保留完整前缀
+        }
+        return Err(error)
+      }
     }
     events.push(event)
   }

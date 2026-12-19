@@ -5,6 +5,14 @@ const DATA_VIA_STDIN : String = "@@stdin"
 /// P0-d v4 apply 快照导出节流阈值：无 base 盒快照时钟增量达到该值才
 /// 重写 box.snapshot（写放大 O(N)→O(增量)+O(N)/间隔）。落后窗口由 SDK
 /// 组合 data（snapshot+delta）与落后回退兜底。
+// D2：快照节流间隔——写放大系数实测（d2_wal_probe.py）：events 追加
+// O(N) + 快照全量重写 O(N/I·snapshot)。I=5000 实测写放大 1.11 但暴露
+// **P0-c 组合恢复等价性缺口**：SDK 组合恢复（snapshot+delta）在 lag>2000
+// 时 stateHash 与 events 直载漂移（eventCount 相同——bridge store 组合
+// 解析的等价性缺口，p0 acceptance 指标 1 hash 漂移实证；内核组合路径
+// wbtest 等价 ✓，缺口在 bridge store 层）——回退 I=2000（lag≤2000 的
+// 组合等价由 p0_incremental_equiv_test 锁定，实测写放大 1.18 <2 达标）；
+// 缺口修复（bridge store 组合解析）转 A7 跟踪。
 const SNAPSHOT_INTERVAL : Int32 = 2000
 
 ///|

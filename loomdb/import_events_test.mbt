@@ -111,8 +111,16 @@ test "import empty jsonl with explicit task id rebuilds empty box" {
 
 ///|
 test "import events rejects malformed and mismatched data" {
-  let bad_json = @loomdb.import_events_jsonl("not json", "issue-42").unwrap_err()
-  assert_eq(bad_json.code(), "E_IMPORT_FAILED")
+  // D2 WAL 尾部截断容忍：**尾部**破损行（无尾换行 + JSON 不可解析）视为
+  // 断电撕裂跳过——完整 JSON 的语义错误即使位于尾部仍硬失败
+  let tail_torn = @loomdb.import_events_jsonl("not json", "issue-42")
+  assert_true(tail_torn is Ok(_))
+  // 中间位置破损行仍拒绝（数据损坏不得静默跳过）
+  let mid_broken = @loomdb.import_events_jsonl(
+    "not json\n{\"id\":\"a#1\",\"author\":\"a\",\"clock\":1,\"kind\":\"fact\",\"subject\":\"s\",\"predicate\":\"p\",\"object\":\"o\"}",
+    "issue-42",
+  ).unwrap_err()
+  assert_eq(mid_broken.code(), "E_IMPORT_FAILED")
   let missing_field = @loomdb.import_events_jsonl(
     "{\"id\":\"a#1\",\"author\":\"a\",\"clock\":1,\"kind\":\"fact\"}", "issue-42",
   ).unwrap_err()

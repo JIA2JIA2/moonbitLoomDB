@@ -45,6 +45,12 @@ fn decrypt_lines(
 ) -> Result[String, @loomdb.LoomError] {
   let lines : Array[StringView] = Array::from_iter(data.split("\n"))
   let out : Array[String] = []
+  let last = lines.length() - 1
+  // D2 WAL 语义：加密流容忍**尾部截断**——撕裂密文行的 GCM 校验必败
+  // （CryptoFailed），且截断只发生在追加写文件尾：最后一行解密失败且
+  // 原始数据不以换行结尾 → 跳过尾部半行；中间行解密失败仍硬失败。
+  let ends_with_newline = data.length() > 0 &&
+    data.get(data.length() - 1) == Some(10)
   for index in 0..<lines.length() {
     let body = lines[index].to_owned()
     if body.is_empty() {
@@ -52,7 +58,14 @@ fn decrypt_lines(
     }
     match @loomdb.decrypt_event_line(key, aad, body) {
       Ok(value) => out.push(value)
-      Err(error) => return Err(error)
+      Err(error) => {
+        if index == last &&
+          !ends_with_newline &&
+          error.code() == "E_CRYPTO_FAILED" {
+          break // 尾部半行（断电撕裂的密文）——跳过，保留完整前缀
+        }
+        return Err(error)
+      }
     }
   }
   Ok(out.join("\n"))
