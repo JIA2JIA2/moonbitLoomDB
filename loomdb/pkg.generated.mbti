@@ -1,4 +1,4 @@
-// Generated using `moon info`, DON'T EDIT IT
+// Generated file, DON'T EDIT IT
 package "JIA2JIA2/loomdb/loomdb"
 
 // Values
@@ -185,6 +185,7 @@ pub struct Box {
   mut replayed_clock : Int32
   mut replayed_count : Int32
   mut append_base_clock : Int32
+  mut asof_cursor : (Int32, Box)?
   mut canonical_cache : String?
   canonical_line_cache : Map[String, (String, String)]
   mut reference_index_cache : ReferenceIndex?

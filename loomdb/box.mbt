@@ -152,6 +152,12 @@ pub struct Box {
   /// 最大 clock）。-1 = 无 pending 批量；rebuild 纯追加快速路径据此判定
   /// 「尾段事件全部晚于前缀」——O(增量) 收尾的前提。rebuild 收尾统一重置 -1。
   mut append_base_clock : Int32
+  /// B6 asOf 重放游标：上次 snapshot_at 的 (前缀事件数, 前缀盒)。顺序/递增
+  /// 时点查询 O(增量) 续放、同时点重复查询零重放，倒退时点全量重建。
+  /// 纯缓存（可随时重建）：写路径经 invalidate_caches（rebuild 系）与
+  /// incremental_update_caches（append 系）清空；前缀盒独立于主盒，续放
+  /// 不触碰主盒状态（B6 wbtest 逐字节对照锁死等价性）。
+  mut asof_cursor : Option[(Int32, Box)]
   /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
   mut canonical_cache : String?
   /// B3 增量 canonical 行级缓存（锚定自愈）。key = 类型前缀 + 状态键
@@ -257,6 +263,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     replayed_clock: 0,
     replayed_count: 0,
     append_base_clock: -1,
+    asof_cursor: None,
     canonical_cache: None,
     canonical_line_cache: Map([]),
     reference_index_cache: None,
@@ -1550,6 +1557,9 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   self.state_hash_cache = None
   self.canonical_cache = None
   self.reference_index_cache = None
+  // B6 asOf 游标：事件集合被替换/重排（merge/compact/import/restore/delta）
+  // 后旧游标不再对应新事件序，直接丢弃（下次 snapshot_at 惰性重建）。
+  self.asof_cursor = None
 }
 
 ///|
@@ -1577,6 +1587,9 @@ fn Box::incremental_update_caches(self : Box, event : Event) -> Unit {
   self.state_hash_cache = None
   self.canonical_cache = None
   self.reference_index_cache = None
+  // B6 asOf 游标：append 后事件序右移，旧游标前缀不再匹配（下方
+  // event_index_cache 尚可 O(1) push，游标前缀盒语义不同须整只丢弃）。
+  self.asof_cursor = None
   // event_index_cache: O(1) push 到有序数组（append 事件 Lamport 必然最大）
   match self.event_index_cache {
     Some((ordered, positions, dropped)) => {
