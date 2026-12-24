@@ -158,6 +158,11 @@ pub struct Box {
   /// incremental_update_caches（append 系）清空；前缀盒独立于主盒，续放
   /// 不触碰主盒状态（B6 wbtest 逐字节对照锁死等价性）。
   mut asof_cursor : Option[(Int32, Box)]
+  /// E3 冲突日志增量缓存（ConflictLogState：entries + 两键域 last 追踪）。
+  /// 增量推进在 append 尾 / merge_events 增量路径收尾（merge_strategies
+  /// 终态下 conflict_log_track）；事件集替换/重排（rebuild 系）由
+  /// invalidate_caches 清空 → 惰性全扫重建。
+  mut conflict_log_cache : ConflictLogState?
   /// canonical() 输出缓存（5000 facts → ~400KB 大字符串生成 + join 省掉）
   mut canonical_cache : String?
   /// B3 增量 canonical 行级缓存（锚定自愈）。key = 类型前缀 + 状态键
@@ -264,6 +269,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     replayed_count: 0,
     append_base_clock: -1,
     asof_cursor: None,
+    conflict_log_cache: None,
     canonical_cache: None,
     canonical_line_cache: Map([]),
     reference_index_cache: None,
@@ -1560,6 +1566,9 @@ fn Box::invalidate_caches(self : Box) -> Unit {
   // B6 asOf 游标：事件集合被替换/重排（merge/compact/import/restore/delta）
   // 后旧游标不再对应新事件序，直接丢弃（下次 snapshot_at 惰性重建）。
   self.asof_cursor = None
+  // E3 冲突日志缓存：事件集被替换后增量状态失效 → 下次 conflict_log()
+  // 惰性全扫重建（权威路径）。
+  self.conflict_log_cache = None
 }
 
 ///|
@@ -1578,6 +1587,14 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
   // 快速路径——否则每次 append 后 rebuild 都退化为全量排序。
   self.replayed_count = self.replayed_count + 1
   self.incremental_update_caches(event)
+  // E3：MergeStrategySet 策略回溯生效（全扫以终态 merge_strategies 判定
+  // 全史）——增量缓存的既有判定（策略未设时累积）须整体失效重算。
+  if event.kind is MergeStrategySet(_, _) {
+    self.conflict_log_cache = None
+  }
+  // E3 冲突日志增量推进：单事件 append 时 merge_strategies 已达与全扫
+  // 同源的终态（本事件不引入新策略对自身判定的影响），与全扫逐条等价。
+  self.conflict_log_track(event)
   event
 }
 
@@ -3774,6 +3791,12 @@ fn Box::merge_events(
     self.artifact_ids.sort_by(compare_storage_key)
     self.action_ids.sort_by(compare_storage_key)
     self.rewrite_references()
+    // E3 冲突日志批量增量推进：全部 incoming apply 完成后（merge_strategies
+    // 终态）按合入序 track——与全扫的终态策略判定逐条等价（含「策略设置
+    // 晚于同 field 多值写入」场景，wbtest 锁死）。
+    for event in sorted_new {
+      self.conflict_log_track(event)
+    }
     // 三件套同步：replayed_clock 已由 apply_one_event 推至全局 max
     // （compare_event clock 首键 ⇒ sorted_new 的 clock 非降）。
     self.replayed_count = events_len

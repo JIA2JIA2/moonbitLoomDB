@@ -471,6 +471,17 @@ pub fn Box::export_audit(self : Box) -> String {
     Some(base) => base.events_dropped
     None => 0
   }
+  // E5 合并冲突可观测：冲突统计 + 解决建议透出（JSON 附加字段，旧客户端兼容）
+  let stats = self.conflict_stats()
+  let mut suggestions_json = "["
+  for index in 0..<stats.suggestions.length() {
+    if index > 0 {
+      suggestions_json = suggestions_json + ","
+    }
+    suggestions_json =
+      suggestions_json + "\"" + json_escape(stats.suggestions[index]) + "\""
+  }
+  suggestions_json = suggestions_json + "]"
   "{\"taskId\":\"" +
   json_escape(self.task_id) +
   "\",\"agentId\":\"" +
@@ -489,6 +500,14 @@ pub fn Box::export_audit(self : Box) -> String {
   health.stale_decisions.to_string() +
   ",\"unlinkedObservations\":" +
   health.unlinked_observations.to_string() +
+  "},\"conflictStats\":{\"total\":" +
+  stats.total.to_string() +
+  ",\"fieldConflicts\":" +
+  stats.field_conflicts.to_string() +
+  ",\"factConflicts\":" +
+  stats.fact_conflicts.to_string() +
+  ",\"suggestions\":" +
+  suggestions_json +
   "},\"mergeReport\":{\"stateHash\":\"" +
   json_escape(self.state_hash()) +
   "\",\"eventCount\":" +

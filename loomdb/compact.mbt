@@ -110,6 +110,17 @@ pub fn Box::compact(
   self.base = Some(new_base)
   self.events = suffix
   self.event_index_cache = None
+  // B5 切换路径不走 rebuild → invalidate_caches 不执行，依赖 events 视图
+  // 的缓存须显式失效：
+  //   - asof_cursor（B6）：(count, prefix_box) 是旧序下标语义，dropped 变化
+  //     后 count 与新序错位（同 count 对应不同物理前缀 → 错误快照命中）
+  //   - conflict_log_cache（E3）：全扫语义只覆盖 delta 段——吸收段的冲突
+  //     条目按「未读先 compact」路径的对齐语义丢弃，清缓存惰性重建
+  //   - agent_clocks_cache（E2）：author max clock 值层面等价（吸收不改
+  //     clock 值），但 base 段并入需重建时才生效——惰性重建保证一致
+  self.asof_cursor = None
+  self.conflict_log_cache = None
+  self.agent_clocks_cache = None
 
   if self.state_hash() != before_hash {
     // 切分验证失败：回滚——prefix_box 独立归约保证主盒派生状态全程未被

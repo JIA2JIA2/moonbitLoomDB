@@ -112,32 +112,45 @@ pub fn Box::increment(
 
 ///|
 pub fn Box::version_vector(self : Box) -> Array[VersionEntry] {
-  let clocks : Map[String, Int32] = Map([])
-  for event in self.build_event_index().0 {
-    let current = match clocks.get(event.author) {
-      Some(value) => value
-      None => 0
-    }
-    if event.clock > current {
-      clocks.set(event.author, event.clock)
-    }
-  }
-  match self.base {
-    Some(base) =>
-      if !base.last_event_id.is_blank() {
-        let parts = Array::from_iter(base.last_event_id.split("#"))
-        if parts.length() > 0 {
-          let author = parts[0].to_owned()
-          let current = match clocks.get(author) {
-            Some(value) => value
-            None => 0
-          }
-          if base.clock > current {
-            clocks.set(author, base.clock)
-          }
+  // E2：P1-c agent_clocks_cache 接线——增量同步握手 O(作者数) 而非
+  // O(事件数) 全扫。增量维护在 apply_one_event（author → max clock O(1)，
+  // box.mbt:1232）；缓存缺失时惰性全量构建并并入 base 段——base 只在
+  // compact 时替换（走 rebuild → invalidate_caches 清缓存），缓存生命周期
+  // 内 base 恒定，故 base 段并入构建一次即可。max clock 与事件序无关，
+  // 直接扫 self.events（免 build_event_index 的排序拷贝）。
+  let clocks = match self.agent_clocks_cache {
+    Some(cached) => cached
+    None => {
+      let built : Map[String, Int32] = Map([])
+      for event in self.events {
+        let current = match built.get(event.author) {
+          Some(value) => value
+          None => 0
+        }
+        if event.clock > current {
+          built.set(event.author, event.clock)
         }
       }
-    None => ()
+      match self.base {
+        Some(base) =>
+          if !base.last_event_id.is_blank() {
+            let parts = Array::from_iter(base.last_event_id.split("#"))
+            if parts.length() > 0 {
+              let author = parts[0].to_owned()
+              let current = match built.get(author) {
+                Some(value) => value
+                None => 0
+              }
+              if base.clock > current {
+                built.set(author, base.clock)
+              }
+            }
+          }
+        None => ()
+      }
+      self.agent_clocks_cache = Some(built)
+      built
+    }
   }
   let entries : Array[VersionEntry] = []
   for agent in sorted_keys(clocks) {
@@ -172,7 +185,22 @@ pub fn Box::delta_sync(
 }
 
 ///|
-pub fn Box::conflict_log(self : Box) -> Array[ConflictEntry] {
+/// E3 冲突日志增量维护状态：entries + 两个键域的 last value/event 追踪。
+/// 与全扫（build_conflict_log_state）同一判定语义，增量推进 O(1)/事件。
+struct ConflictLogState {
+  entries : Array[ConflictEntry]
+  field_values : Map[String, String]
+  field_events : Map[String, String]
+  fact_values : Map[String, String]
+  fact_events : Map[String, String]
+}
+
+///|
+/// E3 冲突日志全量构建（缓存 miss 时的权威路径）：按事件序维护两键域的
+/// last value/event 追踪并收集冲突。counter 策略 field 读取**最终态**
+/// merge_strategies——调用方须保证在派生状态就绪（replay/merge 完成）后
+/// 调用；增量维护路径（conflict_log_track）的同款终态判定见各调用点注释。
+fn Box::build_conflict_log_state(self : Box) -> ConflictLogState {
   let conflicts : Array[ConflictEntry] = []
   let field_values : Map[String, String] = Map([])
   let field_events : Map[String, String] = Map([])
@@ -249,7 +277,105 @@ pub fn Box::conflict_log(self : Box) -> Array[ConflictEntry] {
       _ => ()
     }
   }
-  conflicts
+  { entries: conflicts, field_values, field_events, fact_values, fact_events }
+}
+
+///|
+pub fn Box::conflict_log(self : Box) -> Array[ConflictEntry] {
+  // E3：缓存命中 O(1) 返回（增量维护见 conflict_log_track——append 单事件
+  // 与 merge 增量路径在 merge_strategies 终态下推进，与全扫逐条等价）；
+  // miss 时全量构建并填缓存。事件集被替换/重排（merge 全量路径/compact/
+  // import/restore）走 invalidate_caches 清缓存 → 下次惰性全扫。
+  match self.conflict_log_cache {
+    Some(state) => state.entries
+    None => {
+      let state = self.build_conflict_log_state()
+      self.conflict_log_cache = Some(state)
+      state.entries
+    }
+  }
+}
+
+///|
+/// E3 冲突日志增量推进：单事件 O(1) 判定与两键域 last 值更新。判定读
+/// **当前** merge_strategies——调用点约束：仅在 merge_strategies 达到与
+/// 全扫同源的终态后调用（append 单事件尾 / merge_events 增量路径收尾），
+/// 与 build_conflict_log_state 的终态判定逐条等价（wbtest 对照锁死，
+/// 含「策略设置晚于同 field 多值写入」的分歧场景）。缓存缺失时零开销跳过。
+fn Box::conflict_log_track(self : Box, event : Event) -> Unit {
+  let state = match self.conflict_log_cache {
+    Some(value) => value
+    None => return
+  }
+  match event.kind {
+    TaskFieldSet(task_id, field, value) =>
+      if task_id == self.task_id {
+        let counter = match self.merge_strategies.get(field) {
+          Some(strategy) => strategy == "counter"
+          None => false
+        }
+        match state.field_values.get(field) {
+          Some(previous) =>
+            if !counter && previous != value {
+              state.entries.push({
+                kind: "field",
+                key: field,
+                old_value: previous,
+                new_value: value,
+                old_event_id: match state.field_events.get(field) {
+                  Some(id) => id
+                  None => ""
+                },
+                new_event_id: event.id,
+              })
+            }
+          None => ()
+        }
+        state.field_values.set(field, value)
+        state.field_events.set(field, event.id)
+      }
+    FactSet(subject, predicate, object, _, _, _, _) => {
+      let key = subject + "#" + predicate
+      match state.fact_values.get(key) {
+        Some(previous) =>
+          if previous != object {
+            state.entries.push({
+              kind: "fact",
+              key,
+              old_value: previous,
+              new_value: object,
+              old_event_id: match state.fact_events.get(key) {
+                Some(id) => id
+                None => ""
+              },
+              new_event_id: event.id,
+            })
+          }
+        None => ()
+      }
+      state.fact_values.set(key, object)
+      state.fact_events.set(key, event.id)
+    }
+    FactRetracted(subject, predicate) => {
+      let key = subject + "#" + predicate
+      match state.fact_values.get(key) {
+        Some(previous) =>
+          state.entries.push({
+            kind: "fact",
+            key,
+            old_value: previous,
+            new_value: "",
+            old_event_id: match state.fact_events.get(key) {
+              Some(id) => id
+              None => ""
+            },
+            new_event_id: event.id,
+          })
+        None => ()
+      }
+    }
+    _ => ()
+  }
 }
 
 ///|
@@ -262,25 +388,132 @@ fn event_set(events : Array[Event]) -> Map[String, Unit] {
 }
 
 ///|
-pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
+/// E1/E7 共用：三方合并前置校验与合入事件构造。
+///
+/// compact 源支持（E1）：吸收量推断 x = min(dropped, base.events.length)
+/// （compact 前缀吸收：吸收段 = base 事件流前缀，fork 独有事件可能随
+/// 全量 compact 一并吸收）。校验：
+///   - 切点对齐：dropped ≤ base.events.length 时，吸收段末事件 id 必须
+///     等于 base.events[dropped-1].id（同一祖先流的前缀吸收）
+///   - a 侧全吸收+独有（dropped > base.events.length）合法——merged 状态
+///     基座就是 a，独有增量已在 a.base 归约态内
+///   - b 侧全吸收+独有 → Err(CompactedSource)：b 的独有增量只存在于
+///     b.base 归约态（BaseState 无事件列表），无法经事件合并传递给 a
+/// 覆盖检查（∪ 语义）：base.events[i] 落在吸收段之外须双方显式持有；
+/// b 侧合入事件过滤 a 吸收段（id ∈ base.events[0..x_a)）——防 base 覆盖
+/// 事件重复 apply（counter 累加双计）。
+///
+/// 等价性：归约结合性——merged 状态 = 归约(a.base态 ⊕ a.events ⊕ b.events)
+/// = 归约(base.events[0..x_a) ⊕ a.events ⊕ b.events)，与全量合并
+/// 归约(base.events ∪ a.events ∪ b.events) 在「base.events ⊆ a∪b 视图」
+/// fork 前提下事件集一致 → stateHash 逐字节一致（e_sync 测试对照锁死）。
+fn merge_three_way_prepare(
+  base : Box,
+  a : Box,
+  b : Box,
+) -> Result[Array[Event], LoomError] {
   if a.template != b.template || a.template != base.template {
     return Err(TemplateMismatch)
   }
-  if a.base is Some(_) || b.base is Some(_) {
+  // base 参数须为完整共同祖先事件流（自身不得 compact——无再上层切点可校验）
+  if base.base is Some(_) {
     return Err(CompactedSource)
   }
-  let a_set = event_set(a.events)
-  let b_set = event_set(b.events)
-  for event in base.events {
-    if !a_set.contains(event.id) || !b_set.contains(event.id) {
+  let dropped_a = match a.base {
+    Some(base_state) => base_state.events_dropped
+    None => 0
+  }
+  let dropped_b = match b.base {
+    Some(base_state) => base_state.events_dropped
+    None => 0
+  }
+  let base_len = base.events.length()
+  // 吸收段中来自 base.events 的部分（前缀吸收语义）
+  let x_a = if dropped_a <= base_len { dropped_a } else { base_len }
+  let x_b = if dropped_b <= base_len { dropped_b } else { base_len }
+  // a 侧切点对齐：部分吸收时吸收段末事件 id 必须与 base.events 切点一致
+  if dropped_a > 0 && dropped_a <= base_len {
+    let a_last_id = match a.base {
+      Some(base_state) => base_state.last_event_id
+      None => ""
+    }
+    if base.events[dropped_a - 1].id != a_last_id {
       return Err(ImportFailed)
     }
   }
-  // 跨 taskId：rewrite b 的 task kind 事件归 a.task_id
-  let events_to_merge = if a.task_id != b.task_id {
-    b.events.map(fn(e) { rewrite_event_for_task(e, "", a.task_id) })
-  } else {
-    b.events
+  // b 侧切点对齐 + 独有吸收拒绝（独有增量不可经事件合并传递）
+  if dropped_b > 0 {
+    if dropped_b > base_len {
+      return Err(CompactedSource)
+    }
+    let b_last_id = match b.base {
+      Some(base_state) => base_state.last_event_id
+      None => ""
+    }
+    if base.events[dropped_b - 1].id != b_last_id {
+      return Err(ImportFailed)
+    }
+  }
+  let a_set = event_set(a.events)
+  let b_set = event_set(b.events)
+  // 覆盖检查（∪ 语义）：base.events[i] 落在吸收段之外须双方显式持有
+  for index in 0..<base_len {
+    let event_id = base.events[index].id
+    let a_ok = index < x_a || a_set.contains(event_id)
+    let b_ok = index < x_b || b_set.contains(event_id)
+    if !a_ok || !b_ok {
+      return Err(ImportFailed)
+    }
+  }
+  // b 侧合入事件：过滤 a 吸收段；跨 taskId 时 rewrite task kind 归 a
+  let absorbed : Map[String, Unit] = Map([])
+  for index in 0..<x_a {
+    absorbed.set(base.events[index].id, ())
+  }
+  let rewrite = a.task_id != b.task_id
+  let events_to_merge : Array[Event] = []
+  for event in b.events {
+    if absorbed.contains(event.id) {
+      continue
+    }
+    if rewrite {
+      events_to_merge.push(rewrite_event_for_task(event, b.task_id, a.task_id))
+    } else {
+      events_to_merge.push(event)
+    }
+  }
+  Ok(events_to_merge)
+}
+
+///|
+/// E7 合并 dry-run 预览构造：MergeReport → MergePreview（新增冲突 =
+/// 合并后冲突表中 new_event_id 归属本次合入事件的条目）。
+fn merge_preview_from_report(report : MergeReport) -> MergePreview {
+  let new_ids : Array[String] = []
+  let new_set : Map[String, Unit] = Map([])
+  for event in report.new_events {
+    new_ids.push(event.id)
+    new_set.set(event.id, ())
+  }
+  let new_conflicts : Array[ConflictEntry] = []
+  for entry in report.conflicts {
+    if new_set.contains(entry.new_event_id) {
+      new_conflicts.push(entry)
+    }
+  }
+  {
+    new_event_count: report.added,
+    new_event_ids: new_ids,
+    new_conflicts,
+    state_hash_after: report.state_hash,
+  }
+}
+
+///|
+pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
+  let events_to_merge = match merge_three_way_prepare(base, a, b) {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
   // B2：后缀判定（与 merge_events 内部同输入同口径）——纯新增形态
   // deep 拷贝派生状态走增量免 rebuild，否则现状全量路径。
@@ -290,6 +523,28 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)
   }
+}
+
+///|
+/// E7 合并 dry-run：副本上执行与 merge_three_way 完全同一条合并路径
+/// （同 prepare 校验、同 merge_events 实现、同 stateHash 计算），预览将
+/// 合入的事件与新增冲突，不落盘——a/b 不变异，结果与实际合并一致。
+pub fn merge_three_way_dry_run(
+  base : Box,
+  a : Box,
+  b : Box,
+) -> Result[MergePreview, LoomError] {
+  let events_to_merge = match merge_three_way_prepare(base, a, b) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let deep = merge_suffix_eligible(a.events, events_to_merge)
+  let merged = a.copy_box_for_merge(deep=deep)
+  let report = match merged.merge_events(events_to_merge) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  Ok(merge_preview_from_report(report))
 }
 
 ///|
@@ -448,4 +703,143 @@ pub fn Store::conflict_log(
     Some(box) => Ok(box.conflict_log())
     None => Err(TaskNotFound)
   }
+}
+
+///|
+/// E5 合并冲突可观测：冲突统计 + 解决建议（按 key 字典序确定性输出）。
+/// field 冲突（未设显式策略 / lww）建议 merge strategy；fact 冲突建议用
+/// retract 显式失效。经 E3 缓存，重复调用 O(冲突数)。
+pub fn Box::conflict_stats(self : Box) -> ConflictStats {
+  let conflicts = self.conflict_log()
+  let field_count : Map[String, Int32] = Map([])
+  let fact_count : Map[String, Int32] = Map([])
+  let mut fields = 0
+  let mut facts = 0
+  for entry in conflicts {
+    match entry.kind {
+      "field" => {
+        fields = fields + 1
+        let current = match field_count.get(entry.key) {
+          Some(value) => value
+          None => 0
+        }
+        field_count.set(entry.key, current + 1)
+      }
+      _ => {
+        facts = facts + 1
+        let current = match fact_count.get(entry.key) {
+          Some(value) => value
+          None => 0
+        }
+        fact_count.set(entry.key, current + 1)
+      }
+    }
+  }
+  let suggestions : Array[String] = []
+  for key in sorted_keys(field_count) {
+    let strategy = self.merge_strategies.get(key)
+    let unmanaged = match strategy {
+      Some(value) => value == "lww"
+      None => true
+    }
+    if unmanaged {
+      match field_count.get(key) {
+        Some(count) =>
+          suggestions.push(
+            "field '\{key}': \{count} conflicting writes — consider " +
+            "set_merge_strategy(\"\{key}\", \"mvr\"|\"or-set\"|\"counter\")",
+          )
+        None => ()
+      }
+    }
+  }
+  for key in sorted_keys(fact_count) {
+    match fact_count.get(key) {
+      Some(count) =>
+        suggestions.push(
+          "fact '\{key}': \{count} rewrites (last write wins) — " +
+          "prefer retract_fact for explicit invalidation",
+        )
+      None => ()
+    }
+  }
+  {
+    total: conflicts.length(),
+    field_conflicts: fields,
+    fact_conflicts: facts,
+    suggestions,
+  }
+}
+
+///|
+/// E7 二元合并 dry-run：对应 merge_boxes/merge_to_box 的 copy 语义——
+/// 副本上执行同一条合并路径，预览将合入的事件与新增冲突，不落盘。
+/// 二元合并无共同祖先参照，compact 源保持拒绝（与 merge_boxes 同语义）。
+pub fn Box::merge_dry_run(
+  self : Box,
+  source : Box,
+) -> Result[MergePreview, LoomError] {
+  if self.template != source.template {
+    return Err(TemplateMismatch)
+  }
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if self.base is Some(_) || source.base is Some(_) {
+    return Err(CompactedSource)
+  }
+  let events_to_merge = if self.task_id != source.task_id {
+    // 跨 taskId 合并：改写 source 事件里的 task kind 字段归 self
+    source.events.map(fn(e) {
+      rewrite_event_for_task(e, source.task_id, self.task_id)
+    })
+  } else {
+    source.events
+  }
+  let deep = merge_suffix_eligible(self.events, events_to_merge)
+  let merged = self.copy_box_for_merge(deep=deep)
+  let report = match merged.merge_events(events_to_merge) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  Ok(merge_preview_from_report(report))
+}
+
+///|
+pub fn Store::merge_three_way_dry_run(
+  self : Store,
+  base_id : String,
+  a_id : String,
+  b_id : String,
+) -> Result[MergePreview, LoomError] {
+  let base = match self.boxes.get(base_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  let a = match self.boxes.get(a_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  let b = match self.boxes.get(b_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  merge_three_way_dry_run(base, a, b)
+}
+
+///|
+pub fn Store::merge_dry_run(
+  self : Store,
+  task_id : String,
+  source_id : String,
+) -> Result[MergePreview, LoomError] {
+  let target = match self.boxes.get(task_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  let source = match self.boxes.get(source_id) {
+    Some(value) => value
+    None => return Err(TaskNotFound)
+  }
+  target.merge_dry_run(source)
 }

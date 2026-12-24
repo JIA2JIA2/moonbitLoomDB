@@ -478,6 +478,30 @@ pub(all) struct ConflictEntry {
 }
 
 ///|
+/// E5 合并冲突可观测：conflict_log 聚合统计 + 解决建议。建议文案确定性
+/// （按 key 字典序），供 health/audit 透出与调用方决策。
+pub(all) struct ConflictStats {
+  total : Int32
+  field_conflicts : Int32
+  fact_conflicts : Int32
+  suggestions : Array[String]
+}
+
+///|
+/// E7 合并 dry-run 预览：预演将发生的事件合入与冲突，不落盘（副本上执行
+/// 同一条合并代码路径，与实际合并结果一致——E7 测试锁死）。
+pub(all) struct MergePreview {
+  // 实际将合入的事件数（id 去重 + base 段过滤后）
+  new_event_count : Int32
+  // 将合入的事件 id（输入序）
+  new_event_ids : Array[String]
+  // 由本次合入新引发的冲突明细（new_event_id ∈ new_event_ids）
+  new_conflicts : Array[ConflictEntry]
+  // 合并后派生状态的 stateHash（副本上计算，与实际合并逐字节一致）
+  state_hash_after : String
+}
+
+///|
 pub(all) struct CandidateView {
   field : String
   value : String
