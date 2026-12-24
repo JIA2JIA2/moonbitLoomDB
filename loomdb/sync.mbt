@@ -74,10 +74,44 @@ pub fn Box::set_merge_strategy(
   if strategy != "lww" &&
     strategy != "mvr" &&
     strategy != "or-set" &&
-    strategy != "counter" {
+    strategy != "counter" &&
+    strategy != "max" {
     return Err(InvalidMergeStrategy)
   }
   Ok(self.append(MergeStrategySet(field, strategy)))
+}
+
+///|
+/// E6 PN-Counter 减量：与 increment 对称（delta 语义为正数，写入负增量
+/// 事件）。counter 归约 parse_int 累加天然支持负号——双向 merge 序无关
+/// 收敛（e_sync 测试锁死）。
+pub fn Box::decrement(
+  self : Box,
+  counter : String,
+  amount? : Int32,
+) -> Result[Array[Event], LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if counter.is_blank() {
+    return Err(EmptyField)
+  }
+  let delta = amount.unwrap_or(1)
+  if delta <= 0 {
+    return Err(InvalidIncrement)
+  }
+  let events : Array[Event] = []
+  let already = match self.merge_strategies.get(counter) {
+    Some(strategy) => strategy == "counter"
+    None => false
+  }
+  if !already {
+    events.push(self.append(MergeStrategySet(counter, "counter")))
+  }
+  events.push(
+    self.append(TaskFieldSet(self.task_id, counter, (-delta).to_string())),
+  )
+  Ok(events)
 }
 
 ///|
@@ -210,10 +244,7 @@ fn Box::build_conflict_log_state(self : Box) -> ConflictLogState {
     match event.kind {
       TaskFieldSet(task_id, field, value) =>
         if task_id == self.task_id {
-          let counter = match self.merge_strategies.get(field) {
-            Some(strategy) => strategy == "counter"
-            None => false
-          }
+          let counter = is_monotonic_strategy(self.merge_strategies.get(field))
           match field_values.get(field) {
             Some(previous) =>
               if !counter && previous != value {
@@ -310,10 +341,7 @@ fn Box::conflict_log_track(self : Box, event : Event) -> Unit {
   match event.kind {
     TaskFieldSet(task_id, field, value) =>
       if task_id == self.task_id {
-        let counter = match self.merge_strategies.get(field) {
-          Some(strategy) => strategy == "counter"
-          None => false
-        }
+        let counter = is_monotonic_strategy(self.merge_strategies.get(field))
         match state.field_values.get(field) {
           Some(previous) =>
             if !counter && previous != value {
@@ -842,4 +870,167 @@ pub fn Store::merge_dry_run(
     None => return Err(TaskNotFound)
   }
   target.merge_dry_run(source)
+}
+
+// ── E4 同步协议：版本向量 + delta 打包为可传输消息 ──
+
+///|
+/// E4 响应端构造同步消息：相对请求向量的 delta（delta_sync 过滤 clock >
+/// 请求基线）+ 自身最新版本向量 + 事件内容哈希。request_vector 传空数组
+/// = 全量同步（首同步）。与 sync_apply 配对：两端仅交换 delta 即收敛。
+pub fn Box::sync_respond(
+  self : Box,
+  request_vector : Array[VersionEntry],
+) -> SyncMessage {
+  let events = self.delta_sync(request_vector)
+  {
+    task_id: self.task_id,
+    vector: self.version_vector(),
+    events,
+    hash: pack_events(events).hash,
+  }
+}
+
+///|
+/// E4 接收端应用同步消息：task 匹配 + 内容哈希校验 + delta/base 重叠防护
+/// （compact 目标的 base.clock 之下事件 = 向量协议违约，拒绝——防 base 段
+/// 事件重放双计）后 merge_events（id 去重幂等：重复 apply 同消息
+/// added=0、stateHash 不变）。
+pub fn Box::sync_apply(
+  self : Box,
+  msg : SyncMessage,
+) -> Result[MergeReport, LoomError] {
+  if msg.task_id != self.task_id {
+    return Err(TaskMismatch)
+  }
+  if pack_events(msg.events).hash != msg.hash {
+    return Err(ImportFailed)
+  }
+  match self.base {
+    Some(base) =>
+      for event in msg.events {
+        if event.clock <= base.clock {
+          return Err(ImportFailed)
+        }
+      }
+    None => ()
+  }
+  self.merge_events(msg.events)
+}
+
+///|
+/// E4 消息编码（文本行协议，跨进程/跨机器可传输；| 分隔 + 字段百分号
+/// 转义，与 LOOMDB1 快照同风格）：
+///   LOOMSYNC1|<escaped task_id>
+///   vv|<escaped agent>|<clock>
+///   event|<encode_event>
+///   hash|<完整性哈希>
+pub fn SyncMessage::encode(self : SyncMessage) -> String {
+  let lines : Array[String] = []
+  lines.push("LOOMSYNC1|" + escape_field(self.task_id))
+  for entry in self.vector {
+    lines.push(
+      "vv|" + escape_field(entry.agent) + "|" + entry.clock.to_string(),
+    )
+  }
+  for event in self.events {
+    lines.push("event|" + encode_event(event))
+  }
+  lines.push("hash|" + self.hash)
+  lines.join("\n")
+}
+
+///|
+/// E4 消息解码：对称解析 + 事件合法性（id == author#clock、valid_event）
+/// + 内容哈希校验。解析失败/非法事件/篡改一律 ImportFailed（模糊输入
+/// 不 panic，K3 风格）。
+pub fn sync_message_decode(text : String) -> Result[SyncMessage, LoomError] {
+  let lines = Array::from_iter(text.split("\n"))
+  if lines.length() < 2 {
+    return Err(ImportFailed)
+  }
+  let header = split_tokens(lines[0].to_owned())
+  if header.length() != 2 || header[0] != "LOOMSYNC1" {
+    return Err(ImportFailed)
+  }
+  let task_id = unescape_field(header[1])
+  let vector : Array[VersionEntry] = []
+  let events : Array[Event] = []
+  let mut hash = ""
+  for index in 1..<lines.length() {
+    let line = lines[index].trim().to_owned()
+    if line.is_empty() {
+      continue
+    }
+    let tokens = split_tokens(line)
+    if tokens[0] == "vv" {
+      if tokens.length() != 3 {
+        return Err(ImportFailed)
+      }
+      let clock = match parse_int(tokens[2]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      vector.push({ agent: unescape_field(tokens[1]), clock, })
+    } else if tokens[0] == "event" {
+      if tokens.length() < 5 {
+        return Err(ImportFailed)
+      }
+      let clock = match parse_int(tokens[1]) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let author = unescape_field(tokens[2])
+      let id = unescape_field(tokens[3])
+      let kind = match decode_kind(tokens, 4) {
+        Some(value) => value
+        None => return Err(ImportFailed)
+      }
+      let event : Event = { id, author, clock, kind, }
+      if event.id != event.author + "#" + event.clock.to_string() ||
+        !valid_event(event) {
+        return Err(InvalidEvent)
+      }
+      events.push(event)
+    } else if tokens[0] == "hash" {
+      if tokens.length() != 2 {
+        return Err(ImportFailed)
+      }
+      hash = tokens[1]
+    } else {
+      return Err(ImportFailed)
+    }
+  }
+  if hash.is_empty() {
+    return Err(ImportFailed)
+  }
+  let msg : SyncMessage = { task_id, vector, events, hash, }
+  if pack_events(msg.events).hash != msg.hash {
+    return Err(ImportFailed)
+  }
+  Ok(msg)
+}
+
+///|
+pub fn Store::sync_respond(
+  self : Store,
+  task_id : String,
+  request_vector : Array[VersionEntry],
+) -> Result[SyncMessage, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => Ok(box.sync_respond(request_vector))
+    None => Err(TaskNotFound)
+  }
+}
+
+///|
+pub fn Store::sync_apply(
+  self : Store,
+  task_id : String,
+  msg : SyncMessage,
+) -> Result[MergeReport, LoomError] {
+  match self.boxes.get(task_id) {
+    Some(box) => box.sync_apply(msg)
+    None => Err(TaskNotFound)
+  }
 }

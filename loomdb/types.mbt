@@ -502,6 +502,21 @@ pub(all) struct MergePreview {
 }
 
 ///|
+/// E4 同步协议消息：版本向量 + delta 事件 + 内容哈希，跨进程/跨机器可传输
+/// （encode/decode 文本行协议）。收敛语义：接收端 sync_apply 幂等去重，
+/// 仅交换 delta 即收敛（双向收敛/幂等重放由 e_sync 测试锁死）。
+pub(all) struct SyncMessage {
+  // 发送端盒 task_id（接收端必须同 task——同步是同 task 收敛语义）
+  task_id : String
+  // 发送端版本向量（author → max clock，含 base 段）
+  vector : Array[VersionEntry]
+  // 相对请求向量的 delta 事件（delta_sync 过滤：clock > 请求基线）
+  events : Array[Event]
+  // 事件内容完整性哈希（"sha256:..."，encode_event join "\n"）
+  hash : String
+}
+
+///|
 pub(all) struct CandidateView {
   field : String
   value : String

@@ -88,6 +88,8 @@ pub fn sign_event(Event, String) -> String
 
 pub fn snapshot_since_clock_jsonl(String, Int32?) -> String
 
+pub fn sync_message_decode(String) -> Result[SyncMessage, LoomError]
+
 pub fn unpack_box(String, agent_id? : String) -> Result[Box, LoomError]
 
 pub fn unpack_events(EventPack) -> Result[Array[Event], LoomError]
@@ -229,6 +231,7 @@ pub fn Box::context(Self, String, String, as_of? : String, sort? : String, view?
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::dangling_references(Self) -> Array[DanglingReference]
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
+pub fn Box::decrement(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
 pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
 pub fn Box::dependencies(Self) -> Array[String]
 pub fn Box::diff(Self, String, String) -> Result[DiffReport, LoomError]
@@ -289,6 +292,8 @@ pub fn Box::stale_decisions(Self) -> Array[StaleDecision]
 pub fn Box::state_hash(Self) -> String
 pub fn Box::stored_event_count(Self) -> Int32
 pub fn Box::stream_search(Self, String, cursor? : String) -> Result[SearchHit?, LoomError]
+pub fn Box::sync_apply(Self, SyncMessage) -> Result[MergeReport, LoomError]
+pub fn Box::sync_respond(Self, Array[VersionEntry]) -> SyncMessage
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
@@ -823,10 +828,20 @@ pub fn Store::snapshot(Self, String, at? : String) -> Result[BoxSnapshot, LoomEr
 pub fn Store::stale_decisions(Self, String) -> Result[Array[StaleDecision], LoomError]
 pub fn Store::status(Self, String) -> String?
 pub fn Store::stream_search(Self, String, String, cursor? : String) -> Result[SearchHit?, LoomError]
+pub fn Store::sync_apply(Self, String, SyncMessage) -> Result[MergeReport, LoomError]
+pub fn Store::sync_respond(Self, String, Array[VersionEntry]) -> Result[SyncMessage, LoomError]
 pub fn Store::timeline(Self, String) -> Result[Array[TimelineEntry], LoomError]
 pub fn Store::verify_integrity(Self, String) -> Result[IntegrityReport, LoomError]
 pub fn Store::version_vector(Self, String) -> Result[Array[VersionEntry], LoomError]
 pub fn Store::why_decision(Self, String, String) -> Result[DecisionExplanation, LoomError]
+
+pub(all) struct SyncMessage {
+  task_id : String
+  vector : Array[VersionEntry]
+  events : Array[Event]
+  hash : String
+}
+pub fn SyncMessage::encode(Self) -> String
 
 pub(all) struct TimelineEntry {
   position : Int32

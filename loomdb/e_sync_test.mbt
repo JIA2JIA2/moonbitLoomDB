@@ -206,3 +206,156 @@ test "merge_dry_run matches merge_boxes report" {
     Err(error) => assert_eq(error.code(), "E_COMPACTED_SOURCE")
   }
 }
+
+// ── E4 同步协议：版本向量 + delta 消息收敛 ──
+
+///|
+/// E4：双向仅交换 delta 即收敛——peer.apply(src.respond([])) 全量首同步 +
+/// src.apply(peer.respond(src 向量)) 增量回传，两端 stateHash 逐字节一致；
+/// 重复 apply 幂等（added=0、hash 不变）。
+test "sync message bidirectional convergence with idempotent replay" {
+  let src = expect(@loomdb.create_box("e4-sync", agent_id="agent:src"))
+  for i in 1..<=3 {
+    let _ = expect(src.put_fact("s\{i}", "p", "v\{i}"))
+  }
+  let peer = expect(@loomdb.import_box(src.export_text(), "agent:peer"))
+  // 各自演化（先记录 peer 独有事件 id——apply 后 events 索引会变化）
+  let _ = expect(src.put_fact("s4", "p", "src-only"))
+  let _ = expect(peer.put_fact("s5", "p", "peer-only"))
+  let peer_own_id = peer.events()[3].id
+  // 双向交换：peer 全量收 src，src 按 src 向量收 peer 增量
+  let full_msg = src.sync_respond([])
+  let report = expect(peer.sync_apply(full_msg))
+  assert_true(report.added >= 1)
+  let delta_msg = peer.sync_respond(src.version_vector())
+  let report_back = expect(src.sync_apply(delta_msg))
+  // delta 特性：只含 src 缺失的事件（peer 独有的 s5）
+  assert_eq(delta_msg.events.length(), 1)
+  assert_eq(delta_msg.events[0].id, peer_own_id)
+  // 收敛
+  assert_eq(peer.state_hash(), src.state_hash())
+  // 幂等重放：同消息重复 apply
+  let before = src.state_hash()
+  let replay = expect(src.sync_apply(delta_msg))
+  assert_eq(replay.added, 0)
+  assert_eq(src.state_hash(), before)
+}
+
+///|
+/// E4：消息 encode/decode 往返一致；篡改事件内容被完整性哈希拦截；
+/// compact 目标可 apply（向量含 base clock，delta 全部晚于 base 段）。
+test "sync message encode decode roundtrip with tamper detection" {
+  let src = expect(@loomdb.create_box("e4-codec", agent_id="agent:src"))
+  for i in 1..<=3 {
+    let _ = expect(src.put_fact("s\{i}", "p", "v\{i}"))
+  }
+  let peer = expect(@loomdb.import_box(src.export_text(), "agent:peer"))
+  let _ = expect(src.put_fact("s4", "p", "more"))
+  // encode/decode 往返
+  let msg = src.sync_respond([])
+  let decoded = expect(@loomdb.sync_message_decode(msg.encode()))
+  assert_eq(decoded.task_id, msg.task_id)
+  assert_eq(decoded.hash, msg.hash)
+  assert_eq(decoded.events.length(), msg.events.length())
+  assert_eq(decoded.vector.length(), msg.vector.length())
+  // 往返后可应用且收敛
+  let _ = expect(peer.sync_apply(decoded))
+  let _ = expect(src.sync_apply(peer.sync_respond(src.version_vector())))
+  assert_eq(peer.state_hash(), src.state_hash())
+  // 篡改检测：改事件值 → hash 不匹配 → 拒绝
+  let tampered : @loomdb.SyncMessage = {
+    task_id: msg.task_id,
+    vector: msg.vector,
+    events: msg.events,
+    hash: "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  }
+  match peer.sync_apply(tampered) {
+    Ok(_) => abort("expected E_IMPORT_FAILED on tampered sync message")
+    Err(error) => assert_eq(error.code(), "E_IMPORT_FAILED")
+  }
+  // decode 非法输入：未知行类型
+  match @loomdb.sync_message_decode("LOOMSYNC1|e4-codec\njunk|line\n") {
+    Ok(_) => abort("expected E_IMPORT_FAILED on malformed sync message")
+    Err(error) => assert_eq(error.code(), "E_IMPORT_FAILED")
+  }
+}
+
+///|
+/// E4：compact 目标 sync_apply——peer 全量 compact 后向量含 base clock，
+/// src 后续 delta 全部晚于 base 段（协议防护通过）且收敛一致。
+test "sync apply on compacted target converges" {
+  let src = expect(@loomdb.create_box("e4-compact", agent_id="agent:src"))
+  for i in 1..<=3 {
+    let _ = expect(src.put_fact("s\{i}", "p", "v\{i}"))
+  }
+  let peer = expect(@loomdb.import_box(src.export_text(), "agent:peer"))
+  let _ = expect(src.put_fact("s4", "p", "after-compact"))
+  let _ = expect(peer.compact())
+  // peer 向量（含 base 段并入的 base clock）→ src 只回传晚于基线的 delta
+  let delta_msg = src.sync_respond(peer.version_vector())
+  assert_eq(delta_msg.events.length(), 1)
+  let _ = expect(peer.sync_apply(delta_msg))
+  // src 也吸收 peer 的空增量后两侧一致
+  let _ = expect(src.sync_apply(peer.sync_respond(src.version_vector())))
+  assert_eq(peer.state_hash(), src.state_hash())
+}
+
+// ── E6 合并策略扩展：max 单调极值 + counter 减量 ──
+
+///|
+/// E6 max：双向 merge 序无关收敛（5/3 任意顺序 → 5）、幂等重放 hash 不变。
+test "max strategy converges order-independently" {
+  let a = expect(@loomdb.create_box("e6-max", agent_id="agent:a"))
+  let b = expect(@loomdb.create_box("e6-max", agent_id="agent:b"))
+  for pair in [a, b] {
+    let _ = expect(pair.set_merge_strategy("metric", "max"))
+  }
+  let _ = expect(a.set_task("e6-max", "metric", "5"))
+  let _ = expect(b.set_task("e6-max", "metric", "3"))
+  // 双向收敛
+  let ab = expect(@loomdb.merge_to_box(a, b))
+  let ba = expect(@loomdb.merge_to_box(b, a))
+  assert_eq(ab.state_hash(), ba.state_hash())
+  let ctx_a = expect(ab.context("agent:observer", "e6-max"))
+  let ctx_b = expect(ba.context("agent:observer", "e6-max"))
+  assert_eq(ctx_a.fields[0].value, "5")
+  assert_eq(ctx_b.fields[0].value, "5")
+  // 幂等：重复 merge 同源 → hash 不变
+  let again = expect(@loomdb.merge_to_box(ab, b))
+  assert_eq(again.state_hash(), ab.state_hash())
+}
+
+///|
+/// E6 counter 减量（PN-Counter）：increment 3 + decrement 1 → 2，
+/// 双向 merge 序无关收敛。
+test "counter decrement converges like PN-Counter" {
+  let a = expect(@loomdb.create_box("e6-pnc", agent_id="agent:a"))
+  let b = expect(@loomdb.create_box("e6-pnc", agent_id="agent:b"))
+  let _ = expect(a.increment("runs", amount=3))
+  let _ = expect(b.decrement("runs", amount=1))
+  let ab = expect(@loomdb.merge_to_box(a, b))
+  let ba = expect(@loomdb.merge_to_box(b, a))
+  assert_eq(ab.state_hash(), ba.state_hash())
+  let ctx_a = expect(ab.context("agent:observer", "e6-pnc"))
+  let ctx_b = expect(ba.context("agent:observer", "e6-pnc"))
+  assert_eq(ctx_a.fields[0].value, "2")
+  assert_eq(ctx_b.fields[0].value, "2")
+}
+
+///|
+/// E6 monotonic 豁免：max/counter 策略下的同 key 多值写入不构成冲突
+/// （conflict_log 与 conflict_stats 均不含条目）。
+test "monotonic strategies are exempt from conflict log" {
+  let box = expect(@loomdb.create_box("e6-mono", agent_id="agent:a"))
+  let _ = expect(box.set_merge_strategy("metric", "max"))
+  let _ = expect(box.set_task("e6-mono", "metric", "5"))
+  let _ = expect(box.set_task("e6-mono", "metric", "3"))
+  let _ = expect(box.set_task("e6-mono", "metric", "4"))
+  let _ = expect(box.increment("runs", amount=2))
+  let _ = expect(box.increment("runs", amount=5))
+  let stats = box.conflict_stats()
+  assert_eq(stats.total, 0)
+  assert_eq(stats.field_conflicts, 0)
+  let log = box.conflict_log()
+  assert_eq(log.length(), 0)
+}

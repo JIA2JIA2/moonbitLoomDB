@@ -736,6 +736,42 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
 ///|
 
 ///|
+/// E6 counter 增量解析：parse_int 不支持负号（moonc 0.1.20261218 实测
+/// 返回 None）——手动负号前缀解析，支撑 PN-Counter 减量（E6 decrement）。
+/// 非法值（空/非数字）回退 0，与原 unwrap_or(0) 语义一致。
+fn counter_value(text : String) -> Int32 {
+  match parse_int(text) {
+    Some(value) => value
+    None =>
+      // parse_int 不支持负号 → 手动负号前缀解析（PN-Counter 减量）
+      if text.get_char(0) is Some('-') {
+        -(parse_int(text[1:].to_owned()).unwrap_or(0))
+      } else {
+        0
+      }
+  }
+}
+
+///|
+/// E6 max 策略比较：双方均可解析为整数时比数值，否则回退字典序。
+fn numeric_or_lexical_greater(candidate : String, current : String) -> Bool {
+  match (parse_int(candidate), parse_int(current)) {
+    (Some(a), Some(b)) => a > b
+    _ => candidate > current
+  }
+}
+
+///|
+/// E6 单调策略判定：counter（累加）与 max（极值）均为合并序无关收敛的
+/// CRDT 形态——同 key 多值写入不构成冲突（conflict_log 豁免）。
+fn is_monotonic_strategy(strategy : String?) -> Bool {
+  match strategy {
+    Some(value) => value == "counter" || value == "max"
+    None => false
+  }
+}
+
+///|
 fn Box::apply_one_event(self : Box, event : Event) -> Unit {
   match event.kind {
     FactSet(
@@ -789,20 +825,36 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         let inner : Map[String, FieldState] = Map([])
         inner
       })
-      let is_counter = match self.merge_strategies.get(field) {
-        Some(strategy) => strategy == "counter"
+      let strategy = self.merge_strategies.get(field)
+      let is_counter = match strategy {
+        Some(value) => value == "counter"
+        None => false
+      }
+      let is_max = match strategy {
+        Some(value) => value == "max"
         None => false
       }
       if is_counter {
         let previous = match fields.get(field) {
-          Some(state) => parse_int(state.value).unwrap_or(0)
+          Some(state) => counter_value(state.value)
           None => 0
         }
-        let increment = parse_int(value).unwrap_or(0)
+        let increment = counter_value(value)
         fields.set(field, {
           value: (previous + increment).to_string(),
           event_id: event.id,
         })
+      } else if is_max {
+        // E6 max 单调极值寄存器：数值优先比较（任一方不可解析则回退字典序）。
+        // 交换/幂等/结合——合并序无关收敛（e_sync 测试锁死）。不取新值时
+        // 保留旧态与旧 event_id（canonical 基于保留态，确定性不变）。
+        let take_new = match fields.get(field) {
+          Some(state) => numeric_or_lexical_greater(value, state.value)
+          None => true
+        }
+        if take_new {
+          fields.set(field, { value, event_id: event.id, })
+        }
       } else {
         fields.set(field, { value, event_id: event.id, })
       }
