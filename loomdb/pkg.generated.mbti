@@ -718,6 +718,13 @@ pub(all) struct QueryOptions {
   value : String?
   limit : Int32?
   cursor : String?
+  range : Array[RangeClause]?
+}
+
+pub(all) struct RangeClause {
+  field : String
+  op : String
+  value : String
 }
 
 type ReferenceIndex

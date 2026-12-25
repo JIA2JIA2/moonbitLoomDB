@@ -551,6 +551,21 @@ pub(all) struct QueryOptions {
   value : String?
   limit : Int32?
   cursor : String?
+  // C3 范围/比较算子（None = 无范围过滤）。子句间 AND 语义；命中维度
+  // 缺失（如无 confidence 的事实配 confidence 子句）→ 不匹配。
+  range : Array[RangeClause]?
+}
+
+///|
+/// C3 范围/比较子句：op ∈ {>=, <=, >, <, ==}（非法 op 在 query 入口返回
+/// InvalidQuery）。value 比较按「双方可解析为整数 → 整数；否则双方可解析
+/// 为浮点 → 浮点；否则字典序」三级回退（confidence 等 0-1 浮点值域由
+/// 浮点级覆盖）。field 支持内建维度（clock 解析自 event_id；fact hit 的
+/// valid_from/valid_to/confidence 查归约态）与 fields map 任意字段。
+pub(all) struct RangeClause {
+  field : String
+  op : String
+  value : String
 }
 
 ///|

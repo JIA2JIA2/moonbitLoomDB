@@ -32,6 +32,7 @@ test "field query filters facts by predicate" {
     value: Some("buildTool"),
     limit: None,
     cursor: None,
+    range: None,
   }
   let hits = expect(box.query(options))
   assert_eq(hits.length(), 1)
@@ -70,6 +71,7 @@ test "query pagination uses event cursors" {
     value: None,
     limit: Some(2),
     cursor: None,
+    range: None,
   }
   let first = expect(box.query(first_options))
   assert_eq(first.length(), 2)
@@ -80,6 +82,7 @@ test "query pagination uses event cursors" {
     value: None,
     limit: Some(2),
     cursor: Some(cursor),
+    range: None,
   }
   let second = expect(box.query(second_options))
   assert_eq(second.length(), 1)
@@ -122,6 +125,7 @@ test "query across tasks and common dependencies" {
     value: None,
     limit: None,
     cursor: None,
+    range: None,
   }
   let hits = expect(store.query_across(["issue-42", "issue-43"], options))
   assert_eq(hits.length(), 3)
@@ -208,6 +212,7 @@ test "search and query validate options" {
     value: None,
     limit: None,
     cursor: Some("bad"),
+    range: None,
   }
   assert_eq(box.query(bad_cursor).unwrap_err().code(), "E_INVALID_QUERY")
   let zero_limit : @loomdb.QueryOptions = {
@@ -216,6 +221,7 @@ test "search and query validate options" {
     value: None,
     limit: Some(0),
     cursor: None,
+    range: None,
   }
   assert_eq(box.query(zero_limit).unwrap_err().code(), "E_INVALID_QUERY")
 }
@@ -233,6 +239,7 @@ test "store search wrappers cover lookups and missing tasks" {
     value: Some("buildTool"),
     limit: None,
     cursor: None,
+    range: None,
   }
   assert_eq(expect(store.query("issue-42", options)).length(), 1)
   assert_eq(expect(store.aggregate("issue-42", "tool")).length(), 1)

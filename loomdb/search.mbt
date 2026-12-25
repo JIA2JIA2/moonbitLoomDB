@@ -535,10 +535,127 @@ fn Box::build_event_index(
 }
 
 ///|
+/// C3 浮点解析辅助（@string.parse_double 抛错风格转 Option，api.mbt 先例）。
+fn parse_double_opt(text : String) -> Double? {
+  Some(@string.parse_double(text)) catch { _ => None }
+}
+
+///|
+/// C3 三级比较：整数 → 浮点 → 字典序。返回 candidate 相对 reference 的
+/// 序值（-1/0/1）。
+fn range_compare(candidate : String, reference : String) -> Int32 {
+  match (parse_int(candidate), parse_int(reference)) {
+    (Some(a), Some(b)) => a.compare(b)
+    _ =>
+      match (parse_double_opt(candidate), parse_double_opt(reference)) {
+        (Some(a), Some(b)) => a.compare(b)
+        _ => candidate.compare(reference)
+      }
+  }
+}
+
+///|
+/// C3 hit 的可比较维度值：clock 解析自 event_id（author#clock）；fact hit
+/// 的 valid_from/valid_to/confidence 查归约态（hit.id = subject#predicate）；
+/// 其余走 fields map。维度缺失返回 None（有约束端不存在 → 不匹配，
+/// 对齐 fact_range_matches 语义）。
+fn Box::range_value_of(
+  self : Box,
+  hit : SearchHit,
+  field : String,
+) -> String? {
+  match field {
+    // event_clock_of 恒返回 Int32（event_id 的 author#clock 硬约束）
+    "clock" => Some(event_clock_of(hit.event_id).to_string())
+    "valid_from" | "valid_to" | "confidence" =>
+      if hit.kind == "fact" {
+        // facts map 的 storage key = subject + US + predicate（hit.id 是
+        // display 形式 subject#predicate——重建复合键后查归约态）
+        let parts = Array::from_iter(hit.id.split("#"))
+        let state = if parts.length() == 2 {
+          self.facts.get(parts[0].to_owned() + "\u{1f}" + parts[1].to_owned())
+        } else {
+          None
+        }
+        match state {
+          Some(state) =>
+            match field {
+              "valid_from" => state.valid_from
+              "valid_to" => state.valid_to
+              _ =>
+                match state.confidence {
+                  Some(value) => Some(value.to_string())
+                  None => None
+                }
+            }
+          None => None
+        }
+      } else {
+        hit.fields.get(field)
+      }
+    _ => hit.fields.get(field)
+  }
+}
+
+///|
+/// C3 单子句匹配：维度缺失 → false；比较按 range_compare 序值分派。
+fn range_clause_matches(
+  self : Box,
+  hit : SearchHit,
+  clause : RangeClause,
+) -> Bool {
+  match self.range_value_of(hit, clause.field) {
+    Some(value) => {
+      let ordered = range_compare(value, clause.value)
+      match clause.op {
+        ">=" => ordered >= 0
+        "<=" => ordered <= 0
+        ">" => ordered > 0
+        "<" => ordered < 0
+        "==" => ordered == 0
+        _ => false
+      }
+    }
+    None => false
+  }
+}
+
+///|
+/// C3 范围谓词：clauses 全部满足才命中（AND 语义）；空数组恒真。
+/// 纯谓词不改序——三条 query 路径（field 倒排/kind 倒排/线性）的输出
+/// 顺序与无 range 时一致（确定性排序不变验收）。
+fn Box::hit_matches_range(
+  self : Box,
+  hit : SearchHit,
+  range : Array[RangeClause],
+) -> Bool {
+  for clause in range {
+    if !range_clause_matches(self, hit, clause) {
+      return false
+    }
+  }
+  true
+}
+
+///|
 pub fn Box::query(
   self : Box,
   options : QueryOptions,
 ) -> Result[Array[SearchHit], LoomError] {
+  // C3 范围算子校验：非法 op 一律 InvalidQuery（错误输入可判别）。
+  match options.range {
+    Some(clauses) =>
+      for clause in clauses {
+        if clause.op != ">=" &&
+          clause.op != "<=" &&
+          clause.op != ">" &&
+          clause.op != "<" &&
+          clause.op != "==" {
+          return Err(InvalidQuery)
+        }
+      }
+    None => ()
+  }
   let limit = match options.limit {
     Some(value) =>
       if value <= 0 {
@@ -585,6 +702,14 @@ pub fn Box::query(
           Some(kind) => if hit.kind != kind { continue }
           None => ()
         }
+        // C3：range 谓词在倒排命中集上过滤（确定性顺序不变）。
+        match options.range {
+          Some(clauses) =>
+            if !self.hit_matches_range(hit, clauses) {
+              continue
+            }
+          None => ()
+        }
         hits.push(hit)
         taken = taken + 1
         match limit {
@@ -618,6 +743,14 @@ pub fn Box::query(
             let hit = hits_all[pos]
             if hit.position <= cursor {
               continue
+            }
+            // C3：range 谓词在倒排命中集上过滤（确定性顺序不变）。
+            match options.range {
+              Some(clauses) =>
+                if !self.hit_matches_range(hit, clauses) {
+                  continue
+                }
+              None => ()
             }
             hits.push(hit)
             taken = taken + 1
@@ -658,6 +791,14 @@ pub fn Box::query(
       None => true
     }
     if !field_match {
+      continue
+    }
+    // C3：range 谓词过滤（AND 语义，维度缺失不匹配）。
+    let range_match = match options.range {
+      Some(clauses) => self.hit_matches_range(hit, clauses)
+      None => true
+    }
+    if !range_match {
       continue
     }
     hits.push(hit)
@@ -711,6 +852,7 @@ pub fn Box::eval_bool(
         value: None,
         limit: None,
         cursor: None,
+        range: None,
       })
     FieldEq(field, value) =>
       self.query({
@@ -719,6 +861,7 @@ pub fn Box::eval_bool(
         value: Some(value),
         limit: None,
         cursor: None,
+        range: None,
       })
     And(children) => {
       let evaluated : Array[Array[SearchHit]] = []
@@ -1282,6 +1425,8 @@ pub fn Store::query_across(
       value: options.value,
       limit: per_task_limit,
       cursor: task_cursor,
+      // C3：query_across 透传范围算子（各盒独立应用，合并序不变）。
+      range: options.range,
     }
     let found = match box.query(filters) {
       Ok(value) => value

@@ -391,6 +391,48 @@ pub fn BoxCache::new() -> BoxCache {
 }
 
 ///|
+///|
+/// C3 range 子句 JSON 解析：[{field, op, value}]，缺省/空数组 → None。
+/// op 合法性由内核 query 入口校验（非法 → InvalidQuery）。
+fn parse_range_clauses(input : @json.Json) -> Array[@loomdb.RangeClause]? {
+  match input {
+    Object(map) =>
+      match map.get("range") {
+        Some(Array(items)) => {
+          let clauses : Array[@loomdb.RangeClause] = []
+          for item in items {
+            match item {
+              Object(fields) => {
+                let field = match fields.get("field") {
+                  Some(String(text)) => text
+                  _ => ""
+                }
+                let op = match fields.get("op") {
+                  Some(String(text)) => text
+                  _ => ""
+                }
+                let value = match fields.get("value") {
+                  Some(String(text)) => text
+                  _ => ""
+                }
+                clauses.push({ field, op, value, })
+              }
+              _ => ()
+            }
+          }
+          if clauses.is_empty() {
+            None
+          } else {
+            Some(clauses)
+          }
+        }
+        _ => None
+      }
+    _ => None
+  }
+}
+
+///|
 fn query_across_op(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
   let agent_id = field_string(input, "agentId")
   // P1-b 跨盒查询：filter/limit/cursor 下推到各盒（各自 top-limit），
@@ -463,6 +505,8 @@ fn query_across_op(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @
       value,
       limit,
       cursor: task_cursor,
+      // C3：范围/比较算子透传（[{field, op, value}]）。
+      range: parse_range_clauses(input),
     }
     match box.query(options) {
       Ok(found) =>
