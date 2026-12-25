@@ -9,8 +9,9 @@ import os
 import subprocess
 import threading
 import urllib.parse
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 DEFAULT_AGENT = "agent:planner"
 DEFAULT_ROOT = Path(".loombox")
@@ -944,6 +945,10 @@ class LoomBox:
         # 事件缓存：避免每次 bridge.call 都读磁盘 + 传相同字符串
         self._events_cache: str | None = None
         self._events_cache_mtime: float = 0.0
+        # D5 group commit：批模式增量缓冲（None = 非批模式）。批内 append
+        # 事务合并为退出/flush 时一次落盘（高频写吞吐提升，p99 不劣化——
+        # 单次 apply 延迟不变、批量端到端省 N-1 次 open/write/close 事务）。
+        self._batch_buffer: list[str] | None = None
         # P0-d v4 节流：盘上 snapshot 的时钟（open 时读头、写 snapshot 后更新）。
         # apply/merge 请求透传 lastSnapshotClock，bridge 按增量阈值决定是否导出。
         self._last_snapshot_clock = self.store.snapshot_anchor(self.task)[0] if self.store.snapshot_anchor(self.task) else 0
@@ -1122,6 +1127,10 @@ class LoomBox:
     def _apply_chunk(
         self, ops: list[dict[str, Any]], force_data: bool = False
     ) -> dict[str, Any]:
+        # D5：请求前记录 SDK 侧驻留判断——was_cached=true 时 data 走 cached
+        # 快路径（空串），若响应 cacheHit=false（真 miss：逐出/降级窗口），
+        # bridge 从空串重载空盒 → 批内增量全丢（冻结）。响应侧防线据此触发。
+        was_cached = self.bridge.is_cached(self.task)
         result = self.bridge.call(
             {
                 "op": "apply",
@@ -1143,8 +1152,12 @@ class LoomBox:
             # 协议 v2：bridge 只回传本次新增事件 → 追加写本地 events.jsonl，O(增量)，
             # 避免全量覆盖写盘 O(N²)。写入内容与 bridge 的 store 尾部严格一致。
             # 加密盒：append_events 内逐行加密（每批独立 nonce seed）。
+            # D5：批模式增量缓冲（退出/flush 时一次落盘）。
             if appended:
-                self.store.append_events(self.task, appended)
+                if self._batch_buffer is not None:
+                    self._batch_buffer.append(appended)
+                else:
+                    self.store.append_events(self.task, appended)
             # 缓存置空：下次 _data() 按需从磁盘读取（bridge cache 命中时不读）
             self._events_cache = None
             self._events_cache_mtime = 0.0
@@ -1161,9 +1174,34 @@ class LoomBox:
         # data（明文盒）/落后回退兜底。
         if result.get("snapshot") is not None:
             self.store.save_snapshot(self.task, result.get("snapshot"))
-            self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
+            tail = self.store.events_tail_clock(self.task) or 0
+            # D5 批模式：增量未落盘 → 盘面 tail clock 不变 → 锚卡死旧值会让
+            # bridge 判定差值持续超阈值 → 每 apply 都导出 O(N) 全量快照
+            # （实测吞吐反转）。锚计入缓冲行数（clock≈行数的单 agent 语义，
+            # 多 agent 时偏保守——节流是性能启发，正确性无损）。
+            if self._batch_buffer is not None:
+                tail += sum(
+                    len([l for l in b.splitlines() if l.strip()])
+                    for b in self._batch_buffer
+                )
+            self._last_snapshot_clock = tail
             # C10：P0-e 的 JSON 索引固化已移除（实测负优化，见 open 注释）——
             # 冷启动由内核 import_box 的 warm_derived_indexes 兜底。
+        # D5 响应侧防线：was_cached=true（SDK 认为驻留、data 走空串快路径）
+        # 却收到 cacheHit=false（真 miss：LRU/TTL 逐出、持久降级窗口）——
+        # bridge 已从空串重载空盒，批内增量全丢。落盘缓冲使盘面成真值 +
+        # invalidate 强制下次请求走 fresh data 重载完整态（_data() 落后
+        # 分支组合快照+盘面 delta），批内继续缓冲。
+        # was_cached=false（首次 load/重载）的 cacheHit=false 是正常形态，
+        # data 本就是请求时真值，不触发防线（否则把驻留盒踢掉造成每次
+        # 重载的合并失效死循环）。
+        if (
+            self._batch_buffer is not None
+            and was_cached
+            and not result.get("cacheHit")
+        ):
+            self._flush_batch()
+            self.bridge.invalidate(self.task)
         return result
 
     def set(self, field: str, value: str) -> dict[str, Any]:
@@ -1389,6 +1427,46 @@ class LoomBox:
         盘面后的强制重传（stale 冻结防御）。"""
         return self._apply(ops, force_data=force_data)
 
+    @contextmanager
+    def batch_commit(self) -> Iterator["LoomBox"]:
+        """D5 group commit：批内写盘合并——高频写场景吞吐提升、p99 不劣化。
+
+        批内 apply/merge 的增量（appendedEvents）缓冲不落盘，退出时合并为
+        **一次** append 事务（open/write/close 从 N 次合并为 1 次）。语义：
+
+        - bridge 内存盒批内即新（cacheHit 忽略 data），批内后续 apply 的
+          data 为空串（cached 快路径，零盘面 IO）——单次 apply 延迟不变。
+        - 批内 bridge cache miss（LRU/TTL 逐出、持久降级）→ data 非空，
+          先 flush 缓冲（盘面 = 本地真值）再以 fresh data 重载（防线见
+          _apply_chunk），批内继续缓冲。
+        - 退出（含异常）best-effort 落盘已收集增量（try/finally）。
+        - 崩溃窗口：批内未落盘增量随 SDK 进程丢失（bridge 进程同步崩溃才
+          丢）——盘面由 D2 WAL 尾部截断容忍自愈（撕裂行跳过）。
+        - 快照节流（P0-d v4）不受影响：批内 snapshot 响应照常独立落盘。
+
+        不可重入（嵌套 batch_commit 抛 E_INVALID_ARGUMENT）。
+        """
+        if self._batch_buffer is not None:
+            raise LoomError(
+                "E_INVALID_ARGUMENT", "batch_commit re-entry is not allowed"
+            )
+        self._batch_buffer = []
+        try:
+            yield self
+        finally:
+            self._flush_batch()
+            self._batch_buffer = None
+
+    def _flush_batch(self) -> None:
+        """D5：落盘批缓冲（若有）。批内 cache-miss 防线与 batch_commit
+        退出共用；保持批模式开启（仅清缓冲），批模式由调用方关闭。"""
+        if self._batch_buffer is None:
+            return
+        buffered = "".join(self._batch_buffer)
+        self._batch_buffer.clear()
+        if buffered.strip():
+            self.store.append_events(self.task, buffered)
+
     def merge(self, other: "LoomBox") -> dict[str, Any]:
         result = self.bridge.call(
             {
@@ -1404,7 +1482,11 @@ class LoomBox:
         if result.get("appendedEvents") is not None:
             # P0-d v4：merge 增量响应——追加新增事件 O(增量)，全量导出被省略。
             if result.get("appendedEvents"):
-                self.store.append_events(self.task, result["appendedEvents"])
+                # D5：批模式增量缓冲（退出/flush 时一次落盘）。
+                if self._batch_buffer is not None:
+                    self._batch_buffer.append(result["appendedEvents"])
+                else:
+                    self.store.append_events(self.task, result["appendedEvents"])
             self._events_cache = None
             self._events_cache_mtime = 0.0
         else:
