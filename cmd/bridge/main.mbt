@@ -1136,6 +1136,7 @@ fn run(
     op == "merge" ||
     op == "fork" ||
     op == "compact" ||
+    op == "sync_apply" ||
     op == "restore_checkpoint"
   if op != "ping" {
     if is_write {
@@ -1609,6 +1610,99 @@ fn run(
           ]
         }
         Ok(ok_response(cache_hit, extra))
+      }
+      Err(error) => Err(error)
+    }
+  } else if op == "sync_respond" {
+    // E4 同步协议：按请求向量构造 delta 消息。消息以 LOOMSYNC1 文本返回
+    // （encode/decode 与内核同一实现，SDK 可经任意通道传输给对端
+    // sync_apply）；requestVector 为 [{agent, clock}] JSON 数组（对端
+    // version_vector 导出），缺省/空数组 = 全量首同步。读操作。
+    let request_vector : Array[@loomdb.VersionEntry] = match input {
+      Object(map) =>
+        match map.get("requestVector") {
+          Some(Array(items)) =>
+            items.map(fn(item) {
+              let agent = match item {
+                Object(fields) =>
+                  match fields.get("agent") {
+                    Some(String(text)) => text
+                    _ => ""
+                  }
+                _ => ""
+              }
+              let clock = match item {
+                Object(fields) =>
+                  match fields.get("clock") {
+                    Some(Number(number, ..)) => number.to_int()
+                    _ => 0
+                  }
+                _ => 0
+              }
+              { agent, clock, }
+            })
+          _ => []
+        }
+      _ => []
+    }
+    let msg = box.sync_respond(request_vector)
+    Ok(
+      ok_response(cache_hit, [
+        ("taskId", jstr(msg.task_id)),
+        ("hash", jstr(msg.hash)),
+        ("eventCount", jnum(msg.events.length())),
+        (
+          "vector",
+          jarr(
+            msg.vector.map(fn(entry) {
+              jobj([("agent", jstr(entry.agent)), ("clock", jnum(entry.clock))])
+            }),
+          ),
+        ),
+        ("message", jstr(msg.encode())),
+      ]),
+    )
+  } else if op == "sync_apply" {
+    // E4 同步协议：接收端应用 LOOMSYNC1 消息——内核 sync_apply 全链校验
+    // （task 匹配 + 完整性哈希 + delta/base 重叠防护 + 幂等去重）。写操作
+    // （is_write 已校验 can_write）；应用后盒驻留 cache（对齐 merge 语义），
+    // 响应含收敛后 stateHash 与冲突明细（P1-c 冲突可观测）。
+    let message_text = field_string(input, "message")
+    if message_text.is_blank() {
+      return Err(@loomdb.ImportFailed)
+    }
+    let msg = match @loomdb.sync_message_decode(message_text) {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    match box.sync_apply(msg) {
+      Ok(report) => {
+        cache.set(task_id, box)
+        let conflicts_json : Array[@json.Json] = []
+        for entry in report.conflicts {
+          conflicts_json.push(
+            jobj([
+              ("kind", jstr(entry.kind)),
+              ("key", jstr(entry.key)),
+              ("oldValue", jstr(entry.old_value)),
+              ("newValue", jstr(entry.new_value)),
+              ("oldEventId", jstr(entry.old_event_id)),
+              ("newEventId", jstr(entry.new_event_id)),
+            ]),
+          )
+        }
+        Ok(
+          ok_response(cache_hit, [
+            ("stateHash", jstr(box.state_hash())),
+            // 协议对齐 merge v4：新增事件 O(m) encode 返回，SDK 追加写盘
+            // O(增量)——同步收敛后盘面无需全量重导。
+            ("appendedEvents", jstr(@loomdb.encode_events_jsonl(report.new_events))),
+            ("added", jnum(report.added)),
+            ("duplicates", jnum(report.duplicates)),
+            ("eventCount", jnum(box.event_count())),
+            ("conflicts", jarr(conflicts_json)),
+          ]),
+        )
       }
       Err(error) => Err(error)
     }
