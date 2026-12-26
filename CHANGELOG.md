@@ -37,6 +37,19 @@
 
 ### Added
 
+- **跨进程文件锁（H1 · 轨道 H 并发与多进程）**：Python SDK 写盘层原仅进程内
+  `threading.Lock`，两进程并发写同一盒 `events.jsonl` 会产生半截行/丢事件。
+  新增 `FileStore._task_lock(task)` 上下文管理器：POSIX `fcntl.flock(LOCK_EX)`
+  排他锁，锁载体为 `<task_dir>/.loombox.lock`（flock 关联打开的文件描述符，
+  进程退出/崩溃自动释放，崩溃安全）。`append_events` / `save_events` /
+  `save_snapshot` 全部包锁，避免快照写到一半时另一进程 append 造成快照/事件
+  日志不一致窗口。Windows（无 fcntl）退化为无操作（维持单进程独占假设）。
+  - 测试：`scripts/h1_cross_process_lock_test.py` 8 进程 × 25 行并发 append，
+    断言行数精确 200 / 无半截行（全部可解析 JSON）/ id 唯一 / 锁载体存在，
+    挂入 `run_all_tests.sh` 聚合链。
+
+### Added
+
 - **传输压缩（F5 · 轨道 F 资源治理，协议 gzip 模式）**：bridge 响应
   大文本字段（events/appendedEvents/snapshot/audit）压缩传输——内核
   纯 MoonBit 实现 deflate 固定哈夫曼（RFC 1951 §3.2.6 表 + length/

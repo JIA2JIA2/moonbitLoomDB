@@ -97,6 +97,8 @@ run_suite "cross-target probe" bash -c 'sh scripts/build_wasm.sh >/dev/null 2>&1
 # P1-b 跨盒查询：filter/limit 下推 + BoxCache 接入（cache-hit 省略全量
 # data 拉取）+ 多实例 fresh 自愈（mtime 检测→invalidate→reload）
 run_suite "query_across probe" python3 scripts/query_across_probe.py
+# H1 跨进程文件锁：8 进程并发 append 同一盒，断言行数精确/无半截行/id 唯一
+run_suite "h1 cross-process lock" python3 scripts/h1_cross_process_lock_test.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py
 run_suite "two_agent test" python3 scripts/two_agent_test.py

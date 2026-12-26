@@ -15,6 +15,16 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+# H1：跨进程文件锁（POSIX fcntl.flock）。Windows 无 fcntl——退化到进程内
+# threading.Lock（单进程独占假设），不阻塞导入。
+try:
+    import fcntl  # type: ignore[attr-defined]
+
+    _HAS_FCNTL = True
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
+    _HAS_FCNTL = False
+
 DEFAULT_AGENT = "agent:planner"
 DEFAULT_ROOT = Path(".loombox")
 
@@ -597,6 +607,32 @@ class FileStore:
         tmp.write_text(content, encoding="utf-8")
         os.replace(tmp, path)
 
+    @contextmanager
+    def _task_lock(self, task: str) -> Iterator[None]:
+        """H1 跨进程写锁：包住单盒的读-改-写周期，防止两进程并发写同一
+        events.jsonl 产生半截行/丢事件。
+
+        锁载体为 task_dir 下的 `.loombox.lock` 文件（flock 关联打开的文件
+        描述符，进程退出/崩溃自动释放——无需人工 unlock，崩溃安全）。
+        POSIX 用 `fcntl.flock(LOCK_EX)` 阻塞式排他锁；Windows（无 fcntl）
+        退化为无操作（维持单进程独占假设）。锁不跨网络文件系统保证。
+        """
+        if not _HAS_FCNTL:
+            yield
+            return
+        directory = self.task_dir(task)
+        directory.mkdir(parents=True, exist_ok=True)
+        lock_path = directory / ".loombox.lock"
+        handle = open(lock_path, "a+")
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            finally:
+                handle.close()
+
     def _set_metadata(self, task: str, meta: dict[str, Any]) -> None:
         self._write_atomic(
             self.metadata_path(task), json.dumps(meta, indent=2) + "\n"
@@ -697,32 +733,36 @@ class FileStore:
         # D6：原子替换统一——全量覆盖写（旧 bridge 回退/降级路径）崩溃时
         # 不产生半截文件（与追加写 O(增量) 路径并存，后者由 A7 混沌测试
         # 的重开校验兜底）
-        self._write_atomic(
-            self.events_path(task), self._write_events(task, events)
-        )
+        # H1：跨进程锁包住整个读-改-写周期。
+        with self._task_lock(task):
+            self._write_atomic(
+                self.events_path(task), self._write_events(task, events)
+            )
 
     def append_events(self, task: str, events: str) -> None:
-        """追加写（协议 v2 O(增量) 路径）。加密盒逐行加密后追加。"""
+        """追加写（协议 v2 O(增量) 路径）。加密盒逐行加密后追加。
+        H1：跨进程锁包住追加，防两进程并发 append 行交错/丢事件。"""
         if not events.strip():
             return
-        enc = self._encryption_meta(task)
-        if not enc:
+        with self._task_lock(task):
+            enc = self._encryption_meta(task)
+            if not enc:
+                with open(self.events_path(task), "a", encoding="utf-8") as handle:
+                    handle.write(events)
+                return
+            key = self._require_key(task, enc)
+            crypto = self._ensure_crypto()
+            result = crypto.bridge.call(
+                {
+                    "op": "encrypt_lines",
+                    "key": key,
+                    "nonceSeed": os.urandom(8).hex(),
+                    "aad": self._aad(task, "events"),
+                    "data": events,
+                }
+            )
             with open(self.events_path(task), "a", encoding="utf-8") as handle:
-                handle.write(events)
-            return
-        key = self._require_key(task, enc)
-        crypto = self._ensure_crypto()
-        result = crypto.bridge.call(
-            {
-                "op": "encrypt_lines",
-                "key": key,
-                "nonceSeed": os.urandom(8).hex(),
-                "aad": self._aad(task, "events"),
-                "data": events,
-            }
-        )
-        with open(self.events_path(task), "a", encoding="utf-8") as handle:
-            handle.write(result["cipherData"] + "\n")
+                handle.write(result["cipherData"] + "\n")
 
     # ── 完整快照（含 base）持久化 ───────────────────────────────
 
@@ -800,6 +840,12 @@ class FileStore:
         )["plain"]
 
     def save_snapshot(self, task: str, snapshot: str | None) -> None:
+        # H1：与 events 写同锁，避免快照写到一半时另一进程 append 造成
+        # 快照/事件日志不一致窗口。
+        with self._task_lock(task):
+            self._save_snapshot_locked(task, snapshot)
+
+    def _save_snapshot_locked(self, task: str, snapshot: str | None) -> None:
         if snapshot is None:
             # 无 compact 基座时 bridge 省略 snapshot；删除可能陈旧的旧文件，
             # 避免 _data() 误用过期快照（后续回退到 events.jsonl）。
