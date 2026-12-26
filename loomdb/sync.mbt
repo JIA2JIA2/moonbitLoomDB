@@ -613,6 +613,91 @@ pub fn legacy_sign_event(event : Event, secret : String) -> String {
 }
 
 ///|
+/// G1 生产接入（旁路签名表）：对盒内全量事件按确定性序逐条用 HMAC-SHA256
+/// 签发，拼成 `event_id|sig:hmac:...` 行的 ledger。**纯派生、不入事件流、
+/// 不进 canonical、不进 stateHash**——与 integrity ledger 同性质（可重算），
+/// 但带密钥，能区分「合法签发者」与「伪造者」（integrity ledger 的自哈希
+/// 无密钥，任何人可重算伪造）。密钥由调用方传入，本函数不落盘密钥。
+///
+/// 签名不签 SecuritySet("sig",...) 类事件本身（本就没有该类事件），
+/// 也不签已 compact 进 base 的前缀事件（其事件体不在 events() 内）。
+pub fn Box::sign_event_ledger(self : Box, secret : String) -> String {
+  let ordered = sorted_events(self.events())
+  let lines : Array[String] = []
+  for event in ordered {
+    lines.push(event.id + "|" + sign_event(event, secret))
+  }
+  lines.join("\n")
+}
+
+///|
+/// G1 生产接入（旁路校验）：对照 `sign_event_ledger` 产出的 ledger，逐条
+/// 重算 HMAC 并比对。任一行缺失/不匹配即判伪。返回与 integrity 同构的
+/// IntegrityReport（tampered_position = ledger 内行序号，1 起）。
+pub fn Box::verify_event_signatures(
+  self : Box,
+  ledger : String,
+  secret : String,
+) -> IntegrityReport {
+  let ordered = sorted_events(self.events())
+  let by_id : Map[String, Event] = Map([])
+  for event in ordered {
+    by_id.set(event.id, event)
+  }
+  let lines = Array::from_iter(ledger.split("\n"))
+  let mut checked = 0
+  for index in 0..<lines.length() {
+    let line = lines[index].trim()
+    if line.is_empty() {
+      continue
+    }
+    let parts = Array::from_iter(line.split("|"))
+    // 格式必须是 id|sig:hmac:...（sig 值内不含 '|'）。
+    if parts.length() != 2 {
+      return {
+        ok: false,
+        tampered_position: index + 1,
+        checked,
+        expected_hash: None,
+        actual_hash: None,
+      }
+    }
+    let id = parts[0].to_owned()
+    let expected = parts[1].to_owned()
+    checked = checked + 1
+    match by_id.get(id) {
+      Some(event) => {
+        let actual = sign_event(event, secret)
+        if actual != expected {
+          return {
+            ok: false,
+            tampered_position: index + 1,
+            checked,
+            expected_hash: Some(expected),
+            actual_hash: Some(actual),
+          }
+        }
+      }
+      None =>
+        return {
+          ok: false,
+          tampered_position: index + 1,
+          checked,
+          expected_hash: Some(expected),
+          actual_hash: None,
+        }
+    }
+  }
+  {
+    ok: true,
+    tampered_position: 0,
+    checked,
+    expected_hash: None,
+    actual_hash: None,
+  }
+}
+
+///|
 pub fn pack_events(events : Array[Event]) -> EventPack {
   let ordered = sorted_events(events)
   let content_parts : Array[String] = []

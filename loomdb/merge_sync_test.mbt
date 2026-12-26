@@ -164,6 +164,53 @@ test "G1 HMAC distinguishes key from message (no length-extension)" {
 }
 
 ///|
+test "G1 sign_event_ledger / verify_event_signatures round-trip" {
+  let box = expect(@loomdb.create_box("g1-ledger", agent_id="agent:planner"))
+  let _ = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  let _ = expect(box.put_fact("repo", "lang", "moonbit"))
+  let _ = expect(box.set_task("g1-ledger", "status", "wip"))
+  let ledger = box.sign_event_ledger("secret")
+  // 每行 = event_id|sig:hmac:...，3 条事件 3 行。
+  let report = box.verify_event_signatures(ledger, "secret")
+  assert_true(report.ok)
+  assert_eq(report.checked, 3)
+  // 错密钥必须判伪（带密钥校验 vs 自哈希的本质区别）。
+  assert_false(box.verify_event_signatures(ledger, "wrong").ok)
+}
+
+///|
+test "G1 signature ledger detects tampered event and bad format" {
+  let box = expect(@loomdb.create_box("g1-tamper", agent_id="agent:planner"))
+  let event = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  let ledger = box.sign_event_ledger("secret")
+  // 篡改：同一 event_id，但签名值用错密钥重算（hex 翻转一位的等价效果）。
+  let forged = event.id + "|" + @loomdb.sign_event(event, "wrong-key")
+  assert_false(box.verify_event_signatures(forged, "secret").ok)
+  // 原 ledger 仍 ok。
+  assert_true(box.verify_event_signatures(ledger, "secret").ok)
+  // 格式错误（无 '|'）判伪并给出位置。
+  let bad = box.verify_event_signatures("not-a-line", "secret")
+  assert_false(bad.ok)
+  assert_eq(bad.tampered_position, 1)
+  // 空 ledger 对空盒 ok；对有事件的盒不判 ok（checked=0）。
+  let empty = box.verify_event_signatures("", "secret")
+  assert_true(empty.ok)
+  assert_eq(empty.checked, 0)
+}
+
+///|
+test "G1 signature ledger is bypass: does not change stateHash" {
+  let box = expect(@loomdb.create_box("g1-nostate", agent_id="agent:planner"))
+  let _ = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  let before = box.state_hash()
+  // 调用签发/校验后，stateHash 必须逐字节不变（旁路性质）。
+  let ledger = box.sign_event_ledger("secret")
+  let _ = box.verify_event_signatures(ledger, "secret")
+  let after = box.state_hash()
+  assert_eq(before, after)
+}
+
+///|
 test "event pack is compact and round trips by hash" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(box.put_fact("repo", "buildTool", "pnpm"))

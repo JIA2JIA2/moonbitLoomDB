@@ -17,9 +17,12 @@
     签名，生产路径不主动调用。
   - 测试：新增 G1 专项用例（前缀/长度固定、确定性、密钥分离无长度扩展、
     旧签名迁移兼容、未知/空/伪造前缀拒绝）；内核 486/486 全绿。
-  - 注：事件签名当前仅由测试直接调用，生产完整性校验仍走 integrity
-    ledger（`verify_events`）；将事件签名接入生产签发/校验为后续独立
-    设计（涉及事件加签名字段与密钥管理）。
+  - 生产接入（旁路签名表，零 stateHash 风险）：新增 `Box::sign_event_ledger(secret)`
+    对盒内全量事件按确定性序逐条 HMAC 签发、`Box::verify_event_signatures(ledger, secret)`
+    逐条重算比对。签名表**纯派生、不入事件流、不进 canonical、不进 stateHash**
+    （与 integrity ledger 同性质，但带密钥，能区分合法签发者与伪造者——
+    integrity ledger 的自哈希无密钥，任何人可重算伪造）。密钥由调用方传入，
+    不落盘。测试固定往返/错密钥判伪/篡改判伪/格式错误判伪/stateHash 不变。
 
 ### Added
 
