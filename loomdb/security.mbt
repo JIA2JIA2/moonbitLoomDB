@@ -93,6 +93,64 @@ pub fn Box::set_sensitive(
 }
 
 ///|
+/// G7：设置字段的脱敏策略。mode ∈
+/// - `full`（默认，等同 set_sensitive 的 `***` 全遮）
+/// - `partial`（首尾各保留最多 2 字符，中间 `*`）
+/// - `hash`（输出 `sha256(value)` 前 12 hex，可比对不可逆）
+/// 策略为旁路归约态（SecuritySet("smode",...) 事件派生），不进 canonical、
+/// 不进 stateHash。未设策略时敏感字段按 `full` 处理（向后兼容旧行为）。
+pub fn Box::set_sensitive_mode(
+  self : Box,
+  field : String,
+  mode : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if field.is_blank() {
+    return Err(EmptyField)
+  }
+  if contains_unit_separator(field) {
+    return Err(InvalidKey)
+  }
+  if mode != "full" && mode != "partial" && mode != "hash" {
+    return Err(InvalidAccess)
+  }
+  Ok(self.append(SecuritySet("smode", field, "", mode)))
+}
+
+///|
+/// G7：取字段脱敏策略（缺省 `full`）。
+fn Box::sensitive_mode(self : Box, field : String) -> String {
+  match self.sensitive_modes.get(field) {
+    Some(value) => value
+    None => "full"
+  }
+}
+
+///|
+/// G7：纯脱敏函数。按 mode 把敏感值打码——
+/// - full → `***`
+/// - partial → 首尾各保留最多 2 字符，中间以 `*` 连接（短串全遮）
+/// - hash → `sha256(value)` 前 12 hex 前缀 `hash:`
+fn redact_value(value : String, mode : String) -> String {
+  if mode == "partial" {
+    let len = value.length()
+    if len <= 4 {
+      "***"
+    } else {
+      let head = value[0:2].to_owned()
+      let tail = value[len - 2:].to_owned()
+      head + "***" + tail
+    }
+  } else if mode == "hash" {
+    "hash:" + sha256_hex(value)[0:12].to_owned()
+  } else {
+    "***"
+  }
+}
+
+///|
 fn Box::is_field_visible(self : Box, field : String, agent_id : String) -> Bool {
   match self.field_visibility.get(field + "\u{1f}" + agent_id) {
     Some(value) => value

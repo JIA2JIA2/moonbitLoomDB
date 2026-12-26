@@ -124,6 +124,10 @@ pub struct Box {
   permissions : Map[String, String]
   field_visibility : Map[String, Bool]
   sensitive_fields : Map[String, Bool]
+  // G7 脱敏策略旁路表：field → 模式（full/partial/hash）。**不进 canonical、
+  // 不进 stateHash**——纯展示层归约态（从 SecuritySet("smode",...) 事件派生），
+  // 与 sensitive_fields 同生命周期但不污染 stateHash 契约。缺省即 full（=原 ***）。
+  sensitive_modes : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   // P2-13：盒内持久向量（id → 浮点分量）——VectorSet 事件归约态，落盘
@@ -157,7 +161,7 @@ pub struct Box {
   /// 纯缓存（可随时重建）：写路径经 invalidate_caches（rebuild 系）与
   /// incremental_update_caches（append 系）清空；前缀盒独立于主盒，续放
   /// 不触碰主盒状态（B6 wbtest 逐字节对照锁死等价性）。
-  mut asof_cursor : Option[(Int32, Box)]
+  mut asof_cursor : (Int32, Box)?
   /// E3 冲突日志增量缓存（ConflictLogState：entries + 两键域 last 追踪）。
   /// 增量推进在 append 尾 / merge_events 增量路径收尾（merge_strategies
   /// 终态下 conflict_log_track）；事件集替换/重排（rebuild 系）由
@@ -253,6 +257,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     permissions: Map([]),
     field_visibility: Map([]),
     sensitive_fields: Map([]),
+    sensitive_modes: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
     vectors: Map([]),
@@ -745,7 +750,7 @@ fn counter_value(text : String) -> Int32 {
     None =>
       // parse_int 不支持负号 → 手动负号前缀解析（PN-Counter 减量）
       if text.get_char(0) is Some('-') {
-        -(parse_int(text[1:].to_owned()).unwrap_or(0))
+        -parse_int(text[1:].to_owned()).unwrap_or(0)
       } else {
         0
       }
@@ -1206,6 +1211,9 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         self.field_visibility.set(target + "\u{1f}" + detail, value == "1")
       } else if category == "sensitive" {
         self.sensitive_fields.set(target, value == "1")
+      } else if category == "smode" {
+        // G7：脱敏策略（full/partial/hash）归约进旁路表，不进 canonical。
+        self.sensitive_modes.set(target, value)
       } else if category == "seal" {
         self.integrity_ledger = Some(value)
       }
@@ -1359,7 +1367,8 @@ fn Box::rebuild_inner(self : Box) -> Unit {
   // 重放（保守正确，与 P1「delta 契约 clock>基线不成立」修正呼应）。
   let new_count = self.events.length()
   let mut pure_append : Bool = new_count > self.replayed_count &&
-    self.append_base_clock >= 0 && self.replayed_clock == max_clock
+    self.append_base_clock >= 0 &&
+    self.replayed_clock == max_clock
   if pure_append {
     let base = self.append_base_clock
     let start = self.replayed_count
@@ -1421,6 +1430,7 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     self.permissions.clear()
     self.field_visibility.clear()
     self.sensitive_fields.clear()
+    self.sensitive_modes.clear()
     self.integrity_ledger = None
     self.dependencies.clear()
     self.vectors.clear()
@@ -1843,9 +1853,13 @@ fn Box::upsert_search_hit(
           match self.inverted_index_cache {
             Some(index) =>
               if index.position_monotonic &&
-                (pos > 0 && hits[pos - 1].position > hit.position ||
-                pos + 1 < hits.length() &&
-                hit.position > hits[pos + 1].position) {
+                (
+                  (pos > 0 && hits[pos - 1].position > hit.position) ||
+                  (
+                    pos + 1 < hits.length() &&
+                    hit.position > hits[pos + 1].position
+                  )
+                ) {
                 index.position_monotonic = false
               }
             None => ()
@@ -2028,6 +2042,13 @@ fn Box::copy_box_for_merge(self : Box, deep? : Bool) -> Box {
     for f in self.sensitive_fields.keys() {
       match self.sensitive_fields.get(f) {
         Some(v) => copy.sensitive_fields.set(f, v)
+        None => ()
+      }
+    }
+    // G7：脱敏策略旁路表随深拷贝一并复制。
+    for f in self.sensitive_modes.keys() {
+      match self.sensitive_modes.get(f) {
+        Some(v) => copy.sensitive_modes.set(f, v)
         None => ()
       }
     }
@@ -3760,9 +3781,7 @@ fn merge_suffix_eligible(
     }
     match mn {
       None => mn = Some(event)
-      Some(cur) => if compare_event(event, cur) < 0 {
-        mn = Some(event)
-      }
+      Some(cur) => if compare_event(event, cur) < 0 { mn = Some(event) }
     }
   }
   match mn {
@@ -3918,7 +3937,7 @@ pub fn merge_boxes(a : Box, b : Box) -> Result[MergeReport, LoomError] {
   // （delta 同步 merge 的常态）deep 拷贝派生状态，使 merged 满足增量
   // apply 前提、免全量 rebuild；fork 交错形态回退现状全量路径。
   let deep = merge_suffix_eligible(a.events, events_to_merge)
-  let merged = a.copy_box_for_merge(deep=deep)
+  let merged = a.copy_box_for_merge(deep~)
   merged.merge_events(events_to_merge)
 }
 

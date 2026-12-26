@@ -23,6 +23,17 @@
     （与 integrity ledger 同性质，但带密钥，能区分合法签发者与伪造者——
     integrity ledger 的自哈希无密钥，任何人可重算伪造）。密钥由调用方传入，
     不落盘。测试固定往返/错密钥判伪/篡改判伪/格式错误判伪/stateHash 不变。
+- **脱敏策略增强（G7 · 轨道 G 加密与安全）**：敏感字段脱敏从固定 `***` 全遮
+  扩展为三档可配策略。新增 `Box::set_sensitive_mode(field, mode)`，mode ∈
+  `full`（缺省，等同原 `***`，向后兼容）/ `partial`（首尾各保留 2 字符，
+  中间掩码，如 `alice@example.com`→`al***om`）/ `hash`（输出
+  `hash:<sha256 前 12 hex>`，可比对不可逆）。按角色差异化：对该 agent
+  字段不可见时恒全遮 `***`（强遮），敏感策略仅作用于可见 agent。
+  - 关键：脱敏策略为**旁路归约态**（`SecuritySet("smode",...)` 事件派生），
+    **不进 canonical、不进 stateHash**——经测试固定 `set_sensitive_mode`
+    前后 stateHash 逐字节不变；与 sensitive 标志本身（进 canonical）解耦。
+  - 测试：内核 492/492 全绿；新增 3 用例（三档模式、角色差异化不可见强遮、
+    非法策略被拒 + stateHash 不变）。
 
 ### Added
 

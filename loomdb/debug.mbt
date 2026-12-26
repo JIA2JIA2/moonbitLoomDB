@@ -86,8 +86,12 @@ pub fn Box::timeline(self : Box) -> Array[TimelineEntry] {
 }
 
 ///|
-/// 按 agent 脱敏的 timeline：任务字段（TaskFieldSet）的值若对该 agent 不可见或被
-/// 标记为敏感，则摘要中打码为 ***，其余事件沿用原摘要。
+/// 按 agent 脱敏的 timeline：任务字段（TaskFieldSet）的值——
+/// - 对该 agent 不可见 → 全遮 `***`（按角色差异化的强遮）
+/// - 可见但被标记为敏感 → 按字段脱敏策略（full 全遮 / partial 首尾保留 /
+///   hash 哈希化，见 set_sensitive_mode）打码
+/// - 其余 → 原值。
+/// 脱敏为纯展示层，不影响 stateHash。
 pub fn Box::timeline_for(self : Box, agent_id : String) -> Array[TimelineEntry] {
   let (ordered, _, dropped) = self.build_event_index()
   let entries : Array[TimelineEntry] = []
@@ -102,7 +106,7 @@ pub fn Box::timeline_for(self : Box, agent_id : String) -> Array[TimelineEntry] 
         (if !self.is_field_visible(field, agent_id) {
           "***"
         } else if self.is_sensitive_field(field) {
-          "***"
+          redact_value(value, self.sensitive_mode(field))
         } else {
           value
         })
@@ -478,8 +482,10 @@ pub fn Box::export_audit(self : Box) -> String {
     if index > 0 {
       suggestions_json = suggestions_json + ","
     }
-    suggestions_json =
-      suggestions_json + "\"" + json_escape(stats.suggestions[index]) + "\""
+    suggestions_json = suggestions_json +
+      "\"" +
+      json_escape(stats.suggestions[index]) +
+      "\""
   }
   suggestions_json = suggestions_json + "]"
   "{\"taskId\":\"" +
