@@ -308,7 +308,7 @@ fn Box::build_conflict_log_state(self : Box) -> ConflictLogState {
       _ => ()
     }
   }
-  { entries: conflicts, field_values, field_events, fact_values, fact_events }
+  { entries: conflicts, field_values, field_events, fact_values, fact_events, }
 }
 
 ///|
@@ -546,7 +546,7 @@ pub fn merge_three_way(base : Box, a : Box, b : Box) -> Result[Box, LoomError] {
   // B2：后缀判定（与 merge_events 内部同输入同口径）——纯新增形态
   // deep 拷贝派生状态走增量免 rebuild，否则现状全量路径。
   let deep = merge_suffix_eligible(a.events, events_to_merge)
-  let merged = a.copy_box_for_merge(deep=deep)
+  let merged = a.copy_box_for_merge(deep~)
   match merged.merge_events(events_to_merge) {
     Ok(_) => Ok(merged)
     Err(error) => Err(error)
@@ -567,7 +567,7 @@ pub fn merge_three_way_dry_run(
     Err(error) => return Err(error)
   }
   let deep = merge_suffix_eligible(a.events, events_to_merge)
-  let merged = a.copy_box_for_merge(deep=deep)
+  let merged = a.copy_box_for_merge(deep~)
   let report = match merged.merge_events(events_to_merge) {
     Ok(value) => value
     Err(error) => return Err(error)
@@ -576,13 +576,40 @@ pub fn merge_three_way_dry_run(
 }
 
 ///|
+/// G1：事件签名改用 HMAC-SHA256（RFC 2104），替代原先
+/// `sha256(event + "\u{1f}" + secret)` 的非 MAC 构造——后者存在长度扩展
+/// 与混淆密钥拼接的伪造风险。密钥与消息分离：key = utf8(secret)，
+/// message = utf8(encode_event(event))。新签名前缀为 `sig:hmac:`。
+///
+/// 旧 `sig:sha256:` 前缀的签名由 `verify_event` 按旧算法兼容校验，
+/// 作为迁移路径（旧盒中已落盘的签名仍可验证；重写事件后即升级为
+/// HMAC 签名）。
 pub fn sign_event(event : Event, secret : String) -> String {
-  "sig:sha256:" + sha256_hex(encode_event(event) + "\u{1f}" + secret)
+  let key = utf8_encode(secret)
+  let message = utf8_encode(encode_event(event))
+  "sig:hmac:" + hex_encode(hmac_sha256(key, message))
 }
 
 ///|
+/// G1 兼容校验：`sig:hmac:` 走 HMAC-SHA256；`sig:sha256:`（旧格式）
+/// 按原拼接算法校验，保证迁移期不破坏历史签名。未知前缀一律判伪。
 pub fn verify_event(event : Event, signature : String, secret : String) -> Bool {
-  signature == sign_event(event, secret)
+  if signature.has_prefix("sig:hmac:") {
+    signature == sign_event(event, secret)
+  } else if signature.has_prefix("sig:sha256:") {
+    // 旧迁移路径：原样重算旧算法，逐字节比对。
+    signature == "sig:sha256:" + sha256_hex(encode_event(event) + "\u{1f}" + secret)
+  } else {
+    false
+  }
+}
+
+///|
+/// G1 迁移路径：按旧算法（`sha256(event + "\u{1f}" + secret)`）构造一份
+/// `sig:sha256:` 签名。仅用于验证 `verify_event` 能接受历史旧签名——
+/// 新事件一律走 `sign_event`（HMAC）。生产路径不应主动调用此函数签发签名。
+pub fn legacy_sign_event(event : Event, secret : String) -> String {
+  "sig:sha256:" + sha256_hex(encode_event(event) + "\u{1f}" + secret)
 }
 
 ///|
@@ -825,7 +852,7 @@ pub fn Box::merge_dry_run(
     source.events
   }
   let deep = merge_suffix_eligible(self.events, events_to_merge)
-  let merged = self.copy_box_for_merge(deep=deep)
+  let merged = self.copy_box_for_merge(deep~)
   let report = match merged.merge_events(events_to_merge) {
     Ok(value) => value
     Err(error) => return Err(error)

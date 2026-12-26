@@ -115,6 +115,55 @@ test "event signatures detect tampering" {
 }
 
 ///|
+test "G1 sign_event uses sig:hmac prefix and HMAC-SHA256" {
+  let box = expect(@loomdb.create_box("g1-prefix", agent_id="agent:planner"))
+  let event = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  let signature = @loomdb.sign_event(event, "secret")
+  // 新格式必须是 sig:hmac: 前缀（而非旧 sig:sha256:）。
+  assert_true(signature.has_prefix("sig:hmac:"))
+  assert_false(signature.has_prefix("sig:sha256:"))
+  // 长度 = 前缀 "sig:hmac:"(9) + 32 字节 HMAC 的 64 hex 字符。
+  assert_eq(signature.length(), 9 + 64)
+  // 可被同密钥校验通过。
+  assert_true(@loomdb.verify_event(event, signature, "secret"))
+}
+
+///|
+test "G1 unknown prefixes are rejected; old sha256 path is migration-only" {
+  let box = expect(@loomdb.create_box("g1-migrate", agent_id="agent:planner"))
+  let event = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  // 未知前缀 / 空签名一律判伪（不能落到旧 sha256 分支蒙混）。
+  assert_false(@loomdb.verify_event(event, "sig:unknown:abc", "secret"))
+  assert_false(@loomdb.verify_event(event, "garbage", "secret"))
+  assert_false(@loomdb.verify_event(event, "", "secret"))
+  // 伪造的旧格式 hex（不是该事件该密钥的真实旧签名）必须判伪——
+  // 防止攻击者把签名伪装成旧格式绕过 HMAC 校验。
+  assert_false(@loomdb.verify_event(event, "sig:sha256:00", "secret"))
+  // 新格式签名必须通过。
+  let fresh = @loomdb.sign_event(event, "secret")
+  assert_true(@loomdb.verify_event(event, fresh, "secret"))
+  // 迁移路径：用旧算法构造的真实 sig:sha256: 签名必须仍能通过
+  // （旧盒历史签名不失效）。换密钥则不通过。
+  let legacy = @loomdb.legacy_sign_event(event, "secret")
+  assert_true(legacy.has_prefix("sig:sha256:"))
+  assert_true(@loomdb.verify_event(event, legacy, "secret"))
+  assert_false(@loomdb.verify_event(event, legacy, "other-secret"))
+}
+
+///|
+test "G1 HMAC distinguishes key from message (no length-extension)" {
+  let box = expect(@loomdb.create_box("g1-mac", agent_id="agent:planner"))
+  let event = expect(box.put_fact("repo", "buildTool", "pnpm"))
+  // 同一事件、同一密钥，签名确定（可复现）。
+  let s1 = @loomdb.sign_event(event, "secret")
+  let s2 = @loomdb.sign_event(event, "secret")
+  assert_eq(s1, s2)
+  // 密钥任一比特变化都使签名失效（HMAC 密钥分离，非简单拼接）。
+  assert_false(@loomdb.verify_event(event, s1, "secret2"))
+  assert_false(@loomdb.verify_event(event, s1, "Secret"))
+}
+
+///|
 test "event pack is compact and round trips by hash" {
   let box = expect(@loomdb.create_box("issue-42", agent_id="agent:planner"))
   let _ = expect(box.put_fact("repo", "buildTool", "pnpm"))
