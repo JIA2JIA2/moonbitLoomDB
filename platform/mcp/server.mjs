@@ -289,12 +289,14 @@ export function dataContent(root, task) {
 // 陈旧状态，且 apply 追加会产生同 id 不同内容的脏行。指纹检测：外部改
 // → 请求带 reload=true 强制 bridge 从最新 data 重建；自身写盘后主动
 // 刷新指纹，不误触发重建。
-const diskFingerprints = new Map(); // task -> `${path}:${size}:${mtimeMs}`
+const diskFingerprints = new Map(); // task -> `${path}:${ino}:${size}:${mtimeMs}`
+// F3 对齐 Python SDK：加 ino——临时文件替换盘面（tmp+rename）size/mtime
+// 可能不变，ino 变化保证 100% 感知（同秒写入漏检由 size/mtimeMs 补齐）。
 
 function fingerprint(root, task) {
   const path = dataPath(root, task);
   const stat = statSync(path);
-  return `${path}:${stat.size}:${stat.mtimeMs}`;
+  return `${path}:${stat.ino}:${stat.size}:${stat.mtimeMs}`;
 }
 
 export function readDataForRequest(root, task) {

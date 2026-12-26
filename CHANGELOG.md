@@ -6,6 +6,19 @@
 
 ### Added
 
+- **外部写入感知指纹（F3 · 轨道 F 资源治理）**：Python SDK 外部写检测
+  由纯 `st_mtime` 升级为 `(st_ino, st_size, st_mtime_ns)` 三元组指纹
+  （`_disk_fingerprint()` 统一入口，8 处检测/记录点收敛）——纯 mtime
+  的同秒盲区（mtime 粒度受限 FS 上追加不触发检测）由 size 变化捕捉、
+  原地等长覆盖由 mtime_ns 纳秒精度捕捉、tmp+rename 替换盘面（D6 原子
+  写路径）由 ino 捕捉；两条检测通道（events() 字符串缓存复用 + P2-14
+  bridge cache-hit 冻结防线）共用。MCP server 磁盘指纹同步加 ino
+  （size+mtimeMs → ino+size+mtimeMs）。测试 `scripts/f3_freshness_test.py`
+  7 断言（同秒追加 mtime 重置 / tmp+rename 仅 ino 变 / 原地等长覆盖 /
+  P2-14 两进程防线无脏行 / 负例复用零读盘）挂聚合链（21→22 套件）；
+  utime 重置为写前值确定性模拟粒度受限 FS（不依赖本机 ext4 纳秒粒度）。
+  残余登记：JS SDK（bindings/loomdb-sdk.mjs，PersistentBridge）尚无
+  外部写检测（按响应 cacheHit 判定，缺盘面指纹通道），后续补齐。
 - **Store LRU 淘汰（F2 · 轨道 F 资源治理）**：内核 `Store.boxes` 由无界
   Map 收敛为容量上限（默认 64，对齐 F1 BoxCache 策略）——统一读入口
   `touch_and_get`（命中续约逻辑时钟，散布 13 个模块的 `boxes.get` 收敛

@@ -949,7 +949,8 @@ class LoomBox:
         bridge._on_persistent_loss = _refresh_data_on_fallback
         # 事件缓存：避免每次 bridge.call 都读磁盘 + 传相同字符串
         self._events_cache: str | None = None
-        self._events_cache_mtime: float = 0.0
+        # F3 外部写感知指纹（ino+size+mtime_ns 三元组，见 _disk_fingerprint）
+        self._events_cache_fp: tuple[int, int, int] | None = None
         # D5 group commit：批模式增量缓冲（None = 非批模式）。批内 append
         # 事务合并为退出/flush 时一次落盘（高频写吞吐提升，p99 不劣化——
         # 单次 apply 延迟不变、批量端到端省 N-1 次 open/write/close 事务）。
@@ -1080,24 +1081,34 @@ class LoomBox:
     def events_path(self) -> Path:
         return self.store.events_path(self.task)
 
-    def events(self) -> str:
-        """带缓存：同文件 mtime 未变则复用内存中的 events 字符串。
-        加密盒经 FileStore.events 自动解密（缓存的是明文）。"""
-        path = self.events_path
+    def _disk_fingerprint(self) -> tuple[int, int, int] | None:
+        """F3 外部写入感知指纹：(st_ino, st_size, st_mtime_ns) 三元组。
+
+        纯 mtime 检测的同秒盲区（mtime 粒度受限的文件系统上，同秒追加
+        mtime 不变 → 缓存误复用/bridge cache-hit 冻结旧态）由 size 变化
+        捕捉；原地等长覆盖由 mtime_ns 纳秒精度捕捉；临时文件替换盘面
+        （D6 原子写 tmp+rename 路径）由 ino 捕捉。FileNotFoundError =
+        盘面不存在 → None（未知态，不误判新鲜度）。"""
         try:
-            mtime = path.stat().st_mtime
+            stat = self.events_path.stat()
         except FileNotFoundError:
-            mtime = 0.0
-        if self._events_cache is not None and mtime == self._events_cache_mtime:
+            return None
+        return (stat.st_ino, stat.st_size, stat.st_mtime_ns)
+
+    def events(self) -> str:
+        """带缓存：同文件指纹（ino+size+mtime_ns）未变则复用内存中的
+        events 字符串。加密盒经 FileStore.events 自动解密（缓存的是明文）。"""
+        fp = self._disk_fingerprint()
+        if self._events_cache is not None and fp == self._events_cache_fp:
             return self._events_cache
         self._events_cache = self.store.events(self.task)
-        self._events_cache_mtime = mtime
+        self._events_cache_fp = fp
         return self._events_cache
 
     def _invalidate_events_cache(self) -> None:
         """写操作后：缓存置空，下次读自动同步磁盘。"""
         self._events_cache = None
-        self._events_cache_mtime = 0.0
+        self._events_cache_fp = None
 
     def _data(self) -> str:
         """传给 bridge 的加载数据：优先完整快照（含 base），回退事件 JSONL。
@@ -1151,20 +1162,18 @@ class LoomBox:
         bridge 的 cache hit 完全忽略 data，读取整份快照只是无谓的磁盘 IO。
         cache miss / 非持久模式 / 进程重启后一律回退到真实数据。
 
-        P2-14 盘面新鲜度检测：events.jsonl mtime 变化 = 外部进程（其他机器/
-        探针/另一 SDK 实例）更新了盘面——cache 标记失准时 bridge cache-hit
-        忽略 data 会冻结旧状态（daemon 冻结同源变体），mtime O(1) 检测触发
-        invalidate（reload 通道）+ 返回 fresh data——自愈闭环。mtime=0.0
-        （本地写后缓存失效标记）视为未知，首次请求记录不触发。"""
+        P2-14 盘面新鲜度检测：events.jsonl 指纹变化（F3 ino+size+mtime_ns
+        三元组，替换纯 mtime——同秒写入漏检）= 外部进程（其他机器/探针/
+        另一 SDK 实例）更新了盘面——cache 标记失准时 bridge cache-hit
+        忽略 data 会冻结旧状态（daemon 冻结同源变体），O(1) 指纹检测触发
+        invalidate（reload 通道）+ 返回 fresh data——自愈闭环。指纹 None
+        （本地写后缓存失效标记/盘面不存在）视为未知，首次请求记录不触发。"""
         if self.bridge.is_cached(self.task):
-            try:
-                mtime = self.events_path.stat().st_mtime
-                if self._events_cache_mtime != 0.0 and mtime != self._events_cache_mtime:
-                    self.bridge.invalidate(self.task)
-                    return self._data()
-                self._events_cache_mtime = mtime
-            except FileNotFoundError:
-                pass
+            fp = self._disk_fingerprint()
+            if self._events_cache_fp is not None and fp is not None and fp != self._events_cache_fp:
+                self.bridge.invalidate(self.task)
+                return self._data()
+            self._events_cache_fp = fp
             return ""
         return self._data()
 
@@ -1240,15 +1249,12 @@ class LoomBox:
                     self.store.append_events(self.task, appended)
             # 缓存置空：下次 _data() 按需从磁盘读取（bridge cache 命中时不读）
             self._events_cache = None
-            self._events_cache_mtime = 0.0
+            self._events_cache_fp = None
         else:
             # 旧 bridge：回退全量覆盖
             self.store.save_events(self.task, result["events"])
             self._events_cache = result["events"]
-            try:
-                self._events_cache_mtime = self.events_path.stat().st_mtime
-            except FileNotFoundError:
-                self._events_cache_mtime = 0.0
+            self._events_cache_fp = self._disk_fingerprint()
         # P0-d v4 节流：bridge 按阈值决定是否带 snapshot（base/template 盒
         # 必带）；未带时盘上 snapshot 保留旧版，落后窗口由 _data() 的组合
         # data（明文盒）/落后回退兜底。
@@ -1568,15 +1574,12 @@ class LoomBox:
                 else:
                     self.store.append_events(self.task, result["appendedEvents"])
             self._events_cache = None
-            self._events_cache_mtime = 0.0
+            self._events_cache_fp = None
         else:
             # 旧协议兼容：全量 events 覆盖写。
             self.store.save_events(self.task, result["events"])
             self._events_cache = result["events"]
-            try:
-                self._events_cache_mtime = self.events_path.stat().st_mtime
-            except FileNotFoundError:
-                self._events_cache_mtime = 0.0
+            self._events_cache_fp = self._disk_fingerprint()
         if result.get("snapshot") is not None:
             self.store.save_snapshot(self.task, result.get("snapshot"))
             self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
@@ -1623,7 +1626,7 @@ class LoomBox:
         # 节流锚与读缓存同步（suffix 尾 clock 为新快照锚）
         self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         self._events_cache = None
-        self._events_cache_mtime = 0.0
+        self._events_cache_fp = None
         return {
             "stateHash": result["stateHash"],
             "removed": removed,
@@ -1669,12 +1672,8 @@ class LoomBox:
         self.store.save_snapshot(new_task_id, result.get("snapshot"))
         # 返回新 LoomBox 实例（同一 store + bridge）
         forked = LoomBox(self.store, new_task_id, self.agent, self.bridge)
-        fork_path = self.store.events_path(new_task_id)
         forked._events_cache = result["events"]
-        try:
-            forked._events_cache_mtime = fork_path.stat().st_mtime
-        except FileNotFoundError:
-            forked._events_cache_mtime = 0.0
+        forked._events_cache_fp = forked._disk_fingerprint()
         return forked
 
     # ── 增量快照 / delta restore ────────────────────────────────
@@ -1746,10 +1745,7 @@ class LoomBox:
         self.store.save_snapshot(self.task, result.get("snapshot"))
         self._last_snapshot_clock = self.store.events_tail_clock(self.task) or 0
         self._events_cache = result["events"]
-        try:
-            self._events_cache_mtime = self.events_path.stat().st_mtime
-        except FileNotFoundError:
-            self._events_cache_mtime = 0.0
+        self._events_cache_fp = self._disk_fingerprint()
         # checkpoint 现在已经不再是 checkpoint 了——delta 被吸收，清除旧 checkpoint
         self.store.clear_checkpoint(self.task)
         return {
