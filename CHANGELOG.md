@@ -6,6 +6,19 @@
 
 ### Added
 
+- **孤儿进程治理加固（F4 · 轨道 F 资源治理）**：bridge EOF 自杀窗口
+  env 化（`LOOMBOX_BRIDGE_EOF_MAX`，默认 60 ≈ 60s，非法/负值 clamp 至
+  1）——探针/CI 设小值即可加速验证「宿主死亡 → bridge 自杀」，孤儿
+  回收从不可观测变为可断言。探针 `scripts/f4_orphan_test.py` 4 断言
+  （孤儿自杀 EOF_MAX=2 约 2s 退出 / exit 行优雅回收零孤儿 / 宿主存活
+  超窗口不误杀 / 无 env 默认 60 回退）挂聚合链（22→23 套件）；顺手
+  修正裸调防挂分支的不可达死代码（`!served && eof_count>=5` 永不生效
+  ——`slept_forever` 分支 2 次 EOF 先触发）并诚实化注释。实测发现
+  moonrun/wasm 平台限制：「从未有数据的关闭管道」read_until 不返回
+  None（写入过数据后关闭正常返回 EOF）——裸调防挂分支在 wasm 平台
+  不生效，宿主侧防线（SDK close() 发 exit 行 + idle timer 30s + JS/
+  MCP 同款）覆盖主动回收路径，残余登记。「异常退出可自动恢复」验收
+  由既有 crash_recovery_probe.py 覆盖（kill → respawn → 状态一致）。
 - **外部写入感知指纹（F3 · 轨道 F 资源治理）**：Python SDK 外部写检测
   由纯 `st_mtime` 升级为 `(st_ino, st_size, st_mtime_ns)` 三元组指纹
   （`_disk_fingerprint()` 统一入口，8 处检测/记录点收敛）——纯 mtime

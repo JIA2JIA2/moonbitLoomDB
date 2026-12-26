@@ -1915,7 +1915,17 @@ async fn main {
   let mut eof_count = 0
   let mut slept_forever = false
   let mut served_any = false // 是否成功处理过至少一条 request
-  let max_idle_eof = 5 // 前 5 次 EOF（≈5s）还没收到任何请求就退出
+  // F4 加固：孤儿自杀窗口 env 可配（默认 60 ≈ 60s）——探针/CI 设小值
+  // 即可加速验证「宿主死亡 → bridge 自杀」。非法/负值 clamp 至 1
+  // （≤0 会让宿主存活期间的任何单次 EOF 立即自杀，语义无效）。
+  let max_orphan_eof = {
+    let value = env_int("LOOMBOX_BRIDGE_EOF_MAX", 60).to_int()
+    if value < 1 {
+      1
+    } else {
+      value
+    }
+  }
   let buf = LineBuf::new()
   while true {
     let maybe_line = buf.read_line()
@@ -1950,24 +1960,19 @@ async fn main {
       None => {
         // EOF：短暂 sleep 后重试，避免 busy loop
         eof_count = eof_count + 1
-        // 如果还没服务过任何 request，且 EOF 次数超过阈值，说明用户裸调 bridge 没人跟它说话
-        if !served_any && eof_count >= max_idle_eof {
-          // 没人理它，自己退出（返回码 0，因为 stdin 确实没东西可读）
-          break
-        }
-        // 如果已经服务过 request（systemd / Python persistent 模式），进入 polling 循环
-        // 不会 break——除非真收到 "exit" 或 stdin 被外部关闭
+        // 裸调防挂：还没服务过任何 request 且第一次 EOF sleep 重试后仍是
+        // EOF（stdin 真关了/指向空流，不是宿主存活场景——宿主存活的
+        // persistent 模式 stdin 保持打开，read_until 阻塞不返回 None）→
+        // 2 次 EOF ≈ 2s 退出，不无限挂、不长期占位。
         if !served_any && slept_forever {
-          // 还没服务过任何 request 且过了 sleep 仍然 EOF → stdin 真关了（不是 /dev/null polling 场景）
           break
         }
         // P2 孤儿治理：已服务过的持久进程，EOF（宿主死亡/管道关闭）累计
-        // 60 次（每次 sleep 1s ≈ 60s+）后自杀——宿主异常退出（被 kill/
+        // max_orphan_eof 次（每次 sleep 1s，默认 60 ≈ 60s+；env
+        // LOOMBOX_BRIDGE_EOF_MAX 可调）后自杀——宿主异常退出（被 kill/
         // 崩溃）时 SDK 侧清理（__del__ 在 CPython 退出序列不可靠、daemon
         // idle timer 随宿主死）全部失效的场景兜底，防孤儿进程无限堆积。
-        // 宿主存活的 persistent 模式 stdin 管道保持打开，read_until 阻塞
-        // 不返回 None，不会误伤。
-        if served_any && eof_count >= 60 {
+        if served_any && eof_count >= max_orphan_eof {
           break
         }
         slept_forever = true
