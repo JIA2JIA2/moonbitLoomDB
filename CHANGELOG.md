@@ -6,6 +6,17 @@
 
 ### Added
 
+- **Store LRU 淘汰（F2 · 轨道 F 资源治理）**：内核 `Store.boxes` 由无界
+  Map 收敛为容量上限（默认 64，对齐 F1 BoxCache 策略）——统一读入口
+  `touch_and_get`（命中续约逻辑时钟，散布 13 个模块的 `boxes.get` 收敛
+  至此；contains/has_box 判断类不续约）；创建/fork/import 计入创建序
+  （touch_new），写点触发 `evict_lru`（按 touched 最小逐出，boxes/
+  statuses/touched 全移除——内存索引语义，get None 可判别，重新
+  create/import 允许）；宿主显式 `set_capacity`（<1 忽略，调整后立即
+  淘汰）。测试 `f2_store_lru_test.mbt` 5 用例（创建序淘汰/访问续约/
+  set_capacity 即时淘汰/fork 参与淘汰/默认容量对齐 F1）；教训：测试
+  预断言不得走 `store.box()`（读副作用 touch 续约会污染 LRU 序——
+  存在性检查用 `has_box`）。内核 480 全绿。
 - **分布式同步 Phase 0 交付（P3 · sync-git）**：CLI `sync-export`/
   `sync-import` 子命令（platform/cli/loombox.py，Python 层 ~120 行，
   内核/bridge 零改动）——bundle=LOOMSYNC1 头（task/fromMachine/双锚）

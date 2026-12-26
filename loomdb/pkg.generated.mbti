@@ -764,6 +764,9 @@ pub(all) struct StateChange {
 pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
+  mut capacity : Int32
+  touched : Map[String, Int64]
+  mut clock : Int64
 }
 pub fn Store::actions(Self, String) -> Result[Array[Action], LoomError]
 pub fn Store::add_action(Self, String, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
@@ -827,6 +830,7 @@ pub fn Store::replay_step(Self, String, Int32) -> Result[Box, LoomError]
 pub fn Store::retract_fact(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::seal_integrity(Self, String) -> Result[Event, LoomError]
 pub fn Store::search(Self, String, String) -> Result[Array[SearchHit], LoomError]
+pub fn Store::set_capacity(Self, Int32) -> Unit
 pub fn Store::set_field_visibility(Self, String, String, String, Bool) -> Result[Event, LoomError]
 pub fn Store::set_merge_strategy(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Store::set_now(Self, String, String) -> Result[Unit, LoomError]

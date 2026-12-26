@@ -2,11 +2,78 @@
 pub struct Store {
   boxes : Map[String, Box]
   statuses : Map[String, String]
+  // F2 LRU 容量上限（默认 64，对齐 F1 BoxCache 策略）——写入触发淘汰、
+  // 读取（touch_and_get）刷新访问时钟。淘汰 = boxes/statuses/touched 全
+  // 移除（内存索引语义，get None 可判别；宿主可重新 create/import）。
+  mut capacity : Int32
+  touched : Map[String, Int64]
+  mut clock : Int64
 }
 
 ///|
 pub fn new_store() -> Store {
-  { boxes: Map([]), statuses: Map([]), }
+  { boxes: Map([]), statuses: Map([]), capacity: 64, touched: Map([]), clock: 0 }
+}
+
+///|
+/// F2 容量调整（宿主显式调用；cap < 1 忽略）。调整后立即触发淘汰检查。
+pub fn Store::set_capacity(self : Store, cap : Int32) -> Unit {
+  if cap < 1 {
+    return
+  }
+  self.capacity = cap
+  self.evict_lru()
+}
+
+///|
+/// F2 LRU touch + get（统一读入口）：命中即续约（逻辑时钟单调递增，
+/// 内核不依赖 @async——touched 最大 = 最近访问）。散布在各模块的
+/// boxes.get(task_id) 统一收敛至此。
+fn Store::touch_and_get(self : Store, task_id : String) -> Box? {
+  match self.boxes.get(task_id) {
+    Some(box) => {
+      self.clock = self.clock + 1
+      self.touched.set(task_id, self.clock)
+      Some(box)
+    }
+    None => None
+  }
+}
+
+///|
+/// F2 容量淘汰：boxes 超限时按 touched 最小（最久未访问；无记录 = 从未
+/// 访问，视为最旧）逐出——boxes/statuses/touched 全移除，对齐 F1
+/// BoxCache「淘汰后状态正确」语义（get None 可判别，重新 create 允许）。
+fn Store::evict_lru(self : Store) -> Unit {
+  while self.boxes.length() > self.capacity {
+    let mut oldest : String? = None
+    let mut oldest_touch : Int64 = 0
+    for task_id in self.boxes.keys() {
+      let touch = match self.touched.get(task_id) {
+        Some(value) => value
+        None => 0
+      }
+      match oldest {
+        Some(_) =>
+          if touch < oldest_touch {
+            oldest = Some(task_id)
+            oldest_touch = touch
+          }
+        None => {
+          oldest = Some(task_id)
+          oldest_touch = touch
+        }
+      }
+    }
+    match oldest {
+      Some(task_id) => {
+        self.boxes.remove(task_id)
+        self.statuses.remove(task_id)
+        self.touched.remove(task_id)
+      }
+      None => break
+    }
+  }
 }
 
 ///|
@@ -36,7 +103,9 @@ pub fn Store::create_box(
     None => ()
   }
   self.boxes.set(task_id, box)
+  self.touch_new(task_id)
   self.statuses.set(task_id, "active")
+  self.evict_lru()
   Ok(box)
 }
 
@@ -63,7 +132,9 @@ pub fn Store::create_templated_box(
     Err(error) => return Err(error)
   }
   self.boxes.set(task_id, box)
+  self.touch_new(task_id)
   self.statuses.set(task_id, "active")
+  self.evict_lru()
   Ok(box)
 }
 
@@ -77,7 +148,7 @@ pub fn Store::fork_box(
   if self.boxes.contains(new_task_id) {
     return Err(BoxExists)
   }
-  let source = match self.boxes.get(source_task_id) {
+  let source = match self.touch_and_get(source_task_id) {
     Some(box) => box
     None => return Err(TaskNotFound)
   }
@@ -87,7 +158,9 @@ pub fn Store::fork_box(
     Err(error) => return Err(error)
   }
   self.boxes.set(new_task_id, forked)
+  self.touch_new(new_task_id)
   self.statuses.set(new_task_id, "active")
+  self.evict_lru()
   Ok(forked)
 }
 
@@ -96,11 +169,13 @@ pub fn Store::archive_box(
   self : Store,
   task_id : String,
 ) -> Result[Unit, LoomError] {
-  if !self.boxes.contains(task_id) {
-    return Err(TaskNotFound)
+  match self.touch_and_get(task_id) {
+    None => return Err(TaskNotFound)
+    Some(_) => {
+      self.statuses.set(task_id, "archived")
+      Ok(())
+    }
   }
-  self.statuses.set(task_id, "archived")
-  Ok(())
 }
 
 ///|
@@ -115,7 +190,7 @@ pub fn Store::put_fact(
   source? : String,
   confidence? : Double,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       box.put_fact(
         subject,
@@ -140,7 +215,7 @@ pub fn Store::add_decision(
   supersedes? : String,
   depends_on? : Array[String],
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       box.add_decision(question, choice, rationale, supersedes?, depends_on?)
     None => Err(TaskNotFound)
@@ -154,7 +229,7 @@ pub fn Store::link_decision(
   decision_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.link_decision(decision_id, dependency)
     None => Err(TaskNotFound)
   }
@@ -165,7 +240,7 @@ pub fn Store::list_decisions(
   self : Store,
   task_id : String,
 ) -> Result[Array[DecisionView], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.list_decisions())
     None => Err(TaskNotFound)
   }
@@ -177,7 +252,7 @@ pub fn Store::why_decision(
   task_id : String,
   decision_id : String,
 ) -> Result[DecisionExplanation, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.why_decision(decision_id)
     None => Err(TaskNotFound)
   }
@@ -189,7 +264,7 @@ pub fn Store::decision_history(
   task_id : String,
   question : String,
 ) -> Result[Array[DecisionView], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.decision_history(question)
     None => Err(TaskNotFound)
   }
@@ -200,7 +275,7 @@ pub fn Store::stale_decisions(
   self : Store,
   task_id : String,
 ) -> Result[Array[StaleDecision], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.stale_decisions())
     None => Err(TaskNotFound)
   }
@@ -217,7 +292,7 @@ pub fn Store::context(
   budget? : ContextBudget,
   template? : String,
 ) -> Result[ContextPack, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       box.context(agent_id, task_id, as_of?, sort?, view?, budget?, template?)
     None => Err(TaskNotFound)
@@ -233,7 +308,7 @@ pub fn Store::add_observation(
   summary : String,
   output_ref? : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       box.add_observation(tool, status, summary, task_id~, output_ref?)
     None => Err(TaskNotFound)
@@ -246,7 +321,7 @@ pub fn Store::add_observations(
   task_id : String,
   observations : Array[ObservationInput],
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.add_observations(observations)
     None => Err(TaskNotFound)
   }
@@ -260,7 +335,7 @@ pub fn Store::add_artifact(
   uri : String,
   content_hash : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.add_artifact(name, uri, content_hash)
     None => Err(TaskNotFound)
   }
@@ -271,7 +346,7 @@ pub fn Store::artifacts(
   self : Store,
   task_id : String,
 ) -> Result[Array[ArtifactView], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.artifact_views())
     None => Err(TaskNotFound)
   }
@@ -287,7 +362,7 @@ pub fn Store::set_policy(
   scope? : String,
 ) -> Result[Event, LoomError] {
   let effective_scope = scope.unwrap_or("box")
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_policy(key, value, enabled, scope=effective_scope)
     None => Err(TaskNotFound)
   }
@@ -302,7 +377,7 @@ pub fn Store::disable_policy(
   scope? : String,
 ) -> Result[Event, LoomError] {
   let effective_scope = scope.unwrap_or("box")
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.disable_policy(key, value, scope=effective_scope)
     None => Err(TaskNotFound)
   }
@@ -313,7 +388,7 @@ pub fn Store::policies(
   self : Store,
   task_id : String,
 ) -> Result[Array[PolicyView], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.list_policies())
     None => Err(TaskNotFound)
   }
@@ -325,7 +400,7 @@ pub fn Store::add_dep(
   task_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.add_dep(task_id, dependency)
     None => Err(TaskNotFound)
   }
@@ -337,7 +412,7 @@ pub fn Store::remove_dep(
   task_id : String,
   dependency : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.remove_dep(task_id, dependency)
     None => Err(TaskNotFound)
   }
@@ -348,7 +423,7 @@ pub fn Store::dependencies(
   self : Store,
   task_id : String,
 ) -> Result[Array[String], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.dependencies())
     None => Err(TaskNotFound)
   }
@@ -361,7 +436,7 @@ pub fn Store::set_task(
   field : String,
   value : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_task(task_id, field, value)
     None => Err(TaskNotFound)
   }
@@ -373,7 +448,7 @@ pub fn Store::history(
   task_id : String,
   field : String,
 ) -> Result[Array[StateChange], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.history(task_id, field)
     None => Err(TaskNotFound)
   }
@@ -384,7 +459,7 @@ pub fn Store::blockers(
   self : Store,
   task_id : String,
 ) -> Result[Array[Blocker], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.blockers(task_id)
     None => Err(TaskNotFound)
   }
@@ -396,7 +471,7 @@ pub fn Store::next(
   task_id : String,
   agent_id : String,
 ) -> Result[Array[Action], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.next(agent_id, task_id)
     None => Err(TaskNotFound)
   }
@@ -408,7 +483,7 @@ pub fn Store::set_now(
   task_id : String,
   date : String,
 ) -> Result[Unit, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_now(date)
     None => Err(TaskNotFound)
   }
@@ -421,7 +496,7 @@ pub fn Store::retract_fact(
   subject : String,
   predicate : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.retract_fact(subject, predicate)
     None => Err(TaskNotFound)
   }
@@ -429,7 +504,7 @@ pub fn Store::retract_fact(
 
 ///|
 pub fn Store::box(self : Store, task_id : String) -> Box? {
-  self.boxes.get(task_id)
+  self.touch_and_get(task_id)
 }
 
 ///|
@@ -470,7 +545,7 @@ pub fn Store::export_box(
   self : Store,
   task_id : String,
 ) -> Result[String, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.export_text())
     None => Err(TaskNotFound)
   }
@@ -481,8 +556,16 @@ pub fn Store::export_events(
   self : Store,
   task_id : String,
 ) -> Result[String, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.export_events_jsonl())
     None => Err(TaskNotFound)
   }
+}
+
+///|
+/// F2 写入点 LRU 登记：创建/fork/import 的盒计入访问序（创建序 = 初始
+/// touched，访问续约由 touch_and_get 推进）——同分淘汰依赖创建序确定性。
+fn Store::touch_new(self : Store, task_id : String) -> Unit {
+  self.clock = self.clock + 1
+  self.touched.set(task_id, self.clock)
 }

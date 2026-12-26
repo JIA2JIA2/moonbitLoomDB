@@ -229,7 +229,7 @@ pub fn Store::set_permission(
   agent_id : String,
   access : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_permission(agent_id, access)
     None => Err(TaskNotFound)
   }
@@ -243,7 +243,7 @@ pub fn Store::set_field_visibility(
   agent_id : String,
   visible : Bool,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_field_visibility(field, agent_id, visible)
     None => Err(TaskNotFound)
   }
@@ -256,7 +256,7 @@ pub fn Store::set_sensitive(
   field : String,
   sensitive : Bool,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_sensitive(field, sensitive)
     None => Err(TaskNotFound)
   }
@@ -267,7 +267,7 @@ pub fn Store::seal_integrity(
   self : Store,
   task_id : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.seal_integrity()
     None => Err(TaskNotFound)
   }
@@ -278,7 +278,7 @@ pub fn Store::verify_integrity(
   self : Store,
   task_id : String,
 ) -> Result[IntegrityReport, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.verify_integrity())
     None => Err(TaskNotFound)
   }

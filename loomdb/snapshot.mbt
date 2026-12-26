@@ -150,7 +150,7 @@ pub fn Store::snapshot(
   task_id : String,
   at? : String,
 ) -> Result[BoxSnapshot, LoomError] {
-  let box = match self.boxes.get(task_id) {
+  let box = match self.touch_and_get(task_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }

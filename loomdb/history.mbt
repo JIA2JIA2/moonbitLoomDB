@@ -92,7 +92,7 @@ pub fn Store::events(
   self : Store,
   task_id : String,
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.events())
     None => Err(TaskNotFound)
   }
@@ -105,7 +105,7 @@ pub fn Store::load_history(
   from : String,
   to : String,
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.load_history(from, to)
     None => Err(TaskNotFound)
   }
@@ -117,7 +117,7 @@ pub fn Store::replay(
   task_id : String,
   events : Array[Event],
 ) -> Result[Box, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.replay(events)
     None => Err(TaskNotFound)
   }
@@ -129,7 +129,7 @@ pub fn Store::replay_step(
   task_id : String,
   position : Int32,
 ) -> Result[Box, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.replay_step(position)
     None => Err(TaskNotFound)
   }

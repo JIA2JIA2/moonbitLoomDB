@@ -646,15 +646,15 @@ pub fn Store::merge_three_way(
   a_id : String,
   b_id : String,
 ) -> Result[Box, LoomError] {
-  let base = match self.boxes.get(base_id) {
+  let base = match self.touch_and_get(base_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
-  let a = match self.boxes.get(a_id) {
+  let a = match self.touch_and_get(a_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
-  let b = match self.boxes.get(b_id) {
+  let b = match self.touch_and_get(b_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
@@ -668,7 +668,7 @@ pub fn Store::set_merge_strategy(
   field : String,
   strategy : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.set_merge_strategy(field, strategy)
     None => Err(TaskNotFound)
   }
@@ -681,7 +681,7 @@ pub fn Store::increment(
   counter : String,
   amount? : Int32,
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.increment(counter, amount?)
     None => Err(TaskNotFound)
   }
@@ -693,7 +693,7 @@ pub fn Store::merge_candidates(
   task_id : String,
   field : String,
 ) -> Result[Array[CandidateView], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.merge_candidates(field)
     None => Err(TaskNotFound)
   }
@@ -704,7 +704,7 @@ pub fn Store::version_vector(
   self : Store,
   task_id : String,
 ) -> Result[Array[VersionEntry], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.version_vector())
     None => Err(TaskNotFound)
   }
@@ -716,7 +716,7 @@ pub fn Store::delta_sync(
   task_id : String,
   vector : Array[VersionEntry],
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.delta_sync(vector))
     None => Err(TaskNotFound)
   }
@@ -727,7 +727,7 @@ pub fn Store::conflict_log(
   self : Store,
   task_id : String,
 ) -> Result[Array[ConflictEntry], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.conflict_log())
     None => Err(TaskNotFound)
   }
@@ -840,15 +840,15 @@ pub fn Store::merge_three_way_dry_run(
   a_id : String,
   b_id : String,
 ) -> Result[MergePreview, LoomError] {
-  let base = match self.boxes.get(base_id) {
+  let base = match self.touch_and_get(base_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
-  let a = match self.boxes.get(a_id) {
+  let a = match self.touch_and_get(a_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
-  let b = match self.boxes.get(b_id) {
+  let b = match self.touch_and_get(b_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
@@ -861,11 +861,11 @@ pub fn Store::merge_dry_run(
   task_id : String,
   source_id : String,
 ) -> Result[MergePreview, LoomError] {
-  let target = match self.boxes.get(task_id) {
+  let target = match self.touch_and_get(task_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
-  let source = match self.boxes.get(source_id) {
+  let source = match self.touch_and_get(source_id) {
     Some(value) => value
     None => return Err(TaskNotFound)
   }
@@ -1017,7 +1017,7 @@ pub fn Store::sync_respond(
   task_id : String,
   request_vector : Array[VersionEntry],
 ) -> Result[SyncMessage, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.sync_respond(request_vector))
     None => Err(TaskNotFound)
   }
@@ -1029,7 +1029,7 @@ pub fn Store::sync_apply(
   task_id : String,
   msg : SyncMessage,
 ) -> Result[MergeReport, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.sync_apply(msg)
     None => Err(TaskNotFound)
   }

@@ -1313,7 +1313,7 @@ pub fn Store::search(
   task_id : String,
   text : String,
 ) -> Result[Array[SearchHit], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.search(text)
     None => Err(TaskNotFound)
   }
@@ -1325,7 +1325,7 @@ pub fn Store::query(
   task_id : String,
   options : QueryOptions,
 ) -> Result[Array[SearchHit], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.query(options)
     None => Err(TaskNotFound)
   }
@@ -1337,7 +1337,7 @@ pub fn Store::aggregate(
   task_id : String,
   group_by : String,
 ) -> Result[Array[AggregateGroup], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.aggregate(group_by)
     None => Err(TaskNotFound)
   }
@@ -1350,7 +1350,7 @@ pub fn Store::stream_search(
   text : String,
   cursor? : String,
 ) -> Result[SearchHit?, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       match cursor {
         Some(value) => box.stream_search(text, cursor=value)
@@ -1366,7 +1366,7 @@ pub fn Store::recursive_dependencies(
   task_id : String,
   max_depth : Int32,
 ) -> Result[Array[DependencyHop], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.recursive_dependencies(max_depth)
     None => Err(TaskNotFound)
   }
@@ -1407,7 +1407,7 @@ pub fn Store::query_across(
   let per_task_limit : Int32? = options.limit
   let hits : Array[SearchHit] = []
   for task_id in task_ids {
-    let box = match self.boxes.get(task_id) {
+    let box = match self.touch_and_get(task_id) {
       Some(value) => value
       None => return Err(TaskNotFound)
     }
@@ -1482,7 +1482,7 @@ pub fn Store::common_dependencies(
   }
   let common : Map[String, Bool] = Map([])
   for index in 0..<task_ids.length() {
-    let box = match self.boxes.get(task_ids[index]) {
+    let box = match self.touch_and_get(task_ids[index]) {
       Some(value) => value
       None => return Err(TaskNotFound)
     }

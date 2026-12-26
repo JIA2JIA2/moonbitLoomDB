@@ -547,7 +547,7 @@ pub fn Store::add_action(
   retry_max_attempts? : Int32,
   plan_id? : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) =>
       box.add_action(
         key,
@@ -569,7 +569,7 @@ pub fn Store::approve_action(
   task_id : String,
   action_id : String,
 ) -> Result[Event, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.approve_action(action_id)
     None => Err(TaskNotFound)
   }
@@ -582,7 +582,7 @@ pub fn Store::complete_action(
   action_id : String,
   observation : ObservationInput,
 ) -> Result[Array[Event], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.complete_action(action_id, observation)
     None => Err(TaskNotFound)
   }
@@ -593,7 +593,7 @@ pub fn Store::actions(
   self : Store,
   task_id : String,
 ) -> Result[Array[Action], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.actions())
     None => Err(TaskNotFound)
   }
@@ -605,7 +605,7 @@ pub fn Store::plan(
   task_id : String,
   goal : String,
 ) -> Result[PlanView, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.plan(goal)
     None => Err(TaskNotFound)
   }

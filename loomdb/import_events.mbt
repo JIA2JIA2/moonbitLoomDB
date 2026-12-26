@@ -607,7 +607,9 @@ pub fn Store::import_events_jsonl(
     Err(error) => return Err(error)
   }
   self.boxes.set(task_id, box)
+  self.touch_new(task_id)
   self.statuses.set(task_id, "active")
+  self.evict_lru()
   Ok(box)
 }
 
@@ -626,6 +628,8 @@ pub fn Store::import_events(
     return Err(BoxExists)
   }
   self.boxes.set(box.task_id, box)
+  self.touch_new(box.task_id)
   self.statuses.set(box.task_id, "active")
+  self.evict_lru()
   Ok(box)
 }

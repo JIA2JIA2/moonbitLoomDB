@@ -130,7 +130,7 @@ pub fn Store::contradictions(
   self : Store,
   task_id : String,
 ) -> Result[Array[FactContradiction], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.contradictions())
     None => Err(TaskNotFound)
   }

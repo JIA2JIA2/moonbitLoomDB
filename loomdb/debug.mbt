@@ -522,7 +522,7 @@ pub fn Store::timeline(
   self : Store,
   task_id : String,
 ) -> Result[Array[TimelineEntry], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.timeline())
     None => Err(TaskNotFound)
   }
@@ -533,7 +533,7 @@ pub fn Store::causal_graph(
   self : Store,
   task_id : String,
 ) -> Result[Array[CausalEdge], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.causal_graph())
     None => Err(TaskNotFound)
   }
@@ -546,7 +546,7 @@ pub fn Store::diff(
   from : String,
   to : String,
 ) -> Result[DiffReport, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.diff(from, to)
     None => Err(TaskNotFound)
   }
@@ -558,7 +558,7 @@ pub fn Store::explain_rules(
   task_id : String,
   agent_id : String,
 ) -> Result[Array[RuleHit], LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => box.explain_rules(agent_id)
     None => Err(TaskNotFound)
   }
@@ -569,7 +569,7 @@ pub fn Store::health(
   self : Store,
   task_id : String,
 ) -> Result[HealthReport, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.health())
     None => Err(TaskNotFound)
   }
@@ -580,7 +580,7 @@ pub fn Store::export_audit(
   self : Store,
   task_id : String,
 ) -> Result[String, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.export_audit())
     None => Err(TaskNotFound)
   }

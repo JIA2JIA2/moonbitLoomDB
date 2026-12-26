@@ -53,7 +53,7 @@ pub fn Store::pack_box(
   self : Store,
   task_id : String,
 ) -> Result[BoxPack, LoomError] {
-  match self.boxes.get(task_id) {
+  match self.touch_and_get(task_id) {
     Some(box) => Ok(box.pack())
     None => Err(TaskNotFound)
   }
