@@ -596,6 +596,11 @@ class FileStore:
     def metadata_path(self, task: str) -> Path:
         return self.task_dir(task) / "box.json"
 
+    def ivf_path(self, task: str) -> Path:
+        """C6 向量索引持久化文件（IVF 索引 + 向量集指纹锚）——独立于
+        三件套（派生缓存语义：锚不符/缺失由内核惰性重建兜底）。"""
+        return self.task_dir(task) / "box.ivf"
+
     def create(self, task: str, agent: str, encrypt: bool = False) -> None:
         directory = self.task_dir(task)
         if (directory / "box.json").exists():
@@ -957,6 +962,81 @@ class LoomBox:
         # 反序列化收尾 warm_derived_indexes 顺带内存构建全部读路径索引（首查零
         # 惰性抖动）；bridge 的 dump_search_index/load_search_index op 保留向后
         # 兼容但 SDK 不再调用。
+        # C6：盘面 box.ivf 加载（锚不符/缺失静默跳过——内核惰性重建兜底），
+        # 重开免 k-means 重建。
+        self._load_ivf()
+
+    # ── C6 向量持久化：IVF 索引随盒保存/重开免重建 ──
+
+    def set_vector(self, vector_id: str, components: list[float]) -> dict[str, Any]:
+        """写入向量（VectorSet 事件）并落盘 IVF 索引（索引随盒保存）。
+
+        事件落盘（events.jsonl/compact bvec 段，P2-13）保证向量本体恢复；
+        box.ivf 缓存 k-means 产物（向量集指纹锚绑定）——重开 load_ivf
+        锚匹配即免 O(N·D·iters) 重建，锚不符由内核惰性重建兜底。"""
+        result = self.apply(
+            [{"op": "set_vector", "vectorId": vector_id, "components": components}]
+        )
+        self._save_ivf()
+        return result
+
+    def search_vectors(
+        self,
+        query: list[float],
+        limit: int | None = None,
+        nprobe: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """盒内向量检索（C5：nprobe 缺省 = 精确暴力，提供 = IVF 近似）。"""
+        payload: dict[str, Any] = {
+            "op": "search_vectors",
+            "taskId": self.task,
+            "agentId": self.agent,
+            "data": self._request_data(),
+            "query": query,
+        }
+        if limit is not None:
+            payload["limit"] = limit
+        if nprobe is not None:
+            payload["nprobe"] = nprobe
+        result = self.bridge.call(payload)
+        return result.get("hits") or []
+
+    def _load_ivf(self) -> bool:
+        """重开加载盘面 IVF 索引（内核锚校验；失败静默——惰性重建兜底）。"""
+        path = self.store.ivf_path(self.task)
+        if not path.exists():
+            return False
+        text = path.read_text(encoding="utf-8")
+        try:
+            result = self.bridge.call(
+                {
+                    "op": "load_ivf",
+                    "taskId": self.task,
+                    "agentId": self.agent,
+                    "data": self._request_data(),
+                    "ivf": text,
+                }
+            )
+            return bool(result.get("loaded"))
+        except LoomError:
+            return False  # 旧 bridge 无 load_ivf op——惰性重建兜底
+
+    def _save_ivf(self) -> None:
+        """dump IVF 索引落盘（写后保存；失败静默——缓存语义，重开惰性重建兜底）。"""
+        try:
+            result = self.bridge.call(
+                {
+                    "op": "dump_ivf",
+                    "taskId": self.task,
+                    "agentId": self.agent,
+                    "data": self._request_data(),
+                }
+            )
+            self.store._write_atomic(
+                self.store.ivf_path(self.task), result.get("ivf", "")
+            )
+        except LoomError:
+            pass
 
     @classmethod
     def create(

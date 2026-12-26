@@ -252,6 +252,9 @@ pub fn Box::health(Self) -> HealthReport
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::import_search_index(Self, Int32, Int32, Array[SearchHit]) -> Bool
 pub fn Box::increment(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
+pub fn Box::ivf_index_anchor(Self) -> String
+pub fn Box::ivf_index_dump(Self) -> Result[String, LoomError]
+pub fn Box::ivf_index_load(Self, String) -> Bool
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::list_decisions(Self) -> Array[DecisionView]
 pub fn Box::list_policies(Self) -> Array[PolicyView]

@@ -1750,6 +1750,26 @@ fn run(
       }
       Err(error) => Err(error)
     }
+  } else if op == "dump_ivf" {
+    // C6：IVF 索引持久化文本导出（LOOMIVF1 行协议 + 向量集指纹锚）——
+    // SDK 落盘 box.ivf，重开 load_ivf 免 k-means 重建。读操作。
+    let text = match box.ivf_index_dump() {
+      Ok(value) => value
+      Err(error) => return Err(error)
+    }
+    Ok(
+      ok_response(cache_hit, [
+        ("ivf", jstr(text)),
+        ("anchor", jstr(box.ivf_index_anchor())),
+      ]),
+    )
+  } else if op == "load_ivf" {
+    // C6：盘面索引加载——内核锚校验 + 结构校验（锚不符/解析失败/成员
+    // 漂移返回 loaded=false，调用方走惰性重建，不报错）。缓存填充非
+    // 状态变更，读权限即可。
+    let text = field_string(input, "ivf")
+    let loaded = box.ivf_index_load(text)
+    Ok(ok_response(cache_hit, [("loaded", jbool(loaded))]))
   } else if op == "fork" {
     let new_task_id = field_string(input, "newTaskId")
     match @loomdb.Box::fork(box, new_task_id) {

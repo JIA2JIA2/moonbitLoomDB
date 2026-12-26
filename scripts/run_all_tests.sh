@@ -65,6 +65,8 @@ run_suite "encrypt box e2e" python3 scripts/encrypt_box_test.py
 run_suite "p0 acceptance" python3 scripts/p0_acceptance.py
 # D5 group commit（moonrun + wasm MVP bridge，产物/运行时缺失时内部 skip）
 run_suite "d5 group commit" python3 scripts/d5_group_commit_test.py
+# C6 向量索引持久化（同上 skip 语义）
+run_suite "c6 vector persist" python3 scripts/c6_vector_persist_test.py
 # 性能门禁（阈值判定 + 趋势对比，scripts/perf_gate.py）：基线本机标定
 # （perf_baseline.json），聚合链负载下阈值含 1.5× 比例余量 + 按指标量级
 # 绝对余量；FAIL 阻断聚合链退出码。

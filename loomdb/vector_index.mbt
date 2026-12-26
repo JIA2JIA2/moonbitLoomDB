@@ -140,3 +140,157 @@ fn ivf_search(
   heap.sort_by(vector_hit_rank)
   heap
 }
+
+// ── C6 向量索引持久化（追加段）──
+// C6 向量索引持久化：IVF 索引随盒保存（dump/load 文本行协议）+ 事件版本
+// 绑定（向量集指纹锚）。向量本体已随 VectorSet 事件持久化（P2-13：
+// events.jsonl / compact bvec 段 / restore roundtrip 见
+// vector_persistence_wbtest）；C6 补的是**索引**的重开免重建——盘面
+// box.ivf 缓存 k-means 产物，重开加载免 O(N·D·iters) 重算，事实写入
+// （向量集不变）不失效索引。
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// C6 向量集版本指纹：vid 升序 + 每向量维度 + 总数的 sha256。向量集
+/// 不变 → 锚不变（事实写入/compact 均不影响 IVF 索引复用——precise
+/// 绑定向量集而非整盒事件流）；set_vector/remove/同 id 换维度 → 锚变
+/// → 盘面索引失效惰性重建。
+pub fn Box::ivf_index_anchor(self : Box) -> String {
+  let ids : Array[String] = []
+  for kv in self.vectors {
+    ids.push(kv.0)
+  }
+  ids.sort_by(fn(a, b) { a.compare(b) })
+  let mut payload = "vset|" + ids.length().to_string()
+  for vid in ids {
+    match self.vectors.get(vid) {
+      Some(vec) =>
+        payload = payload + "|" + vid + "|" + vec.length().to_string()
+      None => ()
+    }
+  }
+  "sha256:" + sha256_hex(payload)
+}
+
+///|
+/// C6 IVF 索引持久化文本（行协议，LOOMSYNC1/LOOMDB1 同风格）：
+///   LOOMIVF1|<向量集指纹锚>
+///   centroid|<dim>|<v1,v2,...>     （按簇序）
+///   member|<簇序>|<vid>            （簇内成员已字典序）
+/// 触发惰性构建（缓存命中 O(1)；重建确定性——k-means 全路径无随机源，
+/// 同向量集 dump 逐字节一致）。
+pub fn Box::ivf_index_dump(self : Box) -> Result[String, LoomError] {
+  let index = self.ivf_index()
+  let lines : Array[String] = []
+  lines.push("LOOMIVF1|" + self.ivf_index_anchor())
+  for centroid in index.centroids {
+    // dim 与值之间用 | 分隔（值内部逗号——与 load 的 split_tokens 契约一致）
+    let values_text : Array[String] = []
+    for value in centroid {
+      values_text.push(value.to_string())
+    }
+    lines.push(
+      "centroid|" + centroid.length().to_string() + "|" + values_text.join(","),
+    )
+  }
+  for i in 0..<index.members.length() {
+    for vid in index.members[i] {
+      lines.push("member|" + i.to_string() + "|" + vid)
+    }
+  }
+  Ok(lines.join("\n"))
+}
+
+///|
+/// C6 IVF 索引加载（重开免重建）：解析 + 锚校验（与当前向量集指纹一致）
+/// + 结构校验（全部质心同维、成员存在于向量集且维度匹配质心——盘面与
+/// 状态漂移一律拒绝）→ 命中填充 ivf_index_cache 返回 true；锚不符/解析
+/// 失败/成员漂移 → false（调用方走惰性重建，不报错——模糊盘面输入不
+/// panic，K3 风格）。
+pub fn Box::ivf_index_load(self : Box, text : String) -> Bool {
+  let lines = Array::from_iter(text.split("\n"))
+  if lines.length() < 1 {
+    return false
+  }
+  let header = split_tokens(lines[0].to_owned())
+  if header.length() != 2 || header[0] != "LOOMIVF1" {
+    return false
+  }
+  if header[1] != self.ivf_index_anchor() {
+    return false
+  }
+  let centroids : Array[Array[Double]] = []
+  let members : Array[Array[String]] = []
+  for index in 1..<lines.length() {
+    let line = lines[index].trim().to_owned()
+    if line.is_empty() {
+      continue
+    }
+    let tokens = split_tokens(line)
+    if tokens[0] == "centroid" {
+      if tokens.length() != 3 {
+        return false
+      }
+      let dim = match parse_int(tokens[1]) {
+        Some(value) => value
+        None => return false
+      }
+      let values : Array[Double] = []
+      for part in tokens[2].split(",") {
+        match parse_double_opt(part.to_owned()) {
+          Some(value) => values.push(value)
+          None => return false
+        }
+      }
+      if values.length() != dim || dim == 0 {
+        return false
+      }
+      if centroids.length() > 0 &&
+        centroids[0].length() != values.length() {
+        return false
+      }
+      centroids.push(values)
+      members.push([])
+    } else if tokens[0] == "member" {
+      if tokens.length() != 3 || centroids.is_empty() {
+        return false
+      }
+      let cluster = match parse_int(tokens[1]) {
+        Some(value) => value
+        None => return false
+      }
+      if cluster < 0 || cluster >= centroids.length() {
+        return false
+      }
+      let vid = tokens[2]
+      match self.vectors.get(vid) {
+        Some(vec) =>
+          if vec.length() != centroids[cluster].length() {
+            return false
+          }
+        None => return false
+      }
+      members[cluster].push(vid)
+    } else {
+      return false
+    }
+  }
+  // 全部质心维度须与向量集维度一致（向量集非空时）
+  let head : Array[String] = []
+  for kv in self.vectors {
+    head.push(kv.0)
+  }
+  if head.length() > 0 {
+    let dim = match self.vectors.get(head[0]) {
+      Some(vec) => vec.length()
+      None => 0
+    }
+    for centroid in centroids {
+      if centroid.length() != dim {
+        return false
+      }
+    }
+  }
+  self.ivf_index_cache = Some({ centroids, members, })
+  true
+}
