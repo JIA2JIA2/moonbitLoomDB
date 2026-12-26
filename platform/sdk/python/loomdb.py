@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import json
 import pathlib
 import os
 import subprocess
 import threading
 import urllib.parse
+import zlib
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
@@ -295,6 +297,10 @@ class Bridge:
         # （lastSnapshotClock）+ merge 增量响应 + v4 组合 data（snapshot+delta）。
         # 旧 bridge 忽略未知字段，仍按旧行为返回全量 events（能力探测降级）。
         payload.setdefault("protocolVersion", 4)
+        # F5 传输压缩协商：声明宿主支持 gzip 解压——bridge 压缩白名单
+        # 大文本响应字段（"GZ:" 前缀 + base64(zlib)）。旧 bridge 忽略
+        # 未知字段返回原文（自动降级，零兼容风险）。
+        payload.setdefault("enc", "gzip")
         task_id = payload.get("taskId", "")
         # P3 残余修复：invalidate 后首次调用带 reload=true——bridge 端
         # get_or_load 走 load_box 全量重载（cache-hit 忽略 data 的语义缺口）。
@@ -384,8 +390,27 @@ class Bridge:
             raise LoomError(result.get("code", "E_BRIDGE_FAILED"))
         return result
 
+    # F5 传输压缩：bridge 协商 enc=gzip 后，白名单大文本字段带 "GZ:"
+    # 前缀（自描述）——base64(zlib(utf8 原文))。逐字段检测前缀还原，
+    # 未压缩字段原样（小文本 bridge 侧压缩无收益自动回退原文）。
+    _GZ_FIELDS = ("events", "appendedEvents", "snapshot", "audit")
+    _GZ_PREFIX = "GZ:"
+
+    def _decode_gzip_fields(self, result: dict[str, Any]) -> None:
+        """响应压缩字段解压（原地）：GZ: 前缀 → base64 解码 + zlib 解压。"""
+        for field in self._GZ_FIELDS:
+            value = result.get(field)
+            if isinstance(value, str) and value.startswith(self._GZ_PREFIX):
+                result[field] = (
+                    zlib.decompress(base64.b64decode(value[len(self._GZ_PREFIX):]))
+                    .decode("utf-8")
+                )
+
     def _update_cache_state(self, task_id: str, result: dict[str, Any]) -> None:
         """根据 bridge 返回的 cacheHit 字段更新本地 _cache_tasks。"""
+        # F5：响应解压单点覆盖（persistent/respawn/one-shot 三条路径的
+        # result 都经此处，解码必须先于缓存消费与返回）。
+        self._decode_gzip_fields(result)
         if not task_id:
             return
         # 仅持久模式可标记缓存：one-shot 每次都是新进程（无 BoxCache），

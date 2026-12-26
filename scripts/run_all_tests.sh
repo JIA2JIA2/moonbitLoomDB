@@ -71,6 +71,8 @@ run_suite "c6 vector persist" python3 scripts/c6_vector_persist_test.py
 run_suite "f3 freshness" python3 scripts/f3_freshness_test.py
 # F4 孤儿进程治理（EOF 自杀窗口 env 化 + 回收通道；moonrun + wasm，同上 skip 语义）
 run_suite "f4 orphan" python3 scripts/f4_orphan_test.py
+# F5 传输压缩（响应 gzip：内核 deflate 固定哈夫曼 + 宿主 zlib 反解；同上 skip 语义）
+run_suite "f5 transfer" python3 scripts/f5_transfer_test.py
 # 性能门禁（阈值判定 + 趋势对比，scripts/perf_gate.py）：基线本机标定
 # （perf_baseline.json），聚合链负载下阈值含 1.5× 比例余量 + 按指标量级
 # 绝对余量；FAIL 阻断聚合链退出码。

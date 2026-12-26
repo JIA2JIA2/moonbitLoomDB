@@ -2,6 +2,8 @@
 package "JIA2JIA2/loomdb/loomdb"
 
 // Values
+pub fn adler32(Array[UInt32]) -> UInt32
+
 pub fn aead_decrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]?
 
 pub fn aead_encrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]
@@ -97,6 +99,8 @@ pub fn unpack_events(EventPack) -> Result[Array[Event], LoomError]
 pub fn utf8_decode(Array[UInt32]) -> String?
 
 pub fn verify_event(Event, String, String) -> Bool
+
+pub fn zlib_compress_text_if_worth(String) -> String?
 
 // Errors
 

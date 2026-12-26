@@ -162,6 +162,55 @@ async fn resolve_payload(input : @json.Json, buf : LineBuf) -> @json.Json {
 }
 
 ///|
+/// F5 响应压缩：请求声明 "enc":"gzip" 时，白名单大文本字段压缩为
+/// "GZ:" + base64(zlib(utf8(原文)))（自描述前缀，宿主逐字段检测还原；
+/// 小字段/压缩无收益由 zlib_compress_text_if_worth 内部回退原文）。
+/// 无协商 → 原样返回（旧客户端零改动自动降级）。错误响应不压缩。
+fn compress_response_fields(input : @json.Json, value : @json.Json) -> @json.Json {
+  if field_string(input, "enc") != "gzip" {
+    return value
+  }
+  match value {
+    Object(fields) => {
+      let map : Map[String, @json.Json] = Map([])
+      let mut changed = false
+      for (key, v) in fields {
+        if response_compressible_field(key) {
+          match v {
+            String(text) =>
+              match @loomdb.zlib_compress_text_if_worth(text) {
+                Some(encoded) => {
+                  map.set(key, jstr("GZ:" + encoded))
+                  changed = true
+                }
+                None => map.set(key, v)
+              }
+            _ => map.set(key, v)
+          }
+        } else {
+          map.set(key, v)
+        }
+      }
+      if changed {
+        map.set("enc", jstr("gzip"))
+      }
+      @json.Json::object(map)
+    }
+    _ => value
+  }
+}
+
+///|
+/// 压缩白名单：响应方向的大文本字段（events/appendedEvents/snapshot/
+/// audit——grep 全部 export_* 响应构造点确认）；stateHash 等小字段不压
+fn response_compressible_field(key : String) -> Bool {
+  key == "events" ||
+    key == "appendedEvents" ||
+    key == "snapshot" ||
+    key == "audit"
+}
+
+///|
 /// 构造成功响应，统一带 ok + cacheHit 字段，其余字段由调用方追加。
 fn ok_response(
   cache_hit : Bool,
@@ -1897,7 +1946,7 @@ async fn main {
     }
     let input = resolve_payload(input, LineBuf::new())
     match run(cache, input) {
-      Ok(value) => println(value.stringify())
+      Ok(value) => println(compress_response_fields(input, value).stringify())
       Err(error) => println(error_json(error.code()))
     }
     return
@@ -1948,7 +1997,7 @@ async fn main {
           match run(cache, input) {
             Ok(value) => {
               served_any = true
-              @stdio.stdout.text.write(value.stringify() + "\n")
+              @stdio.stdout.text.write(compress_response_fields(input, value).stringify() + "\n")
             }
             Err(error) => {
               served_any = true

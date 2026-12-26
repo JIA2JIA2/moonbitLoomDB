@@ -6,6 +6,25 @@
 
 ### Added
 
+- **传输压缩（F5 · 轨道 F 资源治理，协议 gzip 模式）**：bridge 响应
+  大文本字段（events/appendedEvents/snapshot/audit）压缩传输——内核
+  纯 MoonBit 实现 deflate 固定哈夫曼（RFC 1951 §3.2.6 表 + length/
+  dist 静态表）+ LZ77 滑窗贪心匹配（哈希链深度 64，覆盖区间全登记）
+  + adler32（NMAX 批取模）+ zlib 容器（RFC 1950），复用 crypto 层
+  base64；**解压由宿主标准库承担**（方案 B：响应方向 only，Python
+  zlib/Node zlib/Go compress 全内置）——内核零 inflate 依赖。
+  协商机制：请求声明 `"enc":"gzip"`（对齐 protocolVersion 能力探测
+  降级模式，旧 bridge 忽略未知字段自动降级）→ 压缩字段值带 `"GZ:"`
+  自描述前缀（base64(zlib(utf8 原文))），worth 阈值（≥1024 字节且
+  base64 后更短）内小字段自动回退原文；无协商 → 原样 JSON（旧客户端
+  零改动）。实测压缩率：200 事件盒 export 响应 96185 → 11011 字节
+  （**降至 11%**，键名重复度高的 JSONL 是 gzip 最优场景）。SDK 侧
+  Python 先行（请求 enc 声明 + `_update_cache_state` 单点解压覆盖
+  persistent/respawn/one-shot 三路径），JS/Go 登记残余。测试
+  `scripts/f5_transfer_test.py` 8 断言挂聚合链（23→24 套件）；
+  内核 wbtest 锚 adler32 向量（Wikipedia 0x11E60398）/zlib 容器结构/
+  压缩比。命名避让：仓库 P0-d 已占「协议 v4」（组合段），本条目为
+  gzip 传输模式（enc 协商），非协议版本号递进。
 - **孤儿进程治理加固（F4 · 轨道 F 资源治理）**：bridge EOF 自杀窗口
   env 化（`LOOMBOX_BRIDGE_EOF_MAX`，默认 60 ≈ 60s，非法/负值 clamp 至
   1）——探针/CI 设小值即可加速验证「宿主死亡 → bridge 自杀」，孤儿
