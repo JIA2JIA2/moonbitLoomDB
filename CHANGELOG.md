@@ -46,6 +46,11 @@
 
 ### Added
 
+- **wasm-gc `-O0` workaround 状态验证（F8 · 轨道 F 运行时）**：F8 原计划
+  移除 wasm-gc `--release` 的 `-O0` workaround（等上游 moonc 修复
+  link-core ICE）。**2026-12-28 验证：ICE 仍存在**——`moonc link-core`
+  在 wasm-gc `--release` 下仍崩溃，输出 ICE 报告链接。workaround 不能
+  移除，继续保留 debug 构建。CI 注释已更新标注验证日期。
 - **wasm 体积与启动优化门禁（F7 · 轨道 F 运行时）**：当前 wasm 产物
   体积（gzip 后）已远低于 500KB，但 **CI 无体积门禁**——回归后体积
   膨胀无人知晓。本次新增：

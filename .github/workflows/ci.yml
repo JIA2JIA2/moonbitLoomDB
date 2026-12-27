@@ -69,7 +69,8 @@ jobs:
 
       - name: Build ${{ matrix.target }}
         run: |
-          # wasm-gc --release 触发 moonc v1.0.0-rc1 link-core ICE（编译器 bug），
+          # F8 (2026-12-28 验证)：wasm-gc --release 仍触发 moonc link-core ICE
+          # （https://github.com/moonbitlang/moonbit-docs/issues/new?template=ice.md）。
           # debug 构建通过且功能完全等价；等上游修完再加 --release。
           if [ "${{ matrix.target }}" = "wasm-gc" ]; then
             moon build --target ${{ matrix.target }}      # debug，无 --release
