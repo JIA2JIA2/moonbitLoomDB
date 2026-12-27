@@ -27,6 +27,9 @@ const EXPECTED_TOOLS = [
   "loombox_retract_artifact",
   "loombox_retract_decision",
   "loombox_clear_field",
+  "loombox_search",
+  "loombox_merge",
+  "loombox_audit",
 ];
 
 // moon clean 只清 _build 不清 dist：半缺失时回退 dist 产物（同一构建输出）。

@@ -133,6 +133,49 @@ const TOOLS = [
       required: ["task", "field"],
     },
   },
+  {
+    name: "loombox_search",
+    description: "Search facts/decisions/observations in a task box by text, kind, or field.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        agent: { type: "string" },
+        kind: { type: "string" },
+        field: { type: "string" },
+        value: { type: "string" },
+        limit: { type: "number" },
+        root: { type: "string" },
+      },
+      required: ["task"],
+    },
+  },
+  {
+    name: "loombox_merge",
+    description: "Merge external events into a task box (incremental apply from another source).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        agent: { type: "string" },
+        events: { type: "string", description: "JSONL events to merge" },
+        root: { type: "string" },
+      },
+      required: ["task", "events"],
+    },
+  },
+  {
+    name: "loombox_audit",
+    description: "Export audit log entries for a task box (G6 security audit trail).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task"],
+    },
+  },
 ];
 
 // ── 精简文件存储（对照 FileStore 语义）─────────────────────────
@@ -451,6 +494,55 @@ async function callTool(name, args = {}) {
     }
     if (name === "loombox_list") {
       return okText(dump(listBoxes(root)));
+    }
+    if (name === "loombox_search") {
+      const agentId = args.agent || readBoxAgent(root, args.task);
+      const { data, changed } = readDataForRequest(root, args.task);
+      const payload = {
+        op: "search",
+        taskId: args.task,
+        agentId,
+        data,
+        ...(changed ? { reload: true } : {}),
+      };
+      if (args.kind) payload.kind = args.kind;
+      if (args.field) payload.field = args.field;
+      if (args.value) payload.value = args.value;
+      if (args.limit) payload.limit = args.limit;
+      const result = await client.call(payload);
+      return okText(dump(result.hits || result));
+    }
+    if (name === "loombox_audit") {
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "audit",
+        taskId: args.task,
+        agentId: readBoxAgent(root, args.task),
+        data,
+        ...(changed ? { reload: true } : {}),
+      });
+      return okText(dump(result.audit || result));
+    }
+    if (name === "loombox_merge") {
+      const agentId = args.agent || readBoxAgent(root, args.task);
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "merge",
+        taskId: args.task,
+        agentId,
+        data,
+        ...(changed ? { reload: true } : {}),
+        events: args.events,
+      });
+      const appended = result.appendedEvents;
+      if (appended !== undefined && appended !== null) {
+        appendEvents(root, args.task, appended);
+      } else {
+        saveEventsAll(root, args.task, result.events);
+      }
+      saveSnapshotFile(root, args.task, result.snapshot);
+      updateFingerprint(root, args.task);
+      return okText(`merged ok ${result.stateHash}`);
     }
     const writeOp = WRITE_OPS[name];
     if (writeOp) {

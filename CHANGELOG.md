@@ -46,6 +46,18 @@
 
 ### Added
 
+- **MCP 工具集扩展（J1 · 轨道 J 平台生态）**：MCP server 原有 10 个工具
+  （context/next/why/check/list/4×retract/clear_field），**缺检索/合并/
+  审计类**。本次新增 3 个工具：
+  - **`loombox_search`**：按 text/kind/field/value/limit 搜索盒内
+    facts/decisions/observations（复用 bridge `search` op，C4 倒排索引
+    快路径生效）。
+  - **`loombox_merge`**：合并外部 JSONL 事件到盒（复用 bridge `merge`
+    op，增量 apply + 落盘快照/事件）。
+  - **`loombox_audit`**：导出 G6 审计日志（复用 bridge `audit` op）。
+  - 全部走外部写感知（readDataForRequest → reload=true 检测），与现有
+    写工具同一落盘路径（appendedEvents 增量 / 全量回退）。
+  - MCP 回归 18/18 全绿。
 - **KDF 成本可调（G3 · 轨道 G 加密与安全）**：SDK 已有
   `DEFAULT_KDF_ITERATIONS = 100_000` + `LOOMBOX_KDF_ITERATIONS` env var
   覆盖 + `box.json` 记录 iterations，但**内核只校验 `iterations < 1`**——
