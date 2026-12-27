@@ -67,6 +67,12 @@
   kill 其一。重开校验契约：events.jsonl 无半行撕裂、盘面行数 ≥ 已确认数
   （已确认永不丢）、两次独立重开 hash 相同（重放确定性）、行数单调不回退。
   - 此前 26 套件链未覆盖此混沌场景；接入后 27 passed。
+- **多进程并发压力测试接入（K3 · 轨道 K 测试质量）**：既有
+  `scripts/stress_concurrent.py` 此前为 standalone 探针，现挂入
+  `run_all_tests.sh` 聚合链。20 独立进程（各自身份）并发写同一加密盒，
+  每进程 5 条观测——校验契约：无丢失（失败 0）、事件坐标唯一、20 作者
+  全部到齐、全部可解密 + stateHash 稳定、重开 hash 一致。
+  - 此前 27 套件链未覆盖此并发压力场景；接入后 28 passed。
 - **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
   `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
   add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获
