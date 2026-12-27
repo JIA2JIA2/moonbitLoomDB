@@ -1,6 +1,6 @@
 # LoomDB · 多 Agent 记忆内核
 
-> 本地优先 · 事件溯源 · 确定性强
+> 本地优先 · 事件溯源 · 确定性强 · 当前版本 **0.4.0**
 
 LoomDB 把任务过程中的事实、状态、决策、观测和产物记录为可回放的事件，向 Agent 提供**上下文、解释与下一步动作**。核心用 [MoonBit](https://moonbitlang.com) 实现，一份源码可编译为 **Native / Wasm / Wasm-GC / JS** 四端。
 
