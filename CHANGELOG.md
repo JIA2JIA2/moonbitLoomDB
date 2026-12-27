@@ -46,6 +46,15 @@
 
 ### Added
 
+- **wasm 体积与启动优化门禁（F7 · 轨道 F 运行时）**：当前 wasm 产物
+  体积（gzip 后）已远低于 500KB，但 **CI 无体积门禁**——回归后体积
+  膨胀无人知晓。本次新增：
+  - **`wasm-size-gate` job**（`.github/workflows/ci.yml`）：构建 wasm
+    release + wasm-gc debug，gzip 后逐个检查 ≤512000 bytes（500KB），
+    超限则 CI 失败。
+  - 本地实测：wasm release gzip=216KB、wasm-gc debug gzip=290KB——
+    均远低于 500KB 门禁，有充足余量。
+  - 体积数据记录：CI 输出每个产物的 raw/gzip 大小，便于追踪趋势。
 - **并行 replay / 索引构建框架（F6 · 轨道 F 运行时）**：MoonBit/wasm
   当前单线程，事件 apply 有依赖（decision→fact）不能真并行。但
   **索引构建**（倒排/实体/向量）每个事件独立提取，可按类型分片后独立

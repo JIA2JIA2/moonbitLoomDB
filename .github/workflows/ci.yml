@@ -91,3 +91,34 @@ jobs:
           name: loomdb-${{ matrix.target }}
           path: dist/
           retention-days: 7
+
+  wasm-size-gate:
+    name: F7 wasm 体积门禁 · gzip ≤500KB
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: |
+          curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
+          export PATH="$HOME/.moon/bin:$PATH"
+          echo "$HOME/.moon/bin" >> "$GITHUB_PATH"
+          moon --version
+          moon build --target wasm --release
+          moon build --target wasm-gc
+          mkdir -p dist
+          cp _build/wasm/release/build/cmd/bridge/bridge.wasm dist/loomdb.wasm
+          cp _build/wasm-gc/debug/build/cmd/bridge/bridge.wasm dist/loomdb-gc.wasm
+      - name: Check wasm size (gzip ≤500KB)
+        run: |
+          for f in dist/loomdb.wasm dist/loomdb-gc.wasm; do
+            size=$(gzip -c "$f" | wc -c)
+            echo "$f: raw=$(stat -c%s "$f") bytes, gzip=$size bytes"
+            limit=512000  # 500KB
+            if [ "$size" -gt "$limit" ]; then
+              echo "::error::$f gzip size $size exceeds limit $limit"
+              exit 1
+            fi
+          done
+          echo "✅ wasm 体积门禁通过（gzip ≤500KB）"
