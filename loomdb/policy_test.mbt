@@ -203,3 +203,68 @@ test "store policy writes cover listing and missing boxes" {
     "E_TASK_NOT_FOUND",
   )
 }
+
+///|
+// I9：TTL 自动归档——设 retention=N 后 apply_retention 把最早事件 compact 进
+// base，仅保留最近 N 个热事件；stateHash 不变（compact hash 不变契约）。
+test "I9 apply_retention archives oldest events" {
+  let b = expect(@loomdb.create_box("i9-ttl", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s1", "p", "v1"))
+  let _ = expect(b.put_fact("s2", "p", "v2"))
+  let _ = expect(b.put_fact("s3", "p", "v3"))
+  let _ = expect(b.put_fact("s4", "p", "v4"))
+  // 保留最近 2 个事件。
+  let _ = expect(b.set_policy("retention", "2", true))
+  let before = b.state_hash()
+  let report = expect(b.apply_retention())
+  // 5 事件（4 fact + 1 policy），保留最近 2 个 → 归档最早 3 个，kept=2。
+  match report {
+    Some(rep) => {
+      assert_eq(rep.removed, 3)
+      assert_eq(rep.kept, 2)
+    }
+    None => assert_true(false)
+  }
+  // stateHash 逐字节不变（compact hash 不变契约）。
+  assert_eq(b.state_hash(), before)
+}
+
+///|
+// I9：未设 retention / ttl >= 事件数 → apply_retention 返回 None 不动作。
+test "I9 apply_retention no-op when below threshold" {
+  let b = expect(@loomdb.create_box("i9-noop", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s1", "p", "v1"))
+  let _ = expect(b.put_fact("s2", "p", "v2"))
+  // 未设 retention → None。
+  match expect(b.apply_retention()) {
+    Some(_) => assert_true(false)
+    None => ()
+  }
+  // 设 retention=5（>= 2 事件）→ None（没有可归档的前缀）。
+  let _ = expect(b.set_policy("retention", "5", true))
+  match expect(b.apply_retention()) {
+    Some(_) => assert_true(false)
+    None => ()
+  }
+  // 非法 value（非数字）→ None。
+  let _ = expect(b.set_policy("retention", "abc", true))
+  match expect(b.apply_retention()) {
+    Some(_) => assert_true(false)
+    None => ()
+  }
+}
+
+///|
+// I9：disabled retention policy 不触发归档。
+test "I9 disabled retention does not archive" {
+  let b = expect(@loomdb.create_box("i9-disabled", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s1", "p", "v1"))
+  let _ = expect(b.put_fact("s2", "p", "v2"))
+  let _ = expect(b.put_fact("s3", "p", "v3"))
+  let _ = expect(b.set_policy("retention", "1", true))
+  let _ = expect(b.disable_policy("retention", "1"))
+  match expect(b.apply_retention()) {
+    Some(_) => assert_true(false)
+    None => ()
+  }
+}

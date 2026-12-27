@@ -3676,6 +3676,59 @@ pub fn Box::disable_policy(
 }
 
 ///|
+/// I9：TTL 自动归档。读盒内 `retention` policy（scope="box"、key="retention"、
+/// enabled），其 value 为保留的事件数 N——自动把**最早的 (ordered.length - N)**
+/// 个事件 compact 进 base 冷段（保留最近 N 个热事件）。
+///
+/// 返回 `Some(CompactReport)` 表示已触发归档；`None` 表示无需归档（未设
+/// retention policy / value 非法 / 没有可归档的前缀）。复用既有 `compact`
+/// 的 hash 不变契约——**stateHash 不因此改动**。
+pub fn Box::apply_retention(self : Box) -> Result[CompactReport?, LoomError] {
+  let ttl = self.retention_ttl()
+  if ttl < 0 {
+    // 未设 / disabled / value 非法 → 无需归档。
+    return Ok(None)
+  }
+  let (ordered, _, _) = self.build_event_index()
+  let dropped = match self.base {
+    Some(base) => base.events_dropped
+    None => 0
+  }
+  // 保留最近 ttl 个事件 → 需归档 ordered.length - ttl 个前缀。
+  if ttl >= ordered.length() {
+    return Ok(None)
+  }
+  let prefix_count = ordered.length() - ttl
+  // compact(at) 的 at 是「切点事件 id」（parse_snapshot_at 要求 E 前缀），
+  // 归档 ordered[0..prefix_count)，即切点 = ordered[prefix_count - 1].id。
+  let cutoff_id = ordered[prefix_count - 1].id
+  match self.compact(at=cutoff_id) {
+    Ok(report) => Ok(Some(report))
+    Err(error) => Err(error)
+  }
+}
+
+///|
+/// 读 retention policy 的保留事件数；未设/disabled/非法返回 -1。
+fn Box::retention_ttl(self : Box) -> Int {
+  let storage_key = policy_storage_key("box", "retention")
+  let policy = match self.policies.get(storage_key) {
+    Some(value) => value
+    None => return -1
+  }
+  if !policy.enabled {
+    return -1
+  }
+  let parsed : Int? = Some(@string.parse_int(policy.value)) catch {
+    _ => None
+  }
+  match parsed {
+    Some(n) if n >= 0 => n
+    _ => -1
+  }
+}
+
+///|
 fn valid_event(event : Event) -> Bool {
   let kind_valid = match event.kind {
     FactSet(

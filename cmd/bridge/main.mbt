@@ -1477,6 +1477,20 @@ fn run(
         ("actualHash", jstr(actual_text)),
       ]),
     )
+  } else if op == "apply_retention" {
+    // I9：TTL 自动归档——按盒内 retention policy 把最早事件 compact 进 base。
+    match box.apply_retention() {
+      Ok(None) => Ok(ok_response(cache_hit, [("archived", jnum(0))]))
+      Ok(Some(report)) =>
+        Ok(
+          ok_response(cache_hit, [
+            ("archived", jnum(report.removed)),
+            ("kept", jnum(report.kept)),
+            ("stateHash", jstr(report.state_hash)),
+          ]),
+        )
+      Err(error) => Err(error)
+    }
   } else if op == "compact" {
     // B5 量化探针入口 → D3 冷热分层落盘通道：Store::compact 直通（at 可选
     // ——全切/at 切点两形态）。响应回传 suffix events（热段 JSONL）与完整

@@ -1729,6 +1729,28 @@ class LoomBox:
             "actualHash": result.get("actualHash", ""),
         }
 
+    def apply_retention(self) -> dict[str, Any]:
+        """I9：TTL 自动归档。读盒内 retention policy（set_policy("retention",
+        N, true)），把最早的 (事件数 - N) 个事件自动 compact 进 base 冷段，
+        保留最近 N 个热事件。stateHash 不变（compact hash 不变契约）。
+
+        返回 {archived, kept, stateHash}；archived=0 表示无需归档（未设
+        retention / ttl >= 事件数 / disabled）。"""
+        result = self.bridge.call(
+            {
+                "op": "apply_retention",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self._request_data(),
+            }
+        )
+        archived = int(result["archived"])
+        return {
+            "archived": archived,
+            "kept": int(result.get("kept", 0)),
+            "stateHash": result.get("stateHash", ""),
+        }
+
     def fork(self, new_task_id: str) -> "LoomBox":
         """Fork 当前 box 到一个新 task_id，事件和派生状态自动重写。
 

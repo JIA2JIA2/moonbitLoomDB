@@ -66,6 +66,15 @@
   - 接入 bridge `verify_base` op + Python SDK `LoomBox.verify_base(hash)`。
   - 测试：新增 2 用例（篡改 base 归约态判伪并返回期望/实际哈希、verify_base
     只读不改 stateHash）；内核 494/494 全绿。
+- **TTL 自动归档（I9 · 轨道 I 语义与 API）**：新增 `Box::apply_retention()`——
+  读盒内 `retention` policy（`set_policy("retention", N, true)`），把最早的
+  `(事件数 - N)` 个事件自动 compact 进 base 冷段，仅保留最近 N 个热事件。
+  未设 / disabled / value 非法 / ttl >= 事件数时返回 None 不动作。复用既有
+  `compact` 的 hash 不变契约——**stateHash 不因此改动**。
+  - 接入 bridge `apply_retention` op + Python SDK `LoomBox.apply_retention()`
+    （返回 `{archived, kept, stateHash}`）。
+  - 测试：新增 3 用例（按 retention 归档最早事件且 stateHash 不变、未设/
+    超阈值/非法 value 不动作、disabled policy 不归档）；内核 497/497 全绿。
 
 ### Added
 
