@@ -670,7 +670,11 @@ pub fn Box::set_action_completion(
     Some(_) => ()
     None => return Err(ActionNotFound)
   }
-  Ok(self.append(SecuritySet("action_completion", action_id, "", ratio.to_string())))
+  Ok(
+    self.append(
+      SecuritySet("action_completion", action_id, "", ratio.to_string()),
+    ),
+  )
 }
 
 ///|
@@ -724,7 +728,7 @@ pub fn Box::plan_completion(self : Box, plan_id : String) -> Double {
   let mut count = 0
   for id in self.action_ids {
     match self.actions.get(id) {
-      Some(state) => {
+      Some(state) =>
         if state.plan_id == plan_id {
           count = count + 1
           if state.status == "done" {
@@ -740,7 +744,6 @@ pub fn Box::plan_completion(self : Box, plan_id : String) -> Double {
             }
           }
         }
-      }
       None => ()
     }
   }

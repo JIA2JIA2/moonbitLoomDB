@@ -9,7 +9,9 @@
 test "I4 add_artifact_cas computes sha256 pointer" {
   let box = expect(@loomdb.create_box("i4-cas", agent_id="agent:writer"))
   let content = "hello world"
-  let (event, content_hash) = expect(box.add_artifact_cas("report.txt", content))
+  let (event, content_hash) = expect(
+    box.add_artifact_cas("report.txt", content),
+  )
 
   // content_hash 应为 sha256("hello world") 的 hex 前缀。
   assert_eq(content_hash.length(), 64) // sha256 hex = 64 chars

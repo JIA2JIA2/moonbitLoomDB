@@ -9,16 +9,21 @@
 test "I3 find_overlapping_facts detects overlapping windows" {
   let box = expect(@loomdb.create_box("i3-overlap", agent_id="agent:writer"))
   // 写入一个带有效期的事实：[2026-01-01, 2026-01-31]
-  let _ = expect(box.put_fact(
-    "repo",
-    "status",
-    "active",
-    valid_from="2026-01-01",
-    valid_to="2026-01-31",
-  ))
+  let _ = expect(
+    box.put_fact(
+      "repo",
+      "status",
+      "active",
+      valid_from="2026-01-01",
+      valid_to="2026-01-31",
+    ),
+  )
 
   // 用一个重叠窗口查询：[2026-01-15, 2026-02-15]——应命中。
-  let overlaps = box.find_overlapping_facts(Some("2026-01-15"), Some("2026-02-15"))
+  let overlaps = box.find_overlapping_facts(
+    Some("2026-01-15"),
+    Some("2026-02-15"),
+  )
   assert_eq(overlaps.length(), 1)
   assert_eq(overlaps[0].object, "active")
 }
@@ -27,16 +32,21 @@ test "I3 find_overlapping_facts detects overlapping windows" {
 // I3：不重叠的窗口不命中。
 test "I3 find_overlapping_facts excludes non-overlapping" {
   let box = expect(@loomdb.create_box("i3-nonoverlap", agent_id="agent:writer"))
-  let _ = expect(box.put_fact(
-    "repo",
-    "status",
-    "active",
-    valid_from="2026-01-01",
-    valid_to="2026-01-31",
-  ))
+  let _ = expect(
+    box.put_fact(
+      "repo",
+      "status",
+      "active",
+      valid_from="2026-01-01",
+      valid_to="2026-01-31",
+    ),
+  )
 
   // 窗口 [2026-02-01, 2026-02-28] 不重叠——不命中。
-  let overlaps = box.find_overlapping_facts(Some("2026-02-01"), Some("2026-02-28"))
+  let overlaps = box.find_overlapping_facts(
+    Some("2026-02-01"),
+    Some("2026-02-28"),
+  )
   assert_eq(overlaps.length(), 0)
 }
 
@@ -47,16 +57,21 @@ test "I3 facts without validity are excluded from overlap" {
   // 无有效期的事实。
   let _ = expect(box.put_fact("repo", "status", "active"))
   // 带有效期的事实。
-  let _ = expect(box.put_fact(
-    "repo",
-    "owner",
-    "alice",
-    valid_from="2026-01-01",
-    valid_to="2026-01-31",
-  ))
+  let _ = expect(
+    box.put_fact(
+      "repo",
+      "owner",
+      "alice",
+      valid_from="2026-01-01",
+      valid_to="2026-01-31",
+    ),
+  )
 
   // 查询窗口 [2026-01-15, 2026-02-15]——只应命中 owner，不命中无有效期的 status。
-  let overlaps = box.find_overlapping_facts(Some("2026-01-15"), Some("2026-02-15"))
+  let overlaps = box.find_overlapping_facts(
+    Some("2026-01-15"),
+    Some("2026-02-15"),
+  )
   assert_eq(overlaps.length(), 1)
   assert_eq(overlaps[0].predicate, "owner")
 }
@@ -65,13 +80,15 @@ test "I3 facts without validity are excluded from overlap" {
 // I3：find_overlapping_facts 是只读查询，不改 stateHash。
 test "I3 find_overlapping_facts is read-only" {
   let box = expect(@loomdb.create_box("i3-readonly", agent_id="agent:writer"))
-  let _ = expect(box.put_fact(
-    "repo",
-    "status",
-    "active",
-    valid_from="2026-01-01",
-    valid_to="2026-01-31",
-  ))
+  let _ = expect(
+    box.put_fact(
+      "repo",
+      "status",
+      "active",
+      valid_from="2026-01-01",
+      valid_to="2026-01-31",
+    ),
+  )
   let before = box.state_hash()
   // 多次查询不改 stateHash。
   let _ = box.find_overlapping_facts(Some("2026-01-15"), Some("2026-02-15"))

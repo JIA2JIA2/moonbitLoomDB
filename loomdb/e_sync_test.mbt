@@ -407,10 +407,14 @@ test "H3 merge_writer_branches aggregates multiple writers" {
   let store = @loomdb.new_store()
   let main = expect(store.create_box("h3-main", agent_id="agent:main"))
   // 写者 A fork 分支。
-  let branch_a = expect(store.fork_box("h3-main", "h3-writer-a", agent_id="agent:a"))
+  let branch_a = expect(
+    store.fork_box("h3-main", "h3-writer-a", agent_id="agent:a"),
+  )
   let _ = expect(branch_a.put_fact("a", "p", "from-a"))
   // 写者 B fork 分支。
-  let branch_b = expect(store.fork_box("h3-main", "h3-writer-b", agent_id="agent:b"))
+  let branch_b = expect(
+    store.fork_box("h3-main", "h3-writer-b", agent_id="agent:b"),
+  )
   let _ = expect(branch_b.put_fact("b", "p", "from-b"))
   // 合并两个分支回主盒。
   let report = expect(

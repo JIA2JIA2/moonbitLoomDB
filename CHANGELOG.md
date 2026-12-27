@@ -46,6 +46,14 @@
 
 ### Added
 
+- **一键演示与文档站（J10 · 轨道 J 平台生态）**：现有演示脚本分散
+  （`multi_agent_demo.py` / `multi_agent_encrypted_demo.py`），**缺统一入口
+  + 文档索引页**。本次新增：
+  - **`scripts/demo.sh`**：一键演示入口——自动清理旧数据 → 跑多 Agent
+    协作演示 → 跑加密演示 → 显示结果摘要 + 下一步指引。端到端验证：
+    全部场景通过（多 Agent 协作 + 加密 8/8）。
+  - **`docs/index.md`**：文档站索引页——汇总快速开始、核心文档、API
+    参考、轨道总览、脚本工具、加密安全六大板块。
 - **CI 检查增强（J7 · 轨道 J 平台生态）**：现有 CI（`.github/workflows/ci.yml`）
   只跑 `moon test` + 四目标构建，**缺数据层完整性检查**。本次新增：
   - **`scripts/ci_checks.py`**：扫描盒数据目录（含 box.json 的子目录），

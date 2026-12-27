@@ -34,9 +34,7 @@ fn action_id_of(event : Event) -> String {
 // I5：set_action_completion 设置完成度 → action_views 读出 completion。
 test "i5: set_action_completion stores ratio and reads back" {
   let box = expect_box_i5(create_box("i5-completion", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
   let _ = expect_event_i5(box.set_action_completion(action_id, 0.5))
@@ -52,9 +50,7 @@ test "i5: set_action_completion stores ratio and reads back" {
 // I5：完成度边界拒绝——<0 或 >1 报错。
 test "i5: completion out of range rejected" {
   let box = expect_box_i5(create_box("i5-range", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
   let low = box.set_action_completion(action_id, -0.1)
@@ -76,12 +72,12 @@ test "i5: completion out of range rejected" {
 // I5：set_action_milestone 设置里程碑名 → action_views 读出 milestone。
 test "i5: set_action_milestone stores name and reads back" {
   let box = expect_box_i5(create_box("i5-milestone", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
-  let _ = expect_event_i5(box.set_action_milestone(action_id, "M1: 设计冻结"))
+  let _ = expect_event_i5(
+    box.set_action_milestone(action_id, "M1: 设计冻结"),
+  )
   let actions = box.actions()
   assert_eq(actions.length(), 1)
   match actions[0].milestone {
@@ -94,9 +90,7 @@ test "i5: set_action_milestone stores name and reads back" {
 // I5：空里程碑名被拒绝。
 test "i5: blank milestone rejected" {
   let box = expect_box_i5(create_box("i5-milestone-blank", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
   let blank = box.set_action_milestone(action_id, "")
@@ -110,14 +104,10 @@ test "i5: blank milestone rejected" {
 // I5：set_action_due 设置截止时间 → action_views 读出 due_at。
 test "i5: set_action_due stores ISO date and reads back" {
   let box = expect_box_i5(create_box("i5-due", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
-  let _ = expect_event_i5(
-    box.set_action_due(action_id, "2027-01-15T00:00:00Z"),
-  )
+  let _ = expect_event_i5(box.set_action_due(action_id, "2027-01-15T00:00:00Z"))
   let actions = box.actions()
   assert_eq(actions.length(), 1)
   match actions[0].due_at {
@@ -130,9 +120,7 @@ test "i5: set_action_due stores ISO date and reads back" {
 // I5：空截止时间被拒绝。
 test "i5: blank due date rejected" {
   let box = expect_box_i5(create_box("i5-due-blank", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
   let blank = box.set_action_due(action_id, "")
@@ -170,9 +158,7 @@ test "i5: plan_completion averages across plan actions" {
 // 锁死：先 snapshot state_hash，set 后再取，必须一致。
 test "i5: state_hash unchanged by bypass attributes" {
   let box = expect_box_i5(create_box("i5-statehash", agent_id="agent:i5"))
-  let event = expect_event_i5(
-    box.add_action("k1", "write test", "P1"),
-  )
+  let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
   let before = box.state_hash()

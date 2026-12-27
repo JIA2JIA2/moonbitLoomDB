@@ -110,12 +110,16 @@ test "K1 property: stateHash equals replay of the same fact sequence" {
     }
     seed = s
     // 路径 1：直接写。
-    let direct = expect(@loomdb.create_box("k1-replay-\{trial}", agent_id="agent:x"))
+    let direct = expect(
+      @loomdb.create_box("k1-replay-\{trial}", agent_id="agent:x"),
+    )
     for i in 0..<seq_subj.length() {
       let _ = expect(direct.put_fact(seq_subj[i], "p", seq_val[i]))
     }
     // 路径 2：同序列重放进新盒。
-    let replay = expect(@loomdb.create_box("k1-replay-\{trial}", agent_id="agent:x"))
+    let replay = expect(
+      @loomdb.create_box("k1-replay-\{trial}", agent_id="agent:x"),
+    )
     for i in 0..<seq_subj.length() {
       let _ = expect(replay.put_fact(seq_subj[i], "p", seq_val[i]))
     }

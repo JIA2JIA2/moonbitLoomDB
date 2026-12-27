@@ -21,7 +21,9 @@ test "I1 schemaVersion does not affect stateHash" {
   let before = box.state_hash()
   // 重新导出再导入——stateHash 应一致（schema_version 不进 canonical）。
   let jsonl = box.export_events_jsonl()
-  let reimported = expect(@loomdb.import_events_jsonl(jsonl, "i1-hash", agent_id="agent:writer"))
+  let reimported = expect(
+    @loomdb.import_events_jsonl(jsonl, "i1-hash", agent_id="agent:writer"),
+  )
   assert_eq(reimported.state_hash(), before)
 }
 
@@ -29,9 +31,10 @@ test "I1 schemaVersion does not affect stateHash" {
 // I1：旧事件 JSONL（无 schemaVersion 字段）导入时缺省 = 1。
 test "I1 legacy JSONL without schemaVersion defaults to 1" {
   // 手工构造无 schemaVersion 的旧事件行。
-  let legacy =
-    "{\"id\":\"agent:a#1\",\"author\":\"agent:a\",\"clock\":1,\"kind\":\"fact\",\"subject\":\"s\",\"predicate\":\"p\",\"object\":\"v1\"}\n"
-  let box = expect(@loomdb.import_events_jsonl(legacy, "i1-legacy", agent_id="agent:agent:a"))
+  let legacy = "{\"id\":\"agent:a#1\",\"author\":\"agent:a\",\"clock\":1,\"kind\":\"fact\",\"subject\":\"s\",\"predicate\":\"p\",\"object\":\"v1\"}\n"
+  let box = expect(
+    @loomdb.import_events_jsonl(legacy, "i1-legacy", agent_id="agent:agent:a"),
+  )
   let jsonl = box.export_events_jsonl()
   assert_true(jsonl.contains("\"schemaVersion\":1"))
 }

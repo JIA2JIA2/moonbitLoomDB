@@ -588,24 +588,28 @@ fn windows_overlap(
   // 区间比较：A.from <= B.to 且 B.from <= A.to。
   // None 端视为开放（无界），只要另一端满足约束即重叠。
   let a_le_b_to = match a_from {
-    Some(from) => match b_to {
-      Some(to) => from.compare(to) <= 0
-      None => true // b 无到期 → a 起点永远在 b 终点之前
-    }
-    None => match b_to {
-      Some(_) => true // a 无起点 → a.from <= b.to 恒真
-      None => true // 双方均无界
-    }
+    Some(from) =>
+      match b_to {
+        Some(to) => from.compare(to) <= 0
+        None => true // b 无到期 → a 起点永远在 b 终点之前
+      }
+    None =>
+      match b_to {
+        Some(_) => true // a 无起点 → a.from <= b.to 恒真
+        None => true // 双方均无界
+      }
   }
   let b_le_a_to = match b_from {
-    Some(from) => match a_to {
-      Some(to) => from.compare(to) <= 0
-      None => true
-    }
-    None => match a_to {
-      Some(_) => true
-      None => true
-    }
+    Some(from) =>
+      match a_to {
+        Some(to) => from.compare(to) <= 0
+        None => true
+      }
+    None =>
+      match a_to {
+        Some(_) => true
+        None => true
+      }
   }
   a_le_b_to && b_le_a_to
 }
@@ -624,7 +628,12 @@ pub fn Box::find_overlapping_facts(
     match self.facts.get(entry.key) {
       Some(state) =>
         if !state.retracted {
-          if windows_overlap(valid_from, valid_to, state.valid_from, state.valid_to) {
+          if windows_overlap(
+              valid_from,
+              valid_to,
+              state.valid_from,
+              state.valid_to,
+            ) {
             let parts = Array::from_iter(entry.key.split("\u{1f}"))
             if parts.length() == 2 {
               overlaps.push({
@@ -1196,6 +1205,7 @@ fn ContextPack::item_count(self : ContextPack) -> Int32 {
 ///|
 /// 删除最低优先级的一项，返回其渲染字符数（含换行）；0 表示已无可删项。
 /// 与 render 共用行渲染函数，trim 可据此增量维护总字符数，避免每轮全量渲染。
+
 ///|
 /// I6：fact 重要性评分——confidence（None=0.0）。裁剪时选最低分删除。
 fn fact_importance(fact : FactView) -> Double {

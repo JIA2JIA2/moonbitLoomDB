@@ -14,9 +14,18 @@ test "H4 read_only flag rejects all user writes" {
   box.set_read_only(true)
   assert_true(box.is_read_only())
   // 写路径全部被拒。
-  assert_eq(box.put_fact("s2", "p", "v2").unwrap_err().code(), "E_PERMISSION_DENIED")
-  assert_eq(box.set_task("h4-ro", "status", "blocked").unwrap_err().code(), "E_PERMISSION_DENIED")
-  assert_eq(box.retract_fact("s", "p").unwrap_err().code(), "E_PERMISSION_DENIED")
+  assert_eq(
+    box.put_fact("s2", "p", "v2").unwrap_err().code(),
+    "E_PERMISSION_DENIED",
+  )
+  assert_eq(
+    box.set_task("h4-ro", "status", "blocked").unwrap_err().code(),
+    "E_PERMISSION_DENIED",
+  )
+  assert_eq(
+    box.retract_fact("s", "p").unwrap_err().code(),
+    "E_PERMISSION_DENIED",
+  )
 }
 
 ///|
@@ -24,7 +33,10 @@ test "H4 read_only flag rejects all user writes" {
 test "H4 clearing read_only restores writability" {
   let box = expect(@loomdb.create_box("h4-rw", agent_id="agent:writer"))
   box.set_read_only(true)
-  assert_eq(box.put_fact("s", "p", "v1").unwrap_err().code(), "E_PERMISSION_DENIED")
+  assert_eq(
+    box.put_fact("s", "p", "v1").unwrap_err().code(),
+    "E_PERMISSION_DENIED",
+  )
   box.set_read_only(false)
   assert_false(box.is_read_only())
   let _ = expect(box.put_fact("s", "p", "v1"))
@@ -55,7 +67,10 @@ test "H4 read_only replica accepts incremental resync events" {
   // 源端再写新事件。
   let _ = expect(source.put_fact("s2", "p", "v2"))
   // 副本用户写被拒。
-  assert_eq(replica.put_fact("s3", "p", "v3").unwrap_err().code(), "E_PERMISSION_DENIED")
+  assert_eq(
+    replica.put_fact("s3", "p", "v3").unwrap_err().code(),
+    "E_PERMISSION_DENIED",
+  )
   // 副本通过增量再同步接收源端新事件（apply_events_incremental 不经 can_write）。
   let new_events : Array[@loomdb.Event] = []
   for event in source.events() {

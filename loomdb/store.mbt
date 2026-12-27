@@ -202,7 +202,7 @@ pub fn Store::merge_writer_branches(
   }
   let mut total_added : Int32 = 0
   let mut total_duplicates : Int32 = 0
-  let mut merged_count : Int = 0
+  let mut merged_count : Int32 = 0
   for branch_id in branch_ids {
     if branch_id == main_id {
       continue
@@ -223,15 +223,13 @@ pub fn Store::merge_writer_branches(
   }
   // 把合并后的主盒写回缓存（merge_into_box 已就地改 main 引用）。
   self.boxes.set(main_id, main)
-  Ok(
-    {
-      added: total_added,
-      duplicates: total_duplicates,
-      state_hash: main.state_hash(),
-      new_events: [],
-      conflicts: [],
-    },
-  )
+  Ok({
+    added: total_added,
+    duplicates: total_duplicates,
+    state_hash: main.state_hash(),
+    new_events: [],
+    conflicts: [],
+  })
 }
 
 ///|
