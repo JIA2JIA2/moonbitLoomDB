@@ -26,6 +26,7 @@ test "range operators with integer comparison on linear path" {
       limit: None,
       cursor: None,
       range: Some(eq_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(eq.length(), 1)
@@ -39,6 +40,7 @@ test "range operators with integer comparison on linear path" {
       limit: None,
       cursor: None,
       range: Some(ge_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(ge.length(), 2)
@@ -51,6 +53,7 @@ test "range operators with integer comparison on linear path" {
       limit: None,
       cursor: None,
       range: Some(lt_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(lt.length(), 1)
@@ -81,6 +84,7 @@ test "clock dimension filters by event clock" {
       limit: None,
       cursor: None,
       range: Some(early_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(early.length(), 3)
@@ -93,6 +97,7 @@ test "clock dimension filters by event clock" {
       limit: None,
       cursor: None,
       range: Some(late_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(late.length(), 2)
@@ -117,6 +122,7 @@ test "confidence dimension uses double comparison" {
       limit: None,
       cursor: None,
       range: Some(clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(hits.length(), 2)
@@ -129,6 +135,7 @@ test "confidence dimension uses double comparison" {
       limit: None,
       cursor: None,
       range: Some(clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(bare.length(), 2)
@@ -152,6 +159,7 @@ test "valid_from dimension and multi-clause AND semantics" {
       limit: None,
       cursor: None,
       range: Some(clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(hits.length(), 1)
@@ -183,6 +191,7 @@ test "range composes with all three query paths order-preserving" {
       limit: None,
       cursor: None,
       range: Some(field_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(via_field.length(), 1)
@@ -196,6 +205,7 @@ test "range composes with all three query paths order-preserving" {
       limit: None,
       cursor: None,
       range: Some(linear_clauses),
+      bool_expr: None,
     }),
   )
   assert_eq(linear.length(), 3)
@@ -208,6 +218,7 @@ test "range composes with all three query paths order-preserving" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   let mut cursor_all = 0
@@ -241,6 +252,7 @@ test "invalid range operator returns InvalidQuery" {
       limit: None,
       cursor: None,
       range: Some(clauses),
+      bool_expr: None,
     }) {
     Ok(_) => abort("expected InvalidQuery on bad range operator")
     Err(error) => assert_eq(error.code(), "E_INVALID_QUERY")

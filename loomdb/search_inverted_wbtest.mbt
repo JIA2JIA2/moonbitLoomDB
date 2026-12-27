@@ -76,6 +76,7 @@ test "inverted search equals full scan across random text shapes" {
         limit: None,
         cursor: None,
         range: None,
+        bool_expr: None,
       }),
     )
     let scanned : Array[SearchHit] = []
@@ -110,6 +111,7 @@ test "inverted field query equals full scan with kind filter" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   assert_eq(no_kind.length(), 1)
@@ -123,6 +125,7 @@ test "inverted field query equals full scan with kind filter" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   assert_eq(with_kind.length(), 0)
@@ -135,6 +138,7 @@ test "inverted field query equals full scan with kind filter" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   assert_eq(no_kind.length(), scanned.length())

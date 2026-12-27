@@ -576,6 +576,10 @@ pub(all) struct QueryOptions {
   // C3 范围/比较算子（None = 无范围过滤）。子句间 AND 语义；命中维度
   // 缺失（如无 confidence 的事实配 confidence 子句）→ 不匹配。
   range : Array[RangeClause]?
+  // C7 布尔表达式（None = 无布尔组合）。有值时 query 走 eval_bool 集合
+  // 代数路径，kind/field/value/range 仍在布尔命中集上后过滤（AND 语义），
+  // limit/cursor 同样生效——布尔组合可随 query_across 下推到各盒。
+  bool_expr : BoolExpr?
 }
 
 ///|

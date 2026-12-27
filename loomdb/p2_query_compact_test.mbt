@@ -12,6 +12,7 @@ test "query includes compacted base entities" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   ).length()
   let _ = expect(b.compact())
@@ -23,6 +24,7 @@ test "query includes compacted base entities" {
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   ).length()
   assert_true(before > 0)

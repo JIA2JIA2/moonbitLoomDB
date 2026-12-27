@@ -1615,13 +1615,17 @@ class LoomBox:
         value: str | None = None,
         limit: int | None = None,
         cursor: str | None = None,
+        expr: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """P1-b 跨盒查询：filter/limit/cursor 下推到各盒（top-k 合并）。
+        """P1-b/C7 跨盒查询：filter/limit/cursor/布尔组合下推到各盒（top-k 合并）。
 
         协议限制：stdin 只有 data/otherData 两段——本方法支持自身 + 至多
         1 个 other 盒（others[0]）；更多盒由调用方分批查询。返回 hits
         （跨盒排序）与 returned 计数；cursor 可由末尾 hit 的
-        position:taskId 构造续页。"""
+        position:taskId 构造续页。
+
+        expr 为布尔组合 AST（C7 下推）：{"op":"and"/"or"/"not"/"text"/
+        "kind"/"field"/"all", ...}——各盒独立 eval_bool 后合并。"""
         payload = {
             "op": "query_across",
             # P2-14：taskId 键使 _prepare_request 的 reload pending 注入生效
@@ -1635,6 +1639,8 @@ class LoomBox:
             "value": value or "",
             "limit": limit or 0,
             "cursor": cursor or "",
+            # C7：布尔组合表达式下推（嵌套 AST 原样透传）。
+            "expr": expr or {},
             # P2-14：filter/limit/cursor 下推 bridge（各盒 top-limit 后合并）
             # + data 走 cache 标记（self 的 bridge BoxCache cache-hit 省略
             # data 传输与 load_box 重建；盘面外部更新经 mtime 检测触发

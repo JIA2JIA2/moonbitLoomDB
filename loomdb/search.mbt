@@ -671,6 +671,55 @@ pub fn Box::query(
       }
     None => -1
   }
+  // C7：bool_expr 有值时走 eval_bool 集合代数，其余过滤（kind/field/value/
+  // range）在布尔命中集上后应用，cursor/limit 同样生效。输出序 = eval_bool
+  // 的 hits_all 序（确定性），与普通 query 的线性遍历序一致。
+  match options.bool_expr {
+    Some(expr) => {
+      let bool_hits = match self.eval_bool(expr) {
+        Ok(value) => value
+        Err(error) => return Err(error)
+      }
+      let hits : Array[SearchHit] = []
+      let mut taken = 0
+      for hit in bool_hits {
+        if hit.position <= cursor {
+          continue
+        }
+        match options.kind {
+          Some(kind) => if hit.kind != kind { continue }
+          None => ()
+        }
+        match options.field {
+          Some(field) =>
+            match hit.fields.get(field) {
+              Some(value) =>
+                match options.value {
+                  Some(expected) => if value != expected { continue }
+                  None => ()
+                }
+              None => continue
+            }
+          None => ()
+        }
+        match options.range {
+          Some(clauses) =>
+            if !self.hit_matches_range(hit, clauses) {
+              continue
+            }
+          None => ()
+        }
+        hits.push(hit)
+        taken = taken + 1
+        match limit {
+          Some(maximum) => if taken >= maximum { break }
+          None => ()
+        }
+      }
+      return Ok(hits)
+    }
+    None => ()
+  }
   let hits_all = self.search_index()
   // P1-a：field+value 齐全时走 field 倒排直取（O(命中)），kind 过滤与
   // 游标在命中集上应用；其余形态保留全量遍历（游标分页语义不变）。
@@ -848,6 +897,7 @@ pub fn Box::eval_bool(
         limit: None,
         cursor: None,
         range: None,
+        bool_expr: None,
       })
     FieldEq(field, value) =>
       self.query({
@@ -857,6 +907,7 @@ pub fn Box::eval_bool(
         limit: None,
         cursor: None,
         range: None,
+        bool_expr: None,
       })
     And(children) => {
       let evaluated : Array[Array[SearchHit]] = []
@@ -1423,6 +1474,9 @@ pub fn Store::query_across(
       cursor: task_cursor,
       // C3：query_across 透传范围算子（各盒独立应用，合并序不变）。
       range: options.range,
+      // C7：query_across 透传布尔表达式（各盒独立 eval_bool 后合并，
+      // 全局截断与普通过滤一致）。
+      bool_expr: options.bool_expr,
     }
     let found = match box.query(filters) {
       Ok(value) => value

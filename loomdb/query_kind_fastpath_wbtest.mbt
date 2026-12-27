@@ -66,6 +66,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   let expect = linear_filter(all, Some("decision"), -1, None)
@@ -90,6 +91,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: Some(1),
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   let expect_limited = linear_filter(all, Some("fact"), -1, Some(1))
@@ -105,6 +107,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: None,
       cursor: Some("E" + mid.to_string()),
       range: None,
+      bool_expr: None,
     }),
   )
   let expect_cursor = linear_filter(all, Some("fact"), mid, None)
@@ -121,6 +124,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   assert_eq(missing.length(), 0)
@@ -134,6 +138,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   let expect_field : Array[SearchHit] = []
@@ -163,6 +168,7 @@ test "kind-only query: inverted fast path == linear filter (cursor/limit/miss)" 
       limit: None,
       cursor: None,
       range: None,
+      bool_expr: None,
     }),
   )
   assert_eq(plain.length(), 7)

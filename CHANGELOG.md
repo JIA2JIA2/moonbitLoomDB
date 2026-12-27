@@ -46,6 +46,29 @@
 
 ### Added
 
+- **布尔组合下推跨盒查询（C7 · 轨道 C 索引与查询）**：`query_across` 此前
+  已下推 filter/limit/cursor/range（P1-b/C3），但 C4 的布尔组合
+  （`BoolExpr`：And/Or/Not/SearchText/Kind/FieldEq）在跨盒路径**断链**——
+  `QueryOptions` 无 `bool_expr` 字段、bridge 不解析 `expr` JSON、Python SDK
+  不透传。本次打通全链：
+  - **内核**：`QueryOptions` 新增 `bool_expr : BoolExpr?`（默认 None，向后
+    兼容）。`Box::query` 在 cursor 解析后、倒排快路径前插入 `bool_expr`
+    分支——有值时走 `eval_bool` 集合代数，kind/field/value/range 在布尔
+    命中集上后过滤（AND 语义），cursor/limit 同样生效。输出序 = eval_bool
+    的 hits_all 序，与普通 query 线性遍历序一致。
+  - **Store::query_across**：透传 `bool_expr` 到各盒（各盒独立 eval_bool
+    后合并，全局截断与普通过滤一致）。
+  - **bridge**：新增 `field_json_opt`（取任意嵌套 JSON 字段）+
+    `parse_bool_expr`/`parse_bool_node`（递归解析 `{"op":"and"/"or"/"not"/
+    "text"/"kind"/"field"/"all", ...}` AST，非法/缺字段 → None 退化为无
+    布尔过滤，不阻断查询）。
+  - **Python SDK**：`query_across` 新增 `expr` 参数（嵌套 AST 原样透传）。
+  - stateHash 零影响：bool_expr 是纯查询路径（只读派生），不进 canonical
+    /stateHash——K6 golden 回归 PASS 为证。
+  - 测试：新增 3 用例（query bool_expr 与 eval_bool 逐元素等价 + kind 后
+    过滤 + limit 生效 + OR/NOT 语义、query_across 跨盒合并 + 全局 limit
+    截断、bool_expr 纯查询不改 stateHash）；内核 547/547 全绿；K6 golden
+    回归 PASS。
 - **上下文预算智能裁剪（I6 · 轨道 I 语义扩展）**：`ContextPack::trim`
   原 `drop_lowest_priority` 对 facts / observations 两类条目采用 LIFO pop
   （数组末尾删），不区分条目价值。改为按**重要性 / 新鲜度**评分选最低

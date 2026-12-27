@@ -119,6 +119,9 @@ pub(all) struct Action {
   requires_approval : Bool
   retry_plan : Array[String]
   storage_key : String
+  completion : Double?
+  milestone : String?
+  due_at : String?
 }
 
 type ActionState
@@ -184,6 +187,10 @@ pub struct Box {
   agent_roles : Map[String, String]
   group_members : Map[String, String]
   group_perms : Map[String, String]
+  named_refs : Map[String, String]
+  action_completions : Map[String, String]
+  action_milestones : Map[String, String]
+  action_due_dates : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   vectors : Map[String, Array[Double]]
@@ -195,6 +202,7 @@ pub struct Box {
   mut ivf_index_cache : IvfIndex?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
+  mut read_only : Bool
   mut state_hash_cache : String?
   mut replayed_clock : Int32
   mut replayed_count : Int32
@@ -217,6 +225,7 @@ pub struct Box {
 pub fn Box::actions(Self) -> Array[Action]
 pub fn Box::add_action(Self, String, String, String, depends_on? : Array[String], requires_approval? : Bool, retry_delay_minutes? : Int32, retry_max_attempts? : Int32, plan_id? : String) -> Result[Event, LoomError]
 pub fn Box::add_artifact(Self, String, String, String) -> Result[Event, LoomError]
+pub fn Box::add_artifact_cas(Self, String, String) -> Result[(Event, String), LoomError]
 pub fn Box::add_decision(Self, String, String, String, supersedes? : String, depends_on? : Array[String]) -> Result[Event, LoomError]
 pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, task_id? : String, output_ref? : String) -> Result[Event, LoomError]
@@ -259,18 +268,21 @@ pub fn Box::export_events_jsonl(Self) -> String
 pub fn Box::export_events_jsonl_from(Self, Int32) -> String
 pub fn Box::export_search_index(Self, String, String) -> Result[(Int32, Int32, Array[SearchHit]), LoomError]
 pub fn Box::export_text(Self) -> String
+pub fn Box::find_overlapping_facts(Self, String?, String?) -> Array[FactView]
 pub fn Box::fork(Self, String, agent_id? : String) -> Result[Self, LoomError]
 pub fn Box::has_base(Self) -> Bool
 pub fn Box::health(Self) -> HealthReport
 pub fn Box::history(Self, String, String) -> Result[Array[StateChange], LoomError]
 pub fn Box::import_search_index(Self, Int32, Int32, Array[SearchHit]) -> Bool
 pub fn Box::increment(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
+pub fn Box::is_read_only(Self) -> Bool
 pub fn Box::ivf_index_anchor(Self) -> String
 pub fn Box::ivf_index_dump(Self) -> Result[String, LoomError]
 pub fn Box::ivf_index_load(Self, String) -> Bool
 pub fn Box::link_decision(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::list_decisions(Self) -> Array[DecisionView]
 pub fn Box::list_policies(Self) -> Array[PolicyView]
+pub fn Box::list_refs(Self) -> Array[(String, String)]
 pub fn Box::load_history(Self, String, String) -> Result[Array[Event], LoomError]
 pub fn Box::merge_candidates(Self, String) -> Result[Array[CandidateView], LoomError]
 pub fn Box::merge_dry_run(Self, Self) -> Result[MergePreview, LoomError]
@@ -279,6 +291,7 @@ pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
 pub fn Box::permission(Self, String) -> String
 pub fn Box::plan(Self, String) -> Result[PlanView, LoomError]
+pub fn Box::plan_completion(Self, String) -> Double
 pub fn Box::put_fact(Self, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Box::query(Self, QueryOptions) -> Result[Array[SearchHit], LoomError]
 pub fn Box::query_facts(Self, FactRange, String) -> Array[FactView]
@@ -286,6 +299,7 @@ pub fn Box::recursive_dependencies(Self, Int32) -> Result[Array[DependencyHop], 
 pub fn Box::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::replay(Self, Array[Event]) -> Result[Self, LoomError]
 pub fn Box::replay_step(Self, Int32) -> Result[Self, LoomError]
+pub fn Box::resolve_ref(Self, String) -> String?
 pub fn Box::retract_artifact(Self, String) -> Result[Event, LoomError]
 pub fn Box::retract_decision(Self, String) -> Result[Event, LoomError]
 pub fn Box::retract_fact(Self, String, String) -> Result[Event, LoomError]
@@ -294,12 +308,16 @@ pub fn Box::seal_integrity(Self) -> Result[Event, LoomError]
 pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
 pub fn Box::search_vectors(Self, Array[Double], limit? : Int32, nprobe? : Int32) -> Result[Array[VectorHit], LoomError]
 pub fn Box::security_audit(Self) -> String
+pub fn Box::set_action_completion(Self, String, Double) -> Result[Event, LoomError]
+pub fn Box::set_action_due(Self, String, String) -> Result[Event, LoomError]
+pub fn Box::set_action_milestone(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_field_visibility(Self, String, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_group_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_merge_strategy(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
+pub fn Box::set_read_only(Self, Bool) -> Unit
 pub fn Box::set_role(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_sensitive(Self, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_sensitive_mode(Self, String, String) -> Result[Event, LoomError]
@@ -309,12 +327,14 @@ pub fn Box::sign_event_ledger(Self, String) -> String
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
 pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
+pub fn Box::snapshot_at_ref(Self, String) -> Result[BoxSnapshot, LoomError]
 pub fn Box::stale_decisions(Self) -> Array[StaleDecision]
 pub fn Box::state_hash(Self) -> String
 pub fn Box::stored_event_count(Self) -> Int32
 pub fn Box::stream_search(Self, String, cursor? : String) -> Result[SearchHit?, LoomError]
 pub fn Box::sync_apply(Self, SyncMessage) -> Result[MergeReport, LoomError]
 pub fn Box::sync_respond(Self, Array[VersionEntry]) -> SyncMessage
+pub fn Box::tag_ref(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
@@ -489,6 +509,7 @@ pub(all) struct Event {
   author : String
   clock : Int32
   kind : EventKind
+  schema_version : Int32
 }
 
 pub(all) enum EventKind {
@@ -675,6 +696,10 @@ pub(all) enum LoomError {
   CryptoFailed
   KeyRequired
   VersionConflict
+  ReadOnlyReplica
+  InvalidCompletion
+  EmptyMilestone
+  EmptyDueDate
 }
 pub fn LoomError::code(Self) -> String
 
@@ -837,6 +862,7 @@ pub fn Store::merge_candidates(Self, String, String) -> Result[Array[CandidateVi
 pub fn Store::merge_dry_run(Self, String, String) -> Result[MergePreview, LoomError]
 pub fn Store::merge_three_way(Self, String, String, String) -> Result[Box, LoomError]
 pub fn Store::merge_three_way_dry_run(Self, String, String, String) -> Result[MergePreview, LoomError]
+pub fn Store::merge_writer_branches(Self, String, Array[String]) -> Result[MergeReport, LoomError]
 pub fn Store::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Store::pack_box(Self, String) -> Result[BoxPack, LoomError]
 pub fn Store::plan(Self, String, String) -> Result[PlanView, LoomError]

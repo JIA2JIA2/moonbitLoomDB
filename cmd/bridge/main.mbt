@@ -373,6 +373,109 @@ fn field_optional(input : @json.Json, key : String) -> String? {
 }
 
 ///|
+/// C7：取任意 JSON 字段原样（嵌套结构透传）。
+fn field_json_opt(input : @json.Json, key : String) -> @json.Json? {
+  match input {
+    Object(map) => map.get(key)
+    _ => None
+  }
+}
+
+///|
+/// C7：解析布尔表达式 JSON → BoolExpr。形态：
+///   {"op":"all"}
+///   {"op":"text", "value":"alpha"}
+///   {"op":"kind", "value":"fact"}
+///   {"op":"field", "field":"status", "value":"pass"}
+///   {"op":"and", "children":[...]}
+///   {"op":"or", "children":[...]}
+///   {"op":"not", "child":{...}}
+/// 非法/缺字段 → None（退化为无布尔过滤，不阻断查询）。
+fn parse_bool_expr(json : @json.Json?) -> @loomdb.BoolExpr? {
+  match json {
+    Some(root) => parse_bool_node(root)
+    None => None
+  }
+}
+
+///|
+fn parse_bool_node(node : @json.Json) -> @loomdb.BoolExpr? {
+  let op = field_string(node, "op")
+  match op {
+    "all" => Some(@loomdb.BoolExpr::All)
+    "text" => {
+      let value = field_string(node, "value")
+      if value.is_blank() {
+        None
+      } else {
+        Some(@loomdb.BoolExpr::SearchText(value))
+      }
+    }
+    "kind" => {
+      let value = field_string(node, "value")
+      if value.is_blank() {
+        None
+      } else {
+        Some(@loomdb.BoolExpr::Kind(value))
+      }
+    }
+    "field" => {
+      let field = field_string(node, "field")
+      let value = field_string(node, "value")
+      if field.is_blank() || value.is_blank() {
+        None
+      } else {
+        Some(@loomdb.BoolExpr::FieldEq(field, value))
+      }
+    }
+    "and" => {
+      let children_json = field_json_opt(node, "children")
+      match children_json {
+        Some(Array(items)) => {
+          let children : Array[@loomdb.BoolExpr] = []
+          for item in items {
+            match parse_bool_node(item) {
+              Some(expr) => children.push(expr)
+              None => ()
+            }
+          }
+          Some(@loomdb.BoolExpr::And(children))
+        }
+        _ => None
+      }
+    }
+    "or" => {
+      let children_json = field_json_opt(node, "children")
+      match children_json {
+        Some(Array(items)) => {
+          let children : Array[@loomdb.BoolExpr] = []
+          for item in items {
+            match parse_bool_node(item) {
+              Some(expr) => children.push(expr)
+              None => ()
+            }
+          }
+          Some(@loomdb.BoolExpr::Or(children))
+        }
+        _ => None
+      }
+    }
+    "not" => {
+      let child_json = field_json_opt(node, "child")
+      match child_json {
+        Some(child) =>
+          match parse_bool_node(child) {
+            Some(expr) => Some(@loomdb.BoolExpr::Not(expr))
+            None => None
+          }
+        None => None
+      }
+    }
+    _ => None
+  }
+}
+
+///|
 /// H2：把 JSON 数组 `[{"agent":"a","clock":1},...]` 解析为 Array[VersionEntry]。
 fn parse_version_vector_json(value : @json.Json) -> Array[@loomdb.VersionEntry] {
   let entries : Array[@loomdb.VersionEntry] = []
@@ -605,6 +708,8 @@ fn query_across_op(
       cursor: task_cursor,
       // C3：范围/比较算子透传（[{field, op, value}]）。
       range: parse_range_clauses(input),
+      // C7：布尔组合透传（{"op":"and"/"or"/"not"/"text"/"kind"/"field"/"all",...}）。
+      bool_expr: parse_bool_expr(field_json_opt(input, "expr")),
     }
     match box.query(options) {
       Ok(found) =>
