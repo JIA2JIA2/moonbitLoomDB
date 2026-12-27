@@ -46,6 +46,22 @@
 
 ### Added
 
+- **决策依赖图可视化数据（I10 · 轨道 I 语义扩展）**：`causal_graph()`
+  此前仅返回边列表（`Array[CausalEdge]`），缺节点信息、缺环检测、不可
+  直接渲染。本次新增 `Box::decision_graph()`：
+  - **`GraphNode`**：`id` + `kind`（decision/observation/status）+
+    `label`（人类可读：question→choice / tool:status / status=值）。
+  - **`DecisionGraph`**：`nodes`（排序）+ `edges`（复用 causal_graph）+
+    `cycles`（DFS 环检测结果，每个环是节点 id 序列含首尾）。
+  - **环检测**：DFS 三色标记（visited/stack/path），发现回边时截取环。
+    写路径已有 `decision_would_cycle` 保护（拒绝即时环），环检测兜底
+    合并冲突产生的历史环。
+  - **节点推断**：`build_graph_node` 用 `decision_by_id` /
+    `observation_by_id` 按 id 反查，fallback "unknown"。
+  - stateHash 零影响：纯只读派生——K6 golden 回归 PASS 为证。
+  - 测试：新增 4 用例（无环图节点/边/label 正确 + cycles 为空、写路径
+    保护下反向依赖被拒 + 图结构正确、空盒图全空、纯只读不改 stateHash）；
+    内核 559/559 全绿；K6 golden 回归 PASS。
 - **跨盒联邦查询（I8 · 轨道 I 语义扩展）**：`query_across` 此前需调用方
   显式传 `task_ids` 列表——「按条件自动发现相关盒」缺失。本次新增
   `Store::query_across_federated(agent_id, options)`：

@@ -358,6 +358,23 @@ pub(all) struct CausalEdge {
 }
 
 ///|
+/// I10 图节点：决策/观测/状态等因果图顶点。
+pub(all) struct GraphNode {
+  id : String
+  kind : String
+  label : String
+}
+
+///|
+/// I10 决策依赖图：可直接渲染的节点+边结构，含环检测结果。
+pub(all) struct DecisionGraph {
+  nodes : Array[GraphNode]
+  edges : Array[CausalEdge]
+  // 环检测结果：每个环是节点 id 序列（含首尾节点）。无环时为空。
+  cycles : Array[Array[String]]
+}
+
+///|
 pub(all) struct DiffReport {
   from : String
   to : String

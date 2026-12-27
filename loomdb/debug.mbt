@@ -196,6 +196,132 @@ pub fn Box::causal_graph(self : Box) -> Array[CausalEdge] {
 }
 
 ///|
+/// I10：决策依赖图——可直接渲染的节点+边结构，含环检测。
+/// 复用 causal_graph() 的边，补节点提取（decision/observation/status），
+/// 并 DFS 检测环。纯只读派生，不进 stateHash。
+pub fn Box::decision_graph(self : Box) -> DecisionGraph {
+  let edges = self.causal_graph()
+  // 从边集合提取节点
+  let node_map : Map[String, GraphNode] = Map([])
+  for edge in edges {
+    // from 节点
+    if !node_map.contains(edge.from) {
+      node_map.set(edge.from, self.build_graph_node(edge.from))
+    }
+    // to 节点
+    if !node_map.contains(edge.to) {
+      node_map.set(edge.to, self.build_graph_node(edge.to))
+    }
+  }
+  let nodes : Array[GraphNode] = Array::from_iter(node_map.values())
+  nodes.sort_by(fn(a, b) { a.id.compare(b.id) })
+  // 环检测
+  let cycles = self.detect_cycles(edges)
+  { nodes, edges, cycles }
+}
+
+///|
+/// I10：按节点 id 推断 kind/label。
+fn Box::build_graph_node(self : Box, id : String) -> GraphNode {
+  if id == "status" {
+    let current = self.status_of(self.task_id)
+    return { id, kind: "status", label: "status=" + current }
+  }
+  match self.decision_by_id(id) {
+    Some(decision) =>
+      return {
+        id,
+        kind: "decision",
+        label: decision.question + " → " + decision.choice,
+      }
+    None => ()
+  }
+  match self.observation_by_id(id) {
+    Some(observation) =>
+      return {
+        id,
+        kind: "observation",
+        label: observation.tool + ":" + observation.status,
+      }
+    None => ()
+  }
+  { id, kind: "unknown", label: id }
+}
+
+///|
+/// I10：DFS 环检测。返回所有检测到的环（节点 id 序列，含首尾）。
+fn Box::detect_cycles(self : Box, edges : Array[CausalEdge]) -> Array[Array[String]] {
+  // 构建邻接表
+  let adj : Map[String, Array[String]] = Map([])
+  for edge in edges {
+    let list = match adj.get(edge.from) {
+      Some(value) => value
+      None => []
+    }
+    list.push(edge.to)
+    adj.set(edge.from, list)
+  }
+  let cycles : Array[Array[String]] = []
+  let visited : Map[String, Bool] = Map([])
+  let stack : Map[String, Bool] = Map([])
+  let path : Array[String] = []
+  // 对每个节点做 DFS
+  let nodes : Array[String] = Array::from_iter(adj.keys())
+  for start in nodes {
+    if !visited.get_or_default(start, false) {
+      self.dfs_cycle(start, adj, visited, stack, path, cycles)
+    }
+  }
+  cycles
+}
+
+///|
+fn Box::dfs_cycle(
+  self : Box,
+  node : String,
+  adj : Map[String, Array[String]],
+  visited : Map[String, Bool],
+  stack : Map[String, Bool],
+  path : Array[String],
+  cycles : Array[Array[String]],
+) -> Unit {
+  visited.set(node, true)
+  stack.set(node, true)
+  path.push(node)
+  match adj.get(node) {
+    Some(neighbors) =>
+      for neighbor in neighbors {
+        if !visited.get_or_default(neighbor, false) {
+          self.dfs_cycle(neighbor, adj, visited, stack, path, cycles)
+        } else if stack.get_or_default(neighbor, false) {
+          // 找到环：从 path 中截取环
+          let mut start_idx = -1
+          let mut i = 0
+          while i < path.length() {
+            if path[i] == neighbor {
+              start_idx = i
+            }
+            i += 1
+          }
+          if start_idx >= 0 {
+            let cycle : Array[String] = []
+            let mut j = start_idx
+            while j < path.length() {
+              cycle.push(path[j])
+              j += 1
+            }
+            cycle.push(neighbor)
+            cycles.push(cycle)
+          }
+        }
+      }
+    None => ()
+  }
+  ignore(path.pop())
+  stack.set(node, false)
+}
+
+///|
 fn fact_label(key : String) -> String {
   let parts = Array::from_iter(key.split("\u{1f}"))
   if parts.length() == 2 {
