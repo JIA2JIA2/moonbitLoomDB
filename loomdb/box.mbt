@@ -220,10 +220,20 @@ pub struct Box {
 fn template_slots(name : String) -> Array[BoxSlot]? {
   if name == "bugfix" {
     Some([
-      { kind: "field", name: "status", },
-      { kind: "field", name: "owner", },
-      { kind: "decision", name: "current", },
-      { kind: "observation", name: "tool-result", },
+      {
+        kind: "field",
+        name: "status",
+        // I7：status 限定枚举值集
+        value_type: Some("enum:open,in_progress,blocked,done"),
+      },
+      {
+        kind: "field",
+        name: "owner",
+        // I7：owner 须为合法 agent_id
+        value_type: Some("agent"),
+      },
+      { kind: "decision", name: "current", value_type: None },
+      { kind: "observation", name: "tool-result", value_type: None },
     ])
   } else {
     None
@@ -2627,7 +2637,56 @@ pub fn Box::set_task(
   if value.is_blank() {
     return Err(EmptyValue)
   }
+  // I7：有 template 时校验 field 是否为已声明 field slot，且值匹配类型。
+  // 无 template 或 slot 无 value_type → 不限制（向后兼容）。
+  match self.template {
+    Some(_) =>
+      match self.find_field_slot(field) {
+        Some(slot) =>
+          match slot.value_type {
+            Some(vt) =>
+              if !self.value_matches_type(value, vt) {
+                return Err(SlotViolation)
+              }
+            None => ()
+          }
+        None => return Err(SlotViolation)
+      }
+    None => ()
+  }
   Ok(self.append(TaskFieldSet(task_id, field, value)))
+}
+
+///|
+/// I7：按 field 名查找 kind=field 的 slot。
+fn Box::find_field_slot(self : Box, field : String) -> BoxSlot? {
+  for slot in self.slots {
+    if slot.kind == "field" && slot.name == field {
+      return Some(slot)
+    }
+  }
+  None
+}
+
+///|
+/// I7：值类型匹配判定。当前支持：
+///   "enum:a,b,c" → value ∈ 逗号分隔枚举集
+///   "agent" → value 符合 agent_id 语法
+fn Box::value_matches_type(self : Box, value : String, value_type : String) -> Bool {
+  if value_type.starts_with("enum:") {
+    let allowed = value_type[5:]
+    for item in allowed.split(",") {
+      if item == value {
+        return true
+      }
+    }
+    return false
+  }
+  if value_type == "agent" {
+    return valid_agent_id(value)
+  }
+  // 未知类型声明不限制（向前兼容新类型）
+  true
 }
 
 ///|
@@ -4144,7 +4203,13 @@ pub fn rewrite_event_for_task(
   // 注意：这里**不改 event.id / author / clock**。
   // fork 的 agent_id 加 task_id 后缀（sdk → sdk-{new_task_id}）天然隔离 counter，
   // 保持了 valid_event 的 id == author#clock 硬约束，import_events_jsonl / rebuild / replay 全兼容。
-  { id: event.id, author: event.author, clock: event.clock, kind, schema_version: event.schema_version, }
+  {
+    id: event.id,
+    author: event.author,
+    clock: event.clock,
+    kind,
+    schema_version: event.schema_version,
+  }
 }
 
 ///|

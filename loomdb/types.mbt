@@ -114,6 +114,8 @@ pub(all) enum LoomError {
   InvalidCompletion
   EmptyMilestone
   EmptyDueDate
+  // I7：模板 slot 校验错误（未声明 field / 值类型不匹配）
+  SlotViolation
 }
 
 ///|
@@ -181,6 +183,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     InvalidCompletion => "E_INVALID_COMPLETION"
     EmptyMilestone => "E_EMPTY_MILESTONE"
     EmptyDueDate => "E_EMPTY_DUE_DATE"
+    SlotViolation => "E_SLOT_VIOLATION"
   }
 }
 
@@ -643,6 +646,12 @@ pub fn BoxInfo::display(self : BoxInfo) -> String {
 pub(all) struct BoxSlot {
   kind : String
   name : String
+  // I7：可选值类型声明（None = 任意值，向后兼容）。当前支持：
+  //   "enum:open,in_progress,blocked,done" → 枚举值集（冒号后逗号分隔）
+  //   "agent" → 须符合 agent_id 语法（非空、无空白/控制字符、不含 '#'）
+  // 写路径（set_task）在有 template 时校验 field 是否为已声明 slot，
+  // 且值匹配类型——非法写入入口被拒。
+  value_type : String?
 }
 
 ///|

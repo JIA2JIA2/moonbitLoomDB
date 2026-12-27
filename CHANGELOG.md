@@ -46,6 +46,28 @@
 
 ### Added
 
+- **模板/schema 字段类型校验（I7 · 轨道 I 语义扩展）**：`template` /
+  `slots` 此前仅作上下文渲染提示（`query.mbt` 按 slot 名过滤展示），**写
+  路径完全不校验**——任意 field/value 都能 `set_task`，模板形同虚设。
+  本次补入口校验：
+  - **`BoxSlot` 新增 `value_type : String?`**（None = 任意值，向后兼容）。
+    当前支持两种类型声明：
+    - `enum:open,in_progress,blocked,done` → 枚举值集（冒号后逗号分隔）
+    - `agent` → 须符合 agent_id 语法（非空、无空白/控制字符、不含 '#'）
+  - **`bugfix` 模板 slots 补类型**：`status` = `enum:open,in_progress,
+    blocked,done`；`owner` = `agent`；其余 slot（decision/current、
+    observation/tool-result）无类型（不限制）。
+  - **`Box::set_task` 入口校验**：有 template 时，① field 必须是已声明的
+    `kind=field` slot（否则 `SlotViolation`）；② 该 slot 有 `value_type`
+    时，value 须匹配类型（否则 `SlotViolation`）。无 template 或 slot 无
+    `value_type` → 不限制（旧语义不变）。
+  - **新错误变体 `SlotViolation`**（`E_SLOT_VIOLATION`）。
+  - 校验是**入口拒写**——非法写入不进事件流、不进 canonical、不改
+    stateHash（K6 golden 回归 PASS 为证）。
+  - 测试：新增 4 用例（合法枚举/agent 通过 + 非法枚举/非法 agent/未声明
+    field 被拒 + 拒写不改 stateHash、无 template 不校验向后兼容、slot
+    无类型不限制、连续非法写 stateHash 不变 + 合法写后正常变化）；内核
+    551/551 全绿；K6 golden 回归 PASS。
 - **布尔组合下推跨盒查询（C7 · 轨道 C 索引与查询）**：`query_across` 此前
   已下推 filter/limit/cursor/range（P1-b/C3），但 C4 的布尔组合
   （`BoolExpr`：And/Or/Not/SearchText/Kind/FieldEq）在跨盒路径**断链**——
