@@ -46,6 +46,20 @@
 
 ### Added
 
+- **equivalence_hash 归一化单遍编码（B7 · 轨道 B 性能优化）**：跨 taskId
+  语义等价指纹的归一化路径原在 `canonical()` 整串上 `replace_all` 构建
+  normalized 串（O(N) 扫描 + 大串分配）→ `utf8_encode` 再两遍迭代——
+  三次遍历两次分配。新增 `equivalence_normalized_utf8` 在 code unit 流上
+  单遍完成：从左到右非重叠匹配 old（escaped taskId），匹配段直出
+  `"<task>"` ASCII 6 字节，其余逐码点 utf8 编码，字节流直接喂
+  `sha256_bytes`。ASCII 快路径（免函数调用单字节直写）覆盖 canonical 主体。
+  - 等价性锁死：wbtest 9 用例以真实 `replace_all` 路径为基准逐字节对照
+    ——字段值恰含 taskId 文本、转义字符 task_id（`%`/`|`/`\r\n`）、
+    非 BMP 代理对、运行时孤立代理、单字符 taskId 高频命中、相邻匹配、
+    缓存失效重建、空盒。哈希值逐字节不变，stateHash 契约零影响。
+  - 量化（`b7_equivalence_probe.py`，10k facts，canonical 缓存命中稳定态）：
+    wall 4.21→3.42 ms（−18.8%）；stage 口径 4.333→3.800 ms（−12.3%）。
+  - 测试：内核 529/529 全绿；K6 golden 回归 PASS。
 - **产物内容寻址存储（I4 · 轨道 I 语义扩展）**：新增便捷入口
   `add_artifact_cas(name, content) -> Result[(Event, String), LoomError]`。
   调用者传入产物正文，内核自动计算 `content_hash = sha256(content)`（hex
