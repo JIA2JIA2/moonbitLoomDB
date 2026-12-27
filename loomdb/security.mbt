@@ -502,3 +502,48 @@ pub fn Store::verify_integrity(
     None => Err(TaskNotFound)
   }
 }
+
+///|
+/// I2：命名引用——在盒内打一个命名时间点标签（ref_name → event_id）。
+/// 与 fork 语义区分：named_ref 是同盒内轻量指针（不复制事件流），fork 是
+/// 独立 box 副本。旁路归约态，不进 canonical/stateHash。
+pub fn Box::tag_ref(self : Box, name : String, event_id : String) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if name.is_blank() || event_id.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  Ok(self.append(SecuritySet("ref", name, "", event_id)))
+}
+
+///|
+/// I2：解析命名引用 → event_id（None = 未定义）。
+pub fn Box::resolve_ref(self : Box, name : String) -> String? {
+  self.named_refs.get(name)
+}
+
+///|
+fn compare_ref_name(a : (String, String), b : (String, String)) -> Int32 {
+  a.0.compare(b.0)
+}
+
+///|
+/// I2：列出所有命名引用（按名称排序，确定性输出）。
+pub fn Box::list_refs(self : Box) -> Array[(String, String)] {
+  let out : Array[(String, String)] = []
+  for kv in self.named_refs {
+    out.push((kv.0, kv.1))
+  }
+  out.sort_by(compare_ref_name)
+  out
+}
+
+///|
+/// I2：按命名引用取快照——先 resolve_ref 得 event_id，再 snapshot_at。
+pub fn Box::snapshot_at_ref(self : Box, name : String) -> Result[BoxSnapshot, LoomError] {
+  match self.named_refs.get(name) {
+    Some(event_id) => self.snapshot_at(event_id)
+    None => Err(TaskNotFound)
+  }
+}

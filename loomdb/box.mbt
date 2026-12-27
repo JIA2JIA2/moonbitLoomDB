@@ -136,6 +136,10 @@ pub struct Box {
   agent_roles : Map[String, String]
   group_members : Map[String, String]
   group_perms : Map[String, String]
+  /// I2 命名引用旁路表：ref_name → event_id。**不进 canonical、不进 stateHash**
+  ///——纯本地命名指针（从 SecuritySet("ref", name, "", event_id) 事件派生），
+  /// 与 fork（独立 box 副本）语义区分：named_ref 是同盒内的轻量时间点标签。
+  named_refs : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   // P2-13：盒内持久向量（id → 浮点分量）——VectorSet 事件归约态，落盘
@@ -274,6 +278,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     agent_roles: Map([]),
     group_members: Map([]),
     group_perms: Map([]),
+    named_refs: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
     vectors: Map([]),
@@ -1242,6 +1247,9 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
         self.group_perms.set(target, value)
       } else if category == "seal" {
         self.integrity_ledger = Some(value)
+      } else if category == "ref" {
+        // I2：命名引用（ref_name → event_id）归约进旁路表，不进 canonical。
+        self.named_refs.set(target, value)
       }
     DecisionRetracted(decision_id) => {
       let key = self.decision_storage_key_for(decision_id, event.author)
@@ -2098,6 +2106,13 @@ fn Box::copy_box_for_merge(self : Box, deep? : Bool) -> Box {
     for f in self.group_perms.keys() {
       match self.group_perms.get(f) {
         Some(v) => copy.group_perms.set(f, v)
+        None => ()
+      }
+    }
+    // I2：命名引用旁路表随深拷贝一并复制。
+    for f in self.named_refs.keys() {
+      match self.named_refs.get(f) {
+        Some(v) => copy.named_refs.set(f, v)
         None => ()
       }
     }

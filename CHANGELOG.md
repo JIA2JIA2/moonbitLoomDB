@@ -46,6 +46,16 @@
 
 ### Added
 
+- **命名分支/标签（I2 · 轨道 I 语义扩展）**：在 asOf 之上提供可复用的
+  时间点引用。`named_ref` 是同盒内轻量指针（ref_name → event_id），与
+  fork（独立 box 副本）语义区分。旁路归约态，不进 canonical/stateHash：
+  - 复用 `SecuritySet("ref", name, "", event_id)` 事件归约进 `named_refs`
+    旁路表（与 permission/smode/group 等同模式）。
+  - 新增 4 个方法：`tag_ref(name, event_id)`、`resolve_ref(name)`、
+    `list_refs()`（按名排序）、`snapshot_at_ref(name)`（先解析再 snapshot_at）。
+  - 同一 ref 名重复 tag 覆盖（后写覆盖前写）。
+  - 测试：新增 4 用例（tag+resolve、list 集合成员、snapshot_at_ref、覆盖）；
+    内核 521/521 全绿；stateHash 契约零影响。
 - **事件 schema 版本字段（I1 · 轨道 I 语义扩展）**：`Event` 新增
   `schema_version : Int32` 字段（当前恒为 1）。**不进 canonical、不进
   stateHash**——`encode_event` 输出 `clock|author|id|kind` 不含此字段，
