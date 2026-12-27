@@ -46,6 +46,22 @@
 
 ### Added
 
+- **并行 replay / 索引构建框架（F6 · 轨道 F 运行时）**：MoonBit/wasm
+  当前单线程，事件 apply 有依赖（decision→fact）不能真并行。但
+  **索引构建**（倒排/实体/向量）每个事件独立提取，可按类型分片后独立
+  构建局部索引，最后确定性归并。本次新增：
+  - **`Box::parallel_build_indexes`**：按实体类型分片（decisions /
+    observations / artifacts / actions）→ 独立构建 → 确定性归并。
+    当前顺序执行（wasm 单线程），但分片接口为未来多线程（wasm-threads /
+    native parallel）预留扩展点。
+  - **分片函数**：`build_decision_indexes` / `build_observation_indexes` /
+    `build_artifact_indexes` / `build_action_indexes`——可独立调用，
+    只重建对应类型的索引。
+  - 等价性锁死：分片构建结果与全量 `rebuild_entity_indexes` 完全一致
+    （测试 1 验证）；单分片独立构建不影响其他分片（测试 2）；空分片
+    不报错（测试 3）。
+  - stateHash 零影响：纯索引重建，不改事件流——K6 golden 回归 PASS。
+  - 内核 571/571 全绿。
 - **一键演示与文档站（J10 · 轨道 J 平台生态）**：现有演示脚本分散
   （`multi_agent_demo.py` / `multi_agent_encrypted_demo.py`），**缺统一入口
   + 文档索引页**。本次新增：

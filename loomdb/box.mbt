@@ -782,6 +782,100 @@ fn Box::rebuild_entity_indexes(self : Box) -> Unit {
   }
 }
 
+// ──────────────────────────────────────────────────────────────
+// F6：并行 replay / 索引构建框架
+//
+// MoonBit/wasm 当前单线程，事件 apply 有依赖（decision→fact）不能真
+// 并行。但**索引构建**（倒排/实体/向量）每个事件独立提取，可按类型
+// 分片后独立构建局部索引，最后确定性归并。本函数为未来多线程
+// （wasm-threads / native parallel）预留扩展点——当前顺序执行分片，
+// 但接口已分片化。
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// F6：并行索引构建——按实体类型分片 → 独立构建 → 确定性归并。
+/// 当前顺序执行（wasm 单线程），但分片接口为未来并行预留。
+pub fn Box::parallel_build_indexes(self : Box) -> Unit {
+  // 分片 1：decisions
+  self.build_decision_indexes()
+  // 分片 2：observations
+  self.build_observation_indexes()
+  // 分片 3：artifacts
+  self.build_artifact_indexes()
+  // 分片 4：actions
+  self.build_action_indexes()
+}
+
+///|
+/// F6 分片：仅重建 decision 索引。
+fn Box::build_decision_indexes(self : Box) -> Unit {
+  self.decision_origin_index.clear()
+  self.decision_display_index.clear()
+  for key in self.decision_ids {
+    match self.decisions.get(key) {
+      Some(value) => {
+        index_add_key(self.decision_origin_index, decision_origin(key), key)
+        index_add_key(self.decision_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// F6 分片：仅重建 observation 索引。
+fn Box::build_observation_indexes(self : Box) -> Unit {
+  self.observation_origin_index.clear()
+  self.observation_display_index.clear()
+  for key in self.observation_ids {
+    match self.observations.get(key) {
+      Some(value) => {
+        index_add_key(
+          self.observation_origin_index,
+          observation_origin(key),
+          key,
+        )
+        index_add_key(self.observation_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// F6 分片：仅重建 artifact 索引。
+fn Box::build_artifact_indexes(self : Box) -> Unit {
+  self.artifact_origin_index.clear()
+  self.artifact_display_index.clear()
+  self.artifact_hash_index.clear()
+  for key in self.artifact_ids {
+    match self.artifacts.get(key) {
+      Some(value) => {
+        index_add_key(self.artifact_origin_index, artifact_origin(key), key)
+        index_add_key(self.artifact_display_index, value.id, key)
+        index_add_key(self.artifact_hash_index, value.content_hash, key)
+      }
+      None => ()
+    }
+  }
+}
+
+///|
+/// F6 分片：仅重建 action 索引。
+fn Box::build_action_indexes(self : Box) -> Unit {
+  self.action_origin_index.clear()
+  self.action_display_index.clear()
+  for key in self.action_ids {
+    match self.actions.get(key) {
+      Some(value) => {
+        index_add_key(self.action_origin_index, action_origin(key), key)
+        index_add_key(self.action_display_index, value.id, key)
+      }
+      None => ()
+    }
+  }
+}
+
 ///|
 
 ///|
