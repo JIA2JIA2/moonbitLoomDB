@@ -680,6 +680,38 @@ pub fn max_kdf_iterations() -> Int32 {
   10_000_000
 }
 
+// ──────────────────────────────────────────────────────────────
+// G4：可选 KDF 评估接口
+//
+// 当前实现 PBKDF2-HMAC-SHA256 已满足安全需求。Argon2id（内存硬函数）
+// 完整实现工作量大，此处先定义可插拔 KDF 方法枚举，为未来扩展预留
+// 接口。当前仅支持 PBKDF2，Argon2id 占位（返回未实现错误）。
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// G4：KDF 方法枚举。
+pub enum KdfMethod {
+  /// PBKDF2-HMAC-SHA256（当前实现）
+  Pbkdf2Sha256
+  /// Argon2id（占位，未实现）
+  Argon2id
+} derive(Show, Eq)
+
+///|
+/// G4：按方法选择 KDF 派生密钥。当前仅 Pbkdf2Sha256 可用，
+/// Argon2id 返回 CryptoFailed（未实现）。
+pub fn derive_key_with_method(
+  passphrase : String,
+  salt_hex : String,
+  iterations : Int32,
+  method : KdfMethod,
+) -> Result[String, LoomError] {
+  match method {
+    Pbkdf2Sha256 => derive_key_hex(passphrase, salt_hex, iterations)
+    Argon2id => Err(CryptoFailed) // 占位：未来实现 Argon2id
+  }
+}
+
 ///|
 /// PBKDF2-HMAC-SHA256 派生 32 字节 key，返回 hex。salt 为 hex，
 /// iterations 必须在 [min_kdf_iterations, max_kdf_iterations] 区间。

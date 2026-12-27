@@ -46,6 +46,15 @@
 
 ### Added
 
+- **可选 KDF 评估接口（G4 · 轨道 G 加密与安全）**：当前 PBKDF2-HMAC-SHA256
+  已满足安全需求，Argon2id（内存硬函数）完整实现工作量大。本次先定义
+  可插拔 KDF 接口：
+  - **`KdfMethod` 枚举**：`Pbkdf2Sha256`（当前实现）+ `Argon2id`（占位）。
+  - **`derive_key_with_method`**：按方法选择 KDF 派生密钥。当前仅
+    `Pbkdf2Sha256` 可用（与 `derive_key_hex` 等价），`Argon2id` 返回
+    `CryptoFailed`（占位，未来实现）。
+  - stateHash 零影响：纯接口定义，不改加密格式——K6 golden 回归 PASS。
+  - 内核 574/574 全绿。
 - **wasm-gc `-O0` workaround 状态验证（F8 · 轨道 F 运行时）**：F8 原计划
   移除 wasm-gc `--release` 的 `-O0` workaround（等上游 moonc 修复
   link-core ICE）。**2026-12-28 验证：ICE 仍存在**——`moonc link-core`
