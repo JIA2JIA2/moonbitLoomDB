@@ -46,6 +46,19 @@
 
 ### Added
 
+- **CI 检查增强（J7 · 轨道 J 平台生态）**：现有 CI（`.github/workflows/ci.yml`）
+  只跑 `moon test` + 四目标构建，**缺数据层完整性检查**。本次新增：
+  - **`scripts/ci_checks.py`**：扫描盒数据目录（含 box.json 的子目录），
+    执行三项检查：
+    1. **完整性**：events.jsonl 每行 JSON 合法、事件 id 唯一、clock 单调
+    2. **悬空引用**：DecisionAdded 的 supports/against 引用的
+       fact/observation id 必须存在（防合并后引用断裂）
+    3. **加密状态**：box.json encryption 元数据与 events.jsonl 内容一致
+       （防明文盒误标加密 / 加密盒忘存元数据）
+  - **CI 挂入**：新增 `ci-checks` job（`.github/workflows/ci.yml`），
+    对 `.loombox` 数据目录跑检查；无数据目录时退化为语法编译验证。
+  - 端到端验证：3 个测试盒（好盒 / 悬空引用盒 / 重复 id 盒）——好盒通过、
+    悬空引用与重复 id 均被检出（exit=1）。
 - **Git 集成增强（J6 · 轨道 J 平台生态）**：现有 Git 集成仅是
   `git diff events.jsonl`（`loombox-history.sh`），**大盒 diff 整行增删
   难读 + merge 冲突无自动解决**。本次新增两个脚本：
