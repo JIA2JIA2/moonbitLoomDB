@@ -176,6 +176,19 @@ const TOOLS = [
       required: ["task"],
     },
   },
+  {
+    name: "loombox_subscribe",
+    description:
+      "Poll a task box for stateHash changes (H5 subscription). First call returns current hash; subsequent calls return {changed: true, newHash} when the box was modified externally.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        task: { type: "string" },
+        root: { type: "string" },
+      },
+      required: ["task"],
+    },
+  },
 ];
 
 // ── 精简文件存储（对照 FileStore 语义）─────────────────────────
@@ -326,6 +339,12 @@ export function dataContent(root, task) {
   }
   return raw;
 }
+
+// ── J2：MCP 订阅缓存（task → stateHash）───────────────────────
+// MCP 是无状态请求-响应协议，不能像 Python SDK 跑后台线程。
+// 客户端定时调 loombox_subscribe，服务端对比缓存的 stateHash，
+// 变化时返回 {changed: true, newHash}。
+const subscribeCache = new Map(); // task -> stateHash
 
 // ── 外部写感知（磁盘指纹）──────────────────────────────────────
 // bridge BoxCache 按内存 box 服务请求；CLI 等外部进程写盘后缓存会读到
@@ -522,6 +541,33 @@ async function callTool(name, args = {}) {
         ...(changed ? { reload: true } : {}),
       });
       return okText(dump(result.audit || result));
+    }
+    if (name === "loombox_subscribe") {
+      const { data, changed } = readDataForRequest(root, args.task);
+      const result = await client.call({
+        op: "state_hash",
+        taskId: args.task,
+        agentId: readBoxAgent(root, args.task),
+        data,
+        ...(changed ? { reload: true } : {}),
+      });
+      const currentHash = result.stateHash;
+      const previousHash = subscribeCache.get(args.task);
+      if (previousHash === undefined) {
+        // 首次调用：缓存当前值，返回 baseline
+        subscribeCache.set(args.task, currentHash);
+        return okText(dump({ task: args.task, stateHash: currentHash, changed: false, first: true }));
+      }
+      if (currentHash !== previousHash) {
+        subscribeCache.set(args.task, currentHash);
+        return okText(dump({
+          task: args.task,
+          stateHash: currentHash,
+          changed: true,
+          previousHash,
+        }));
+      }
+      return okText(dump({ task: args.task, stateHash: currentHash, changed: false }));
     }
     if (name === "loombox_merge") {
       const agentId = args.agent || readBoxAgent(root, args.task);

@@ -46,6 +46,16 @@
 
 ### Added
 
+- **MCP 订阅式通知（J2 · 轨道 J 平台生态）**：H5 已有 Python SDK
+  `subscribe(callback, interval)` 后台线程轮询 stateHash，但 **MCP 侧无
+  对应工具**。MCP 是无状态请求-响应协议，不能跑后台线程——改为轮询
+  模式：
+  - **`loombox_subscribe`** 工具：首次调用缓存当前 stateHash 并返回
+    baseline（`first: true`）；后续调用对比缓存，变化时返回
+    `{changed: true, newHash, previousHash}`，否则 `{changed: false}`。
+  - 客户端定时调用（如每 1s）即等效于 H5 的后台轮询。
+  - 复用 bridge `state_hash` op + 外部写感知（reload=true 检测）。
+  - MCP 回归 18/18 全绿。
 - **MCP 工具集扩展（J1 · 轨道 J 平台生态）**：MCP server 原有 10 个工具
   （context/next/why/check/list/4×retract/clear_field），**缺检索/合并/
   审计类**。本次新增 3 个工具：
