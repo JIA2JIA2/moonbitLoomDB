@@ -96,6 +96,17 @@
     expected_vector=...)` 写前校验（首批带向量）。
   - 测试：新增 3 用例（基线后抢先写判冲突、新作者首次写不判冲突、只读不
     改 stateHash）；内核 502/502 全绿。
+- **权限模型扩展——角色/组/继承（G5 · 轨道 G 加密与安全）**：在现有
+  read/write/none 直接权限之上，新增角色与组继承：
+  - `set_role(agent, role)`：admin=write，其余角色（如 viewer）=read。
+  - `add_to_group(group, agent)` + `set_group_permission(group, access)`：成员
+    继承组权限（多组取最高 write > read > none）。
+  - 权限解析优先级：直接权限 > 组继承 > 角色默认 > 默认 write。
+  - 角色/组表为**旁路归约态**（SecuritySet 的 role/group_member/group_perm
+    category），**不进 canonical、不进 stateHash**（区别于直接 permissions
+    进 canonical——权限是本地策略，非数据）。
+  - 测试：新增 2 用例（角色/组继承与优先级、角色/组不改 stateHash）；
+    内核 504/504 全绿。
 
 ### Added
 

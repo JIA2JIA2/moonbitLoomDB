@@ -1,8 +1,64 @@
 ///|
 pub fn Box::permission(self : Box, agent_id : String) -> String {
+  // 优先级：直接权限 > 所属组权限（继承）> 角色默认 > 默认 write。
   match self.permissions.get(agent_id) {
-    Some(value) => value
-    None => "write"
+    Some(value) => return value
+    None => ()
+  }
+  // G5：组继承——agent 所属组里最高权限的组权限（write > read > none）。
+  let group_access = self.group_access_for(agent_id)
+  if group_access.is_some() {
+    return group_access.unwrap()
+  }
+  // G5：角色默认——admin=write，其余角色默认 read。
+  match self.agent_roles.get(agent_id) {
+    Some(role) if role == "admin" => return "write"
+    Some(_) => return "read"
+    None => ()
+  }
+  "write"
+}
+
+///|
+/// G5：agent 所属组的最高权限。遍历 group_members 找所有含 agent 的组，
+/// 取这些组权限里最高的（write > read > none）。
+fn Box::group_access_for(self : Box, agent_id : String) -> String? {
+  let mut best : String? = None
+  for key in self.group_members.keys() {
+    // key = group + "\u{1f}" + agent
+    let parts = key.split("\u{1f}").to_array()
+    if parts.length() == 2 && parts[1].to_string() == agent_id {
+      let group = parts[0].to_string()
+      match self.group_perms.get(group) {
+        Some(access) =>
+          best = higher_access(best, access)
+        None => ()
+      }
+    }
+  }
+  best
+}
+
+///|
+fn higher_access(current : String?, candidate : String) -> String? {
+  // 优先级 write > read > none。
+  let rank = fn(a : String) -> Int {
+    if a == "write" {
+      2
+    } else if a == "read" {
+      1
+    } else {
+      0
+    }
+  }
+  match current {
+    Some(existing) =>
+      if rank(candidate) > rank(existing) {
+        Some(candidate)
+      } else {
+        Some(existing)
+      }
+    None => Some(candidate)
   }
 }
 
@@ -33,6 +89,58 @@ pub fn Box::set_permission(
     return Err(InvalidAccess)
   }
   Ok(self.append(SecuritySet("permission", agent_id, "", access)))
+}
+
+///|
+/// G5：给 agent 赋角色（如 "admin"/"viewer"）。角色映射为默认 access：
+/// admin=write，其余角色=read。角色表是旁路归约态，不进 canonical。
+pub fn Box::set_role(
+  self : Box,
+  agent_id : String,
+  role : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if agent_id.is_blank() || role.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  Ok(self.append(SecuritySet("role", agent_id, "", role)))
+}
+
+///|
+/// G5：把 agent 加入组。组权限由 set_group_permission 定义，成员继承组权限。
+pub fn Box::add_to_group(
+  self : Box,
+  group : String,
+  agent_id : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if group.is_blank() || agent_id.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  Ok(self.append(SecuritySet("group_member", group, agent_id, "1")))
+}
+
+///|
+/// G5：给组授权（read/write/none）。组成员继承该权限（取最高）。
+pub fn Box::set_group_permission(
+  self : Box,
+  group : String,
+  access : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if group.is_blank() {
+    return Err(EmptyAgentId)
+  }
+  if access != "read" && access != "write" && access != "none" {
+    return Err(InvalidAccess)
+  }
+  Ok(self.append(SecuritySet("group_perm", group, "", access)))
 }
 
 ///|

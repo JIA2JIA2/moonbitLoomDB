@@ -128,6 +128,14 @@ pub struct Box {
   // 不进 stateHash**——纯展示层归约态（从 SecuritySet("smode",...) 事件派生），
   // 与 sensitive_fields 同生命周期但不污染 stateHash 契约。缺省即 full（=原 ***）。
   sensitive_modes : Map[String, String]
+  // G5 权限模型扩展旁路表：**不进 canonical、不进 stateHash**（纯本地策略）。
+  // - agent_roles：agent → 角色名（如 admin/viewer），角色映射在权限解析时
+  //   归约为默认 access。
+  // - group_members：组名 → 成员列表（从 SecuritySet("group_member",...) 派生）。
+  // - group_perms：组名 → access（read/write/none），成员继承组权限。
+  agent_roles : Map[String, String]
+  group_members : Map[String, String]
+  group_perms : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   // P2-13：盒内持久向量（id → 浮点分量）——VectorSet 事件归约态，落盘
@@ -258,6 +266,9 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     field_visibility: Map([]),
     sensitive_fields: Map([]),
     sensitive_modes: Map([]),
+    agent_roles: Map([]),
+    group_members: Map([]),
+    group_perms: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
     vectors: Map([]),
@@ -1214,6 +1225,15 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       } else if category == "smode" {
         // G7：脱敏策略（full/partial/hash）归约进旁路表，不进 canonical。
         self.sensitive_modes.set(target, value)
+      } else if category == "role" {
+        // G5：角色（agent → 角色名）归约进旁路表，不进 canonical。
+        self.agent_roles.set(target, value)
+      } else if category == "group_member" {
+        // G5：组成员（key=group\u{1f}agent，value="1"）归约进旁路表。
+        self.group_members.set(target + "\u{1f}" + detail, value)
+      } else if category == "group_perm" {
+        // G5：组权限（group → access）归约进旁路表。
+        self.group_perms.set(target, value)
       } else if category == "seal" {
         self.integrity_ledger = Some(value)
       }
@@ -1431,6 +1451,9 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     self.field_visibility.clear()
     self.sensitive_fields.clear()
     self.sensitive_modes.clear()
+    self.agent_roles.clear()
+    self.group_members.clear()
+    self.group_perms.clear()
     self.integrity_ledger = None
     self.dependencies.clear()
     self.vectors.clear()
@@ -2049,6 +2072,25 @@ fn Box::copy_box_for_merge(self : Box, deep? : Bool) -> Box {
     for f in self.sensitive_modes.keys() {
       match self.sensitive_modes.get(f) {
         Some(v) => copy.sensitive_modes.set(f, v)
+        None => ()
+      }
+    }
+    // G5：角色/组旁路表随深拷贝一并复制。
+    for f in self.agent_roles.keys() {
+      match self.agent_roles.get(f) {
+        Some(v) => copy.agent_roles.set(f, v)
+        None => ()
+      }
+    }
+    for f in self.group_members.keys() {
+      match self.group_members.get(f) {
+        Some(v) => copy.group_members.set(f, v)
+        None => ()
+      }
+    }
+    for f in self.group_perms.keys() {
+      match self.group_perms.get(f) {
+        Some(v) => copy.group_perms.set(f, v)
         None => ()
       }
     }

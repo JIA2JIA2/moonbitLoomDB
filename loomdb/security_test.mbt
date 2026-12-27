@@ -186,3 +186,40 @@ test "security settings validate access and fields" {
   )
   assert_eq(box.set_sensitive(" ", true).unwrap_err().code(), "E_EMPTY_FIELD")
 }
+
+///|
+// G5：角色/组/继承——权限解析优先级：直接 > 组继承 > 角色默认 > 默认 write。
+test "G5 role and group permission inheritance" {
+  let b = expect(@loomdb.create_box("g5-perm", agent_id="agent:admin"))
+  // 新 agent 默认 write（未授权时）。
+  assert_eq(b.permission("agent:guest"), "write")
+  // 赋角色 viewer → 默认 read。
+  let _ = expect(b.set_role("agent:guest", "viewer"))
+  assert_eq(b.permission("agent:guest"), "read")
+  // admin 角色 → write。
+  let _ = expect(b.set_role("agent:ops", "admin"))
+  assert_eq(b.permission("agent:ops"), "write")
+  // 组继承：组 "reviewers" 授权 read，agent:rev 加入组 → 权限 read。
+  let _ = expect(b.set_group_permission("reviewers", "read"))
+  let _ = expect(b.add_to_group("reviewers", "agent:rev"))
+  assert_eq(b.permission("agent:rev"), "read")
+  // 组升级为 write → 成员继承 write。
+  let _ = expect(b.set_group_permission("reviewers", "write"))
+  assert_eq(b.permission("agent:rev"), "write")
+  // 直接权限覆盖组/角色（最高优先级）。
+  let _ = expect(b.set_permission("agent:rev", "none"))
+  assert_eq(b.permission("agent:rev"), "none")
+}
+
+///|
+// G5：角色/组表是旁路归约态，不进 stateHash（与直接 permissions 不同）。
+test "G5 role_group does not affect stateHash" {
+  let b = expect(@loomdb.create_box("g5-ro", agent_id="agent:admin"))
+  let _ = expect(b.put_fact("s", "p", "v1"))
+  let before = b.state_hash()
+  // 设角色/组（旁路）不应改变 stateHash。
+  let _ = expect(b.set_role("agent:x", "viewer"))
+  let _ = expect(b.add_to_group("g1", "agent:x"))
+  let _ = expect(b.set_group_permission("g1", "read"))
+  assert_eq(b.state_hash(), before)
+}
