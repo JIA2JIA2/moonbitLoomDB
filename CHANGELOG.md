@@ -130,6 +130,16 @@
   - 挂入 `run_all_tests.sh` 聚合链。
   - 测试：新增端到端探针（检测到变化触发回调、stop 停止、回调异常不中断
     订阅）；全量 26 passed。
+- **只读副本（H4 · 轨道 H 并发多进程）**：新增盒级只读标志
+  `Box::set_read_only(flag)` / `Box::is_read_only()`——`can_write` 检查点
+  优先判定只读标志，true 时所有用户写路径（put_fact/set_task/retract/fork/
+  set_permission 等 16 处）返回 PermissionDenied。只读标志为旁路归约态，
+  **不进 canonical、不进 stateHash**（纯本地策略，与 permissions 同生命周期）。
+  - 内部再同步路径（apply_events_incremental / merge_events / apply_one_event）
+    不经 can_write，副本可被运维者从源端重放同步——用户写被拒，运维重放不受
+    影响。新增错误码 `E_READ_ONLY_REPLICA`。
+  - 测试：新增 4 用例（写路径全拒、清标志恢复可写、不改 stateHash、增量再同步
+    接收源端新事件）；内核 514/514 全绿，K6 golden 回归 PASS。
 - **多写者合并式写入（H3 · 轨道 H 并发多进程）**：新增
   `Store::merge_writer_branches(main_id, branch_ids)`——多写者不直接写主盒，
   各写自己的 fork 分支盒，写完统一把分支合并回主盒。方法依次把

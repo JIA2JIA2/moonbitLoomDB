@@ -104,6 +104,7 @@ pub(all) enum LoomError {
   CryptoFailed
   KeyRequired
   VersionConflict
+  ReadOnlyReplica
 }
 
 ///|
@@ -167,6 +168,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     CryptoFailed => "E_CRYPTO_FAILED"
     KeyRequired => "E_KEY_REQUIRED"
     VersionConflict => "E_VERSION_CONFLICT"
+    ReadOnlyReplica => "E_READ_ONLY_REPLICA"
   }
 }
 

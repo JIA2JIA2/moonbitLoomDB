@@ -68,8 +68,27 @@ pub fn Box::can_read(self : Box, agent_id : String) -> Bool {
 
 ///|
 pub fn Box::can_write(self : Box, agent_id : String) -> Bool {
+  // H4：盒级只读副本标志优先——无论 agent 权限如何，只读副本拒绝所有用户写。
+  if self.read_only {
+    return false
+  }
   let access = self.permission(agent_id)
   access != "read" && access != "none"
+}
+
+///|
+/// H4：设置/清除盒级只读副本标志。只读标志为旁路归约态，**不进 canonical、
+/// 不进 stateHash**——纯本地策略。设置后所有用户写路径（can_write 检查点）
+/// 返回 PermissionDenied；内部再同步路径（apply_events_incremental / merge_events /
+/// apply_one_event）不经 can_write，仍可把源端事件重放进副本。
+pub fn Box::set_read_only(self : Box, flag : Bool) -> Unit {
+  self.read_only = flag
+}
+
+///|
+/// H4：查询盒是否为只读副本。
+pub fn Box::is_read_only(self : Box) -> Bool {
+  self.read_only
 }
 
 ///|

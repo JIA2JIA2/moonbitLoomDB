@@ -155,6 +155,11 @@ pub struct Box {
   mut ivf_index_cache : IvfIndex?
   mut event_index_cache : (Array[Event], Map[String, Int32], Int32)?
   mut cache_version : Int32
+  /// H4 只读副本标志：true 时所有用户写路径（can_write 检查点）被拒绝，
+  /// 但内部再同步路径（apply_events_incremental / merge_events / apply_one_event）
+  /// 不受影响——副本可被运维者从源端重放同步。旁路归约态，**不进 canonical、
+  /// 不进 stateHash**（纯本地策略，与 permissions 同生命周期）。
+  mut read_only : Bool
   mut state_hash_cache : String?
   /// 已 replay 到的最大 clock（rebuild 增量 apply 优化）
   mut replayed_clock : Int32
@@ -280,6 +285,7 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     ivf_index_cache: None,
     event_index_cache: None,
     cache_version: 0,
+    read_only: false,
     state_hash_cache: None,
     replayed_clock: 0,
     replayed_count: 0,
