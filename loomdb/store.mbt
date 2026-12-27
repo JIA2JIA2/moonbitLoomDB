@@ -12,7 +12,13 @@ pub struct Store {
 
 ///|
 pub fn new_store() -> Store {
-  { boxes: Map([]), statuses: Map([]), capacity: 64, touched: Map([]), clock: 0 }
+  {
+    boxes: Map([]),
+    statuses: Map([]),
+    capacity: 64,
+    touched: Map([]),
+    clock: 0,
+  }
 }
 
 ///|

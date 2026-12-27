@@ -70,7 +70,9 @@ test "b7: field values containing task_id text normalized symmetrically" {
   let b = expect_box(create_box("issue-7", agent_id="agent:b7"))
   let _ = expect_event(b.put_fact("issue-7", "mirror", "issue-7")) // subject/object 均含
   let _ = expect_event(b.put_fact("other", "ref", "see issue-7 and issue-7"))
-  let _ = expect_event(b.add_observation("tool", "ok", "summary mentions issue-7"))
+  let _ = expect_event(
+    b.add_observation("tool", "ok", "summary mentions issue-7"),
+  )
   assert_eq(b.equivalence_hash(), equivalence_hash_via_replace_all(b))
   // 归一确实发生：与语义镜像盒（taskId 文本换成占位语义）等价性由对照
   // 基准保证——再验证镜像对（不同 taskId 的同构盒）指纹相等

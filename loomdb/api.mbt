@@ -1398,7 +1398,7 @@ pub fn merge_to_box_with_report(
   // B2：后缀判定（与 merge_events 内部同输入同口径）——纯新增形态
   // deep 拷贝派生状态走增量免 rebuild，否则现状全量路径。
   let deep = merge_suffix_eligible(a.events, events_to_merge)
-  let merged = a.copy_box_for_merge(deep=deep)
+  let merged = a.copy_box_for_merge(deep~)
   match merged.merge_events(events_to_merge) {
     Ok(report) => Ok((merged, report))
     Err(error) => Err(error)
@@ -1519,7 +1519,7 @@ pub fn Box::search_vectors(
     vectors.push({ id: kv.0, vector: kv.1, })
   }
   match nprobe {
-    None => search_by_vector(query, vectors, limit?=limit)
+    None => search_by_vector(query, vectors, limit?)
     Some(np) => {
       if vectors.is_empty() {
         return Ok([])

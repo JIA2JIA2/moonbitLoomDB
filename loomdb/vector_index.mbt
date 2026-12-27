@@ -32,7 +32,7 @@ fn build_ivf_index(
   // 初始质心：均匀取样（确定性——无随机源）
   let centroids : Array[Array[Double]] = []
   for c in 0..<k_eff {
-    centroids.push(entries[(c * n) / k_eff].1)
+    centroids.push(entries[c * n / k_eff].1)
   }
   let mut members : Array[Array[String]] = []
   for _ in 0..<iters {
@@ -127,11 +127,10 @@ fn ivf_search(
       match lookup(vid) {
         Some(vec) =>
           if vec.length() == query.length() {
-            vector_hit_heap_offer(
-              heap,
-              limit,
-              { id: vid, score: vector_dot(query, vec), },
-            )
+            vector_hit_heap_offer(heap, limit, {
+              id: vid,
+              score: vector_dot(query, vec),
+            })
           }
         None => ()
       }
@@ -245,8 +244,7 @@ pub fn Box::ivf_index_load(self : Box, text : String) -> Bool {
       if values.length() != dim || dim == 0 {
         return false
       }
-      if centroids.length() > 0 &&
-        centroids[0].length() != values.length() {
+      if centroids.length() > 0 && centroids[0].length() != values.length() {
         return false
       }
       centroids.push(values)

@@ -48,7 +48,7 @@ fn collect_stream(
   for _guard in 0..<10000 {
     let result = match use_baseline {
       true => stream_search_via_full(a, text, cursor)
-      false => a.stream_search(text, cursor?=cursor)
+      false => a.stream_search(text, cursor?)
     }
     match result {
       Ok(Some(hit)) => {
@@ -86,9 +86,7 @@ test "c9: full traversal sequence identical to baseline (random box)" {
       true => "report zqx finding \{i}"
       false => "routine check \{i} ok"
     }
-    let _ = expect_event(
-      b.add_observation("tool\{i % 4}", "pass", summary),
-    )
+    let _ = expect_event(b.add_observation("tool\{i % 4}", "pass", summary))
     let _ = expect_event(b.put_fact("repo", "key\{i}", "plain\{i}"))
   }
   assert_streams_eq(
@@ -102,7 +100,7 @@ test "c9: full traversal sequence identical to baseline (random box)" {
   let tail : Array[(String, Int32)] = []
   let mut cursor : String? = Some(mid_cursor)
   for _guard in 0..<10000 {
-    match expect_hit_ok(b.stream_search("zqx", cursor?=cursor)) {
+    match expect_hit_ok(b.stream_search("zqx", cursor?)) {
       Some(hit) => {
         tail.push((hit.id, hit.position))
         cursor = Some(hit.event_id)
@@ -122,9 +120,7 @@ test "c9: full traversal sequence identical to baseline (random box)" {
 }
 
 ///|
-fn expect_hit_ok(
-  result : Result[SearchHit?, LoomError],
-) -> SearchHit? {
+fn expect_hit_ok(result : Result[SearchHit?, LoomError]) -> SearchHit? {
   match result {
     Ok(hit) => hit
     Err(err) => abort("stream_search failed: \{err.code()}")
@@ -145,7 +141,7 @@ test "c9: traversal identical under LWW in-place replacement" {
   let _ = expect_hit_ok(b.stream_search("zqx"))
   match b.inverted_index_cache {
     Some(index) =>
-      if !(index.position_monotonic) {
+      if !index.position_monotonic {
         let hits = b.search_index()
         let mut dbg = ""
         for h in hits {

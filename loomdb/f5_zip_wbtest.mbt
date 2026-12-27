@@ -4,7 +4,7 @@
 
 ///|
 /// 测试辅助：重复拼接文本
-fn repeat_text(unit : String, times : Int) -> String {
+fn repeat_text(unit : String, times : Int32) -> String {
   let sb = StringBuilder()
   for _ in 0..<times {
     sb.write_string(unit)

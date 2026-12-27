@@ -24,7 +24,9 @@ fn c6_unwrap_text(result : Result[String, LoomError]) -> String {
 }
 
 ///|
-fn c6_unwrap_hits(result : Result[Array[VectorHit], LoomError]) -> Array[VectorHit] {
+fn c6_unwrap_hits(
+  result : Result[Array[VectorHit], LoomError],
+) -> Array[VectorHit] {
   match result {
     Ok(value) => value
     Err(err) => abort("search_vectors failed: \{err.code()}")
@@ -41,7 +43,9 @@ test "c6: ivf dump/load roundtrip is byte-identical" {
   }
   let dumped = c6_unwrap_text(box.ivf_index_dump())
   // String 无 startsWith（moonc 0.1.20261218）——split 后比较头 token
-  let dump_header = split_tokens(Array::from_iter(dumped.split("\n"))[0].to_owned())
+  let dump_header = split_tokens(
+    Array::from_iter(dumped.split("\n"))[0].to_owned(),
+  )
   assert_true(dump_header.length() == 2 && dump_header[0] == "LOOMIVF1")
   // 重开语义：新盒重放同一数据 → dump 逐字节一致（确定性 k-means）
   let box2 = unwrap_box(create_box("c6-roundtrip2", agent_id="agent:a"))
@@ -108,12 +112,18 @@ test "c6: corrupted or stale dump rejected defensively" {
   assert_false(box.ivf_index_load(""))
   // 头对但成员 vid 不在向量集（漂移）
   let anchor = box.ivf_index_anchor()
-  let forged = "LOOMIVF1|" + anchor + "\ncentroid|3|1.0,0.0,0.0\nmember|0|ghost\n"
+  let forged = "LOOMIVF1|" +
+    anchor +
+    "\ncentroid|3|1.0,0.0,0.0\nmember|0|ghost\n"
   assert_false(box.ivf_index_load(forged))
   // 维度不符（质心 2 维 vs 向量 3 维）
-  let forged_dim = "LOOMIVF1|" + anchor + "\ncentroid|2|1.0,0.0\nmember|0|emb1\n"
+  let forged_dim = "LOOMIVF1|" +
+    anchor +
+    "\ncentroid|2|1.0,0.0\nmember|0|emb1\n"
   assert_false(box.ivf_index_load(forged_dim))
   // 合法最小索引（1 簇 2 成员）→ 命中
-  let valid = "LOOMIVF1|" + anchor + "\ncentroid|3|1.0,0.0,0.5\nmember|0|emb1\nmember|0|emb2\n"
+  let valid = "LOOMIVF1|" +
+    anchor +
+    "\ncentroid|3|1.0,0.0,0.5\nmember|0|emb1\nmember|0|emb2\n"
   assert_true(box.ivf_index_load(valid))
 }

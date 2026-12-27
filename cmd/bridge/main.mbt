@@ -166,7 +166,10 @@ async fn resolve_payload(input : @json.Json, buf : LineBuf) -> @json.Json {
 /// "GZ:" + base64(zlib(utf8(原文)))（自描述前缀，宿主逐字段检测还原；
 /// 小字段/压缩无收益由 zlib_compress_text_if_worth 内部回退原文）。
 /// 无协商 → 原样返回（旧客户端零改动自动降级）。错误响应不压缩。
-fn compress_response_fields(input : @json.Json, value : @json.Json) -> @json.Json {
+fn compress_response_fields(
+  input : @json.Json,
+  value : @json.Json,
+) -> @json.Json {
   if field_string(input, "enc") != "gzip" {
     return value
   }
@@ -205,9 +208,9 @@ fn compress_response_fields(input : @json.Json, value : @json.Json) -> @json.Jso
 /// audit——grep 全部 export_* 响应构造点确认）；stateHash 等小字段不压
 fn response_compressible_field(key : String) -> Bool {
   key == "events" ||
-    key == "appendedEvents" ||
-    key == "snapshot" ||
-    key == "audit"
+  key == "appendedEvents" ||
+  key == "snapshot" ||
+  key == "audit"
 }
 
 ///|
@@ -440,6 +443,7 @@ pub fn BoxCache::new() -> BoxCache {
 }
 
 ///|
+
 ///|
 /// C3 range 子句 JSON 解析：[{field, op, value}]，缺省/空数组 → None。
 /// op 合法性由内核 query 入口校验（非法 → InvalidQuery）。
@@ -482,7 +486,10 @@ fn parse_range_clauses(input : @json.Json) -> Array[@loomdb.RangeClause]? {
 }
 
 ///|
-fn query_across_op(cache : BoxCache, input : @json.Json) -> Result[@json.Json, @loomdb.LoomError] {
+fn query_across_op(
+  cache : BoxCache,
+  input : @json.Json,
+) -> Result[@json.Json, @loomdb.LoomError] {
   let agent_id = field_string(input, "agentId")
   // P1-b 跨盒查询：filter/limit/cursor 下推到各盒（各自 top-limit），
   // 合并按 task/position/kind/id 排序后全局截断。
@@ -1492,9 +1499,9 @@ fn run(
   } else if op == "equivalence_hash" {
     // B7 量化探针入口：跨 taskId 语义等价指纹（canonical 缓存命中后主要
     // 耗时为归一化 replace_all + utf8 编码 + sha256）。
-    Ok(ok_response(cache_hit, [
-      ("equivalenceHash", jstr(box.equivalence_hash())),
-    ]))
+    Ok(
+      ok_response(cache_hit, [("equivalenceHash", jstr(box.equivalence_hash()))]),
+    )
   } else if op == "aggregate" {
     // C8 量化探针入口：分组聚合（kind 走倒排直取，其余字段全量遍历）。
     let group_by = field_string(input, "groupBy")
@@ -1521,7 +1528,7 @@ fn run(
     let query = field_doubles(input, "query")
     let limit = field_optional_int(input, "limit")
     let nprobe = field_optional_int(input, "nprobe")
-    match box.search_vectors(query, limit?=limit, nprobe?=nprobe) {
+    match box.search_vectors(query, limit?, nprobe?) {
       Ok(hits) =>
         Ok(
           ok_response(cache_hit, [
@@ -1529,7 +1536,10 @@ fn run(
               "hits",
               jarr(
                 hits.map(fn(h) {
-                  jobj([("id", jstr(h.id)), ("score", jstr(h.score.to_string()))])
+                  jobj([
+                    ("id", jstr(h.id)),
+                    ("score", jstr(h.score.to_string())),
+                  ])
                 }),
               ),
             ),
@@ -1555,9 +1565,7 @@ fn run(
           hit_obj.set("position", jnum(hit.position))
           hits_json.push(@json.Json::object(hit_obj))
         }
-        Ok(
-          ok_response(cache_hit, [("hits", @json.Json::array(hits_json))]),
-        )
+        Ok(ok_response(cache_hit, [("hits", @json.Json::array(hits_json))]))
       }
       Err(error) => Err(error)
     }
@@ -1566,7 +1574,7 @@ fn run(
     // 作为下一页 cursor 往返）。
     let text = field_string(input, "text")
     let cursor = field_optional(input, "cursor")
-    match box.stream_search(text, cursor?=cursor) {
+    match box.stream_search(text, cursor?) {
       Ok(Some(hit)) =>
         Ok(
           ok_response(cache_hit, [
@@ -1650,7 +1658,7 @@ fn run(
     // B2：变异式合并——主盒驻留 cache 且派生状态已 replay，直接原地
     // merge（后缀形态零拷贝零 rebuild），merged 即 box 本体。
     match @loomdb.merge_into_box(box, other) {
-      Ok((report)) => {
+      Ok(report) => {
         let merged = box
         cache.set(task_id, merged)
         // P0-d v4：merge 增量响应——appendedEvents（新增事件 O(m) encode）
@@ -1789,7 +1797,10 @@ fn run(
             ("stateHash", jstr(box.state_hash())),
             // 协议对齐 merge v4：新增事件 O(m) encode 返回，SDK 追加写盘
             // O(增量)——同步收敛后盘面无需全量重导。
-            ("appendedEvents", jstr(@loomdb.encode_events_jsonl(report.new_events))),
+            (
+              "appendedEvents",
+              jstr(@loomdb.encode_events_jsonl(report.new_events)),
+            ),
             ("added", jnum(report.added)),
             ("duplicates", jnum(report.duplicates)),
             ("eventCount", jnum(box.event_count())),
@@ -1997,7 +2008,9 @@ async fn main {
           match run(cache, input) {
             Ok(value) => {
               served_any = true
-              @stdio.stdout.text.write(compress_response_fields(input, value).stringify() + "\n")
+              @stdio.stdout.text.write(
+                compress_response_fields(input, value).stringify() + "\n",
+              )
             }
             Err(error) => {
               served_any = true

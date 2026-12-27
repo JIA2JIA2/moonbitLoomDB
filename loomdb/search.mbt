@@ -537,7 +537,9 @@ fn Box::build_event_index(
 ///|
 /// C3 浮点解析辅助（@string.parse_double 抛错风格转 Option，api.mbt 先例）。
 fn parse_double_opt(text : String) -> Double? {
-  Some(@string.parse_double(text)) catch { _ => None }
+  Some(@string.parse_double(text)) catch {
+    _ => None
+  }
 }
 
 ///|
@@ -559,11 +561,7 @@ fn range_compare(candidate : String, reference : String) -> Int32 {
 /// 的 valid_from/valid_to/confidence 查归约态（hit.id = subject#predicate）；
 /// 其余走 fields map。维度缺失返回 None（有约束端不存在 → 不匹配，
 /// 对齐 fact_range_matches 语义）。
-fn Box::range_value_of(
-  self : Box,
-  hit : SearchHit,
-  field : String,
-) -> String? {
+fn Box::range_value_of(self : Box, hit : SearchHit, field : String) -> String? {
   match field {
     // event_clock_of 恒返回 Int32（event_id 的 author#clock 硬约束）
     "clock" => Some(event_clock_of(hit.event_id).to_string())
@@ -704,10 +702,7 @@ pub fn Box::query(
         }
         // C3：range 谓词在倒排命中集上过滤（确定性顺序不变）。
         match options.range {
-          Some(clauses) =>
-            if !self.hit_matches_range(hit, clauses) {
-              continue
-            }
+          Some(clauses) => if !self.hit_matches_range(hit, clauses) { continue }
           None => ()
         }
         hits.push(hit)
@@ -1175,6 +1170,7 @@ pub fn Box::recursive_dependencies(
 }
 
 ///|
+
 ///|
 /// C5：VectorHit 排序键（score 降序、id 升序 tie-break——确定性输出契约）
 fn vector_hit_rank(a : VectorHit, b : VectorHit) -> Int32 {

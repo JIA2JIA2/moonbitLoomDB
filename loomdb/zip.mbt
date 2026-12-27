@@ -23,7 +23,7 @@
 ///|
 /// worth 阈值：UTF-8 字节数低于此不尝试压缩（base64 1.33× 膨胀 +
 /// 容器头，小文本压缩必然反膨胀）
-const ZIP_MIN_BYTES : Int = 1024
+const ZIP_MIN_BYTES : Int32 = 1024
 
 ///|
 /// F5 压缩入口：base64(zlib(utf8(text)))。
@@ -57,15 +57,11 @@ pub fn adler32(data : Array[UInt32]) -> UInt32 {
   let mut a : UInt32 = 1U
   let mut b : UInt32 = 0U
   let mod_value : UInt32 = 65521U
-  let nmax : Int = 5552
+  let nmax : Int32 = 5552
   let total = data.length()
   let mut offset = 0
   while offset < total {
-    let chunk_end = if offset + nmax < total {
-      offset + nmax
-    } else {
-      total
-    }
+    let chunk_end = if offset + nmax < total { offset + nmax } else { total }
     while offset < chunk_end {
       a = a + data[offset]
       b = b + a
@@ -81,18 +77,22 @@ pub fn adler32(data : Array[UInt32]) -> UInt32 {
 /// LSB-first 位流写入器（RFC 1951：字节内 bit0 在前）
 priv struct BitWriter {
   out : Array[UInt32]
-  mut acc : Int
-  mut nbits : Int
+  mut acc : Int32
+  mut nbits : Int32
 }
 
 ///|
 fn BitWriter::new() -> BitWriter {
-  { out: Array::new(), acc: 0, nbits: 0 }
+  { out: Array::new(), acc: 0, nbits: 0, }
 }
 
 ///|
 /// 写 n 位（value 低位在前）；调用方保证 n ≤ 32（acc 位宽余量充足）
-fn BitWriter::write_bits(self : BitWriter, value : Int, nbits : Int) -> Unit {
+fn BitWriter::write_bits(
+  self : BitWriter,
+  value : Int32,
+  nbits : Int32,
+) -> Unit {
   let mask = (1 << nbits) - 1
   self.acc = self.acc | ((value & mask) << self.nbits)
   self.nbits = self.nbits + nbits
@@ -106,7 +106,11 @@ fn BitWriter::write_bits(self : BitWriter, value : Int, nbits : Int) -> Unit {
 ///|
 /// 写 Huffman 码（RFC 1951：code 按最高有效位在前打包）——整码位反转
 /// 后一次写入（等价逐位 MSB→LSB，避免逐位循环）
-fn BitWriter::write_huffman(self : BitWriter, code : Int, bits : Int) -> Unit {
+fn BitWriter::write_huffman(
+  self : BitWriter,
+  code : Int32,
+  bits : Int32,
+) -> Unit {
   let mut reversed = 0
   for i in 0..<bits {
     reversed = reversed | (((code >> i) & 1) << (bits - 1 - i))
@@ -127,9 +131,9 @@ fn BitWriter::flush(self : BitWriter) -> Unit {
 /// deflate token：literal 或 (length, dist) 匹配
 priv struct ZipToken {
   is_match : Bool
-  lit : Int
-  length : Int
-  dist : Int
+  lit : Int32
+  length : Int32
+  dist : Int32
 }
 
 ///|
@@ -141,8 +145,8 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
   if total == 0 {
     return tokens
   }
-  let head : Array[Int] = Array::make(32768, -1)
-  let prev : Array[Int] = Array::make(32768, -1)
+  let head : Array[Int32] = Array::make(32768, -1)
+  let prev : Array[Int32] = Array::make(32768, -1)
   let mut pos = 0
   while pos < total {
     let mut best_len = 0
@@ -159,11 +163,7 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
         if dist > 32768 {
           break
         }
-        let max_len = if total - pos < 258 {
-          total - pos
-        } else {
-          258
-        }
+        let max_len = if total - pos < 258 { total - pos } else { 258 }
         let mut length = 0
         while length < max_len && data[candidate + length] == data[pos + length] {
           length = length + 1
@@ -180,7 +180,7 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
       }
     }
     if best_len >= 3 {
-      tokens.push({ is_match: true, lit: 0, length: best_len, dist: best_dist })
+      tokens.push({ is_match: true, lit: 0, length: best_len, dist: best_dist, })
       let mut covered = 0
       while covered < best_len {
         let p = pos + covered
@@ -204,7 +204,12 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
         prev[pos & 32767] = head[h]
         head[h] = pos
       }
-      tokens.push({ is_match: false, lit: data[pos].to_int(), length: 0, dist: 0 })
+      tokens.push({
+        is_match: false,
+        lit: data[pos].to_int(),
+        length: 0,
+        dist: 0,
+      })
       pos = pos + 1
     }
   }
@@ -213,7 +218,7 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
 
 ///|
 /// literal/length 固定哈夫曼码（RFC 1951 §3.2.6）→ (code, bits)
-fn fixed_lit_code(sym : Int) -> (Int, Int) {
+fn fixed_lit_code(sym : Int32) -> (Int32, Int32) {
   if sym < 144 {
     (0x30 + sym, 8)
   } else if sym < 256 {
@@ -228,20 +233,20 @@ fn fixed_lit_code(sym : Int) -> (Int, Int) {
 ///|
 /// length code 表（RFC 1951 §3.2.5，codes 257-285）：
 /// base lengths 与 extra bits；code 284 覆盖 227-257，285 = 258
-let length_base_tab : Array[Int] = [
-  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59,
-  67, 83, 99, 115, 131, 163, 195, 227, 258,
+let length_base_tab : Array[Int32] = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83,
+  99, 115, 131, 163, 195, 227, 258,
 ]
 
 ///|
-let length_extra_tab : Array[Int] = [
-  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4,
-  5, 5, 5, 5, 0,
+let length_extra_tab : Array[Int32] = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5,
+  5, 0,
 ]
 
 ///|
 /// length (3..258) → (code, extra_bits, extra_val)
-fn length_extra(length : Int) -> (Int, Int, Int) {
+fn length_extra(length : Int32) -> (Int32, Int32, Int32) {
   let mut index = length_base_tab.length() - 1
   while length_base_tab[index] > length {
     index = index - 1
@@ -251,20 +256,20 @@ fn length_extra(length : Int) -> (Int, Int, Int) {
 
 ///|
 /// distance code 表（RFC 1951 §3.2.5，codes 0-29）
-let dist_base_tab : Array[Int] = [
-  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513,
-  769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+let dist_base_tab : Array[Int32] = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769,
+  1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
 ]
 
 ///|
-let dist_extra_tab : Array[Int] = [
-  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10,
-  11, 11, 12, 12, 13, 13,
+let dist_extra_tab : Array[Int32] = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11,
+  12, 12, 13, 13,
 ]
 
 ///|
 /// dist (1..32768) → (code, extra_bits, extra_val)
-fn dist_extra(dist : Int) -> (Int, Int, Int) {
+fn dist_extra(dist : Int32) -> (Int32, Int32, Int32) {
   let mut index = dist_base_tab.length() - 1
   while dist_base_tab[index] > dist {
     index = index - 1

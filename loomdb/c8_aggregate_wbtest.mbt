@@ -64,7 +64,9 @@ fn assert_groups_eq(
 }
 
 ///|
-fn expect_group(result : Result[Array[AggregateGroup], LoomError]) -> Array[AggregateGroup] {
+fn expect_group(
+  result : Result[Array[AggregateGroup], LoomError],
+) -> Array[AggregateGroup] {
   match result {
     Ok(groups) => groups
     Err(err) => abort("aggregate failed: \{err.code()}")
@@ -83,7 +85,10 @@ test "c8: kind aggregate identical to scan baseline on mixed box" {
   let _ = expect_event(b.add_artifact("report", "file:///r.md", "sha256:aa"))
   let _ = expect_event(b.add_dep("c8-mixed", "dep-a"))
   // 全部 allowed 分组新旧对照（kind 走新路径，field 回归同路径）
-  for group_by in ["kind", "tool", "status", "predicate", "subject", "choice", "dependency", "uri"] {
+  for
+    group_by in [
+      "kind", "tool", "status", "predicate", "subject", "choice", "dependency", "uri",
+    ] {
     assert_groups_eq(
       expect_group(b.aggregate(group_by)),
       expect_group(aggregate_via_scan(b, group_by)),
@@ -139,7 +144,10 @@ test "c8: disallowed group_by rejected as before" {
     Ok(_) => abort("expected InvalidQuery")
     Err(err) => assert_eq(err.code(), "E_INVALID_QUERY")
   }
-  assert_groups_eq(expect_group(b.aggregate("tool")), expect_group(aggregate_via_scan(b, "tool")))
+  assert_groups_eq(
+    expect_group(b.aggregate("tool")),
+    expect_group(aggregate_via_scan(b, "tool")),
+  )
 }
 
 ///|

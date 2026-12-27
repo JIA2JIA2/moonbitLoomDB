@@ -85,7 +85,8 @@ test "c5: heap top-k identical to sort baseline (random)" {
       Ok(hits) => hits
       Err(err) => abort("search failed: \{err.code()}")
     }
-    let expected = match search_by_vector_via_sort(query, vectors, Some(limit_value)) {
+    let expected = match
+      search_by_vector_via_sort(query, vectors, Some(limit_value)) {
       Ok(hits) => hits
       Err(err) => abort("baseline failed: \{err.code()}")
     }
@@ -125,7 +126,8 @@ test "c5: heap top-k tie-break identical to baseline (same-score)" {
       Ok(hits) => hits
       Err(err) => abort("search failed: \{err.code()}")
     }
-    let expected = match search_by_vector_via_sort(query, vectors, Some(limit_value)) {
+    let expected = match
+      search_by_vector_via_sort(query, vectors, Some(limit_value)) {
       Ok(hits) => hits
       Err(err) => abort("baseline failed: \{err.code()}")
     }
@@ -134,7 +136,9 @@ test "c5: heap top-k tie-break identical to baseline (same-score)" {
 }
 
 ///|
-fn expect_hits(result : Result[Array[VectorHit], LoomError]) -> Array[VectorHit] {
+fn expect_hits(
+  result : Result[Array[VectorHit], LoomError],
+) -> Array[VectorHit] {
   match result {
     Ok(hits) => hits
     Err(err) => abort("vector search failed: \{err.code()}")
@@ -266,7 +270,8 @@ test "c5: vector event jsonl roundtrip (P2-13 encode/decode symmetry)" {
   }
   assert_true(events.length() == 3)
   // replay 返回新盒（不 mutate self）——用返回盒对比向量归约态
-  let restored = match expect_box(create_box("c5-roundtrip2", agent_id="agent:c5")).replay(events) {
+  let restored = match
+    expect_box(create_box("c5-roundtrip2", agent_id="agent:c5")).replay(events) {
     Ok(box) => box
     Err(err) => abort("replay failed: \{err.code()}")
   }

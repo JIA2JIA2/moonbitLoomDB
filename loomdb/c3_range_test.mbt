@@ -9,13 +9,13 @@ test "range operators with integer comparison on linear path" {
   let _ = expect(box.put_fact("item", "c12", "12"))
   let _ = expect(box.put_fact("item", "c3", "3"))
   let eq_clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: "==", value: "12" },
+    { field: "object", op: "==", value: "12", },
   ]
   let ge_clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: ">=", value: "5" },
+    { field: "object", op: ">=", value: "5", },
   ]
   let lt_clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: "<", value: "5" },
+    { field: "object", op: "<", value: "5", },
   ]
   // ==：精确数值等值
   let eq = expect(
@@ -67,10 +67,10 @@ test "clock dimension filters by event clock" {
     let _ = expect(box.put_fact("s\{i}", "p", "v\{i}"))
   }
   let early_clauses : Array[@loomdb.RangeClause] = [
-    { field: "clock", op: "<=", value: "3" },
+    { field: "clock", op: "<=", value: "3", },
   ]
   let late_clauses : Array[@loomdb.RangeClause] = [
-    { field: "clock", op: ">=", value: "4" },
+    { field: "clock", op: ">=", value: "4", },
   ]
   // clock <= 3：前 3 条（s1..s5 不同 fact，clock 1..5）
   let early = expect(
@@ -107,7 +107,7 @@ test "confidence dimension uses double comparison" {
   let _ = expect(box.put_fact("repo", "mid", "b", confidence=0.5))
   let _ = expect(box.put_fact("repo", "low", "c", confidence=0.1))
   let clauses : Array[@loomdb.RangeClause] = [
-    { field: "confidence", op: ">=", value: "0.5" },
+    { field: "confidence", op: ">=", value: "0.5", },
   ]
   let hits = expect(
     box.query({
@@ -141,8 +141,8 @@ test "valid_from dimension and multi-clause AND semantics" {
   let _ = expect(box.put_fact("repo", "old", "a", valid_from="2026-01-01"))
   let _ = expect(box.put_fact("repo", "new", "b", valid_from="2027-06-01"))
   let clauses : Array[@loomdb.RangeClause] = [
-    { field: "valid_from", op: ">=", value: "2026-06-01" },
-    { field: "valid_from", op: "<=", value: "2027-12-31" },
+    { field: "valid_from", op: ">=", value: "2026-06-01", },
+    { field: "valid_from", op: "<=", value: "2027-12-31", },
   ]
   let hits = expect(
     box.query({
@@ -169,10 +169,10 @@ test "range composes with all three query paths order-preserving" {
   let _ = expect(box.put_fact("repo", "lintCmd", "3"))
   let _ = expect(box.put_fact("repo", "other", "20"))
   let field_clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: ">=", value: "5" },
+    { field: "object", op: ">=", value: "5", },
   ]
   let linear_clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: ">=", value: "5" },
+    { field: "object", op: ">=", value: "5", },
   ]
   // 路径 A：field 倒排直取（field+value 齐全）+ range
   let via_field = expect(
@@ -231,7 +231,7 @@ test "invalid range operator returns InvalidQuery" {
   let box = expect(@loomdb.create_box("c3-bad", agent_id="agent:src"))
   let _ = expect(box.put_fact("s", "p", "v"))
   let clauses : Array[@loomdb.RangeClause] = [
-    { field: "object", op: "!=", value: "v" },
+    { field: "object", op: "!=", value: "v", },
   ]
   match
     box.query({
