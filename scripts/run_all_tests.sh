@@ -107,6 +107,8 @@ run_suite "k2 crash recovery chaos" python3 scripts/crash_recovery_probe.py
 run_suite "k3 concurrent stress" python3 scripts/stress_concurrent.py
 # K4 BoxCache LRU/TTL 行为：容量上限逐出 + TTL 租约过期 + 访问续约（env 探针内自设）
 run_suite "k4 lru ttl cache" python3 scripts/lru_ttl_probe.py
+# K5 WAL 撕裂恢复：明文/加密半行盘面重开可用 + stateHash==前缀 + 撕裂后可追加写
+run_suite "k5 wal torn recovery" python3 scripts/d2_wal_probe.py
 # H5 订阅与变更通知：后台线程轮询 stateHash 变化 → 触发回调 + stop 停止
 run_suite "h5 subscribe notify" python3 scripts/h5_subscribe_test.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py

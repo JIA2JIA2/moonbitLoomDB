@@ -79,6 +79,13 @@
   `LOOMBOX_CACHE_TTL_MS=300` 下校验：首载 miss → 载入后命中、LRU 容量逐出
   （最久未访问被逐出、访问续约保活）、TTL 租约到期 miss。
   - 此前 28 套件链未覆盖此缓存行为场景；接入后 29 passed。
+- **WAL 撕裂恢复测试接入（K5 · 轨道 K 测试质量）**：既有
+  `scripts/d2_wal_probe.py` 此前为 standalone 探针，现挂入
+  `run_all_tests.sh` 聚合链。校验契约：明文/加密半行盘面重开可用、
+  stateHash == 前缀（未撕裂部分）、撕裂后可继续追加写、组合恢复（快照+delta）
+  与 events 直载事件数一致。
+  - 此前 29 套件链未覆盖此 WAL 撕裂恢复场景；接入后 K 轨六项（K1-K6）全部
+    挂入聚合链。
 - **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
   `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
   add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获
