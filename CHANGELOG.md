@@ -47,6 +47,19 @@
   - 测试：`scripts/h1_cross_process_lock_test.py` 8 进程 × 25 行并发 append，
     断言行数精确 200 / 无半截行（全部可解析 JSON）/ id 唯一 / 锁载体存在，
     挂入 `run_all_tests.sh` 聚合链。
+- **属性测试套件（K1 · 轨道 K 测试质量）**：新增
+  `loomdb/k1_property_test.mbt`——以确定性伪随机（LCG，与
+  sorted_merge_wbtest 同口径）生成多轮形态输入，锁死事件溯源核心不变式，
+  而非固定示例。每轮独立种子，失败可复现。
+  - P1 合并语义可交换性：`merge_three_way(base, a, b)` 与 `(base, b, a)`
+    产出相同事实集（context.facts 排序指纹）。注：stateHash 依赖事件序列
+    顺序，合并顺序不同则字节哈希不同——语义不变式落在归约后的事实集上，
+    而非字节哈希。
+  - P2 fork-then-merge 无新增写入为空操作：合回自源 fork 不改 stateHash。
+  - P3 重放等价：随机写序列归约态 == 同序列重放进新盒的 stateHash。
+  - P4 合并语义结合性：`(a⨁b)⨁c` 与 `a⨁(b⨁c)` 产出相同事实集。
+  - 测试：新增 4 用例（85 轮随机形态）；内核 510/510 全绿，K6 golden 回归
+    PASS。
 - **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
   `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
   add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获
