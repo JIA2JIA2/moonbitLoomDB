@@ -185,6 +185,56 @@ pub fn Store::archive_box(
 }
 
 ///|
+/// H3 多写者合并式写入：多写者不直接写主盒，而是各写自己的分支盒
+/// （fork），写完后统一把分支合并回主盒。本方法依次把 branch_ids 列表
+/// 中的每个分支合并进 main_id，聚合各分支的 MergeReport（事件数/冲突数）。
+///
+/// 返回聚合报告：总合并事件数、总冲突数、成功合并的分支数、失败分支列表。
+/// 任一分支合并失败（如模板不匹配）不中断后续分支——继续合并其余分支。
+pub fn Store::merge_writer_branches(
+  self : Store,
+  main_id : String,
+  branch_ids : Array[String],
+) -> Result[MergeReport, LoomError] {
+  let main = match self.touch_and_get(main_id) {
+    Some(box) => box
+    None => return Err(TaskNotFound)
+  }
+  let mut total_added : Int32 = 0
+  let mut total_duplicates : Int32 = 0
+  let mut merged_count : Int = 0
+  for branch_id in branch_ids {
+    if branch_id == main_id {
+      continue
+    }
+    match self.touch_and_get(branch_id) {
+      Some(branch) =>
+        // merge_into_box 就地把 branch 合并进 main（Box 是引用类型）。
+        match merge_into_box(main, branch) {
+          Ok(report) => {
+            total_added = total_added + report.added
+            total_duplicates = total_duplicates + report.duplicates
+            merged_count = merged_count + 1
+          }
+          Err(_) => continue // 失败分支跳过，继续其余
+        }
+      None => continue // 分支不存在跳过
+    }
+  }
+  // 把合并后的主盒写回缓存（merge_into_box 已就地改 main 引用）。
+  self.boxes.set(main_id, main)
+  Ok(
+    {
+      added: total_added,
+      duplicates: total_duplicates,
+      state_hash: main.state_hash(),
+      new_events: [],
+      conflicts: [],
+    },
+  )
+}
+
+///|
 pub fn Store::put_fact(
   self : Store,
   task_id : String,

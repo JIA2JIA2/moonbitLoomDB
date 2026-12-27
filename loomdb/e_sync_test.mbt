@@ -399,3 +399,42 @@ test "H2 check_version_conflict is read-only" {
   let _ = b.check_version_conflict(baseline)
   assert_eq(b.state_hash(), before)
 }
+
+///|
+// H3 多写者合并式写入：两个写者各 fork 分支写不同事实，再 merge_writer_branches
+// 统一合并回主盒——主盒应含两方事件，报告聚合 added 数。
+test "H3 merge_writer_branches aggregates multiple writers" {
+  let store = @loomdb.new_store()
+  let main = expect(store.create_box("h3-main", agent_id="agent:main"))
+  // 写者 A fork 分支。
+  let branch_a = expect(store.fork_box("h3-main", "h3-writer-a", agent_id="agent:a"))
+  let _ = expect(branch_a.put_fact("a", "p", "from-a"))
+  // 写者 B fork 分支。
+  let branch_b = expect(store.fork_box("h3-main", "h3-writer-b", agent_id="agent:b"))
+  let _ = expect(branch_b.put_fact("b", "p", "from-b"))
+  // 合并两个分支回主盒。
+  let report = expect(
+    store.merge_writer_branches("h3-main", ["h3-writer-a", "h3-writer-b"]),
+  )
+  // 两方各贡献 1 个新事实事件 → added >= 2。
+  assert_true(report.added >= 2)
+  // 主盒应能查到两方的事实（export_events_jsonl 含 from-a / from-b 字符串）。
+  let events_text = main.export_events_jsonl()
+  assert_true(events_text.contains("from-a"))
+  assert_true(events_text.contains("from-b"))
+}
+
+///|
+// H3：主盒不存在时返回 TaskNotFound；分支不存在时跳过不中断。
+test "H3 merge_writer_branches skips missing branches" {
+  let store = @loomdb.new_store()
+  let _ = expect(store.create_box("h3-main2", agent_id="agent:main"))
+  // 分支 "ghost" 不存在 → 跳过，不报错。
+  let report = expect(store.merge_writer_branches("h3-main2", ["ghost"]))
+  assert_eq(report.added, 0)
+  // 主盒不存在 → TaskNotFound。
+  assert_eq(
+    store.merge_writer_branches("nonexistent", []).unwrap_err().code(),
+    "E_TASK_NOT_FOUND",
+  )
+}

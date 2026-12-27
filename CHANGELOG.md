@@ -117,6 +117,18 @@
   - 挂入 `run_all_tests.sh` 聚合链。
   - 测试：新增端到端探针（检测到变化触发回调、stop 停止、回调异常不中断
     订阅）；全量 26 passed。
+- **多写者合并式写入（H3 · 轨道 H 并发多进程）**：新增
+  `Store::merge_writer_branches(main_id, branch_ids)`——多写者不直接写主盒，
+  各写自己的 fork 分支盒，写完统一把分支合并回主盒。方法依次把
+  branch_ids 中每个分支 `merge_into_box` 进 main（Box 引用类型就地合并），
+  聚合各方 MergeReport（added/duplicates）；分支不存在或合并失败（如模板
+  不匹配）均跳过不中断后续分支，主盒自身在列表中亦跳过。返回聚合报告
+  （总新增事件数、总重复数、合并后 stateHash）。
+  - 合并产物**直接进 canonical/stateHash**（复用现有 merge_into_box 语义），
+    与单写路径逐字节一致。
+  - 测试：新增 2 用例（多写者两分支合并主盒含两方事件、缺失分支跳过且
+    主盒不存在返回 E_TASK_NOT_FOUND）；内核 506/506 全绿，K6 golden 回归
+    PASS。
 
 ### Added
 
