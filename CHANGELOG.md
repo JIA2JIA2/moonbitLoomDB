@@ -46,6 +46,22 @@
 
 ### Added
 
+- **跨盒联邦查询（I8 · 轨道 I 语义扩展）**：`query_across` 此前需调用方
+  显式传 `task_ids` 列表——「按条件自动发现相关盒」缺失。本次新增
+  `Store::query_across_federated(agent_id, options)`：
+  - **自动发现**：从 `list_boxes(include_archived=false)` 取所有 active
+    盒，无需调用方枚举。
+  - **权限过滤**：逐盒 `can_read(agent_id)` 判定——`permission(agent) ==
+    "none"` 的盒被排除（G5 角色/组继承语义生效）。
+  - **复用下推**：过滤后的可见盒列表直接喂给既有 `query_across`——
+    filter/limit/cursor/range/bool_expr 全部下推到各盒，合并序与显式
+    跨盒查询完全一致。
+  - **空结果短路**：无可见盒时直接返回 `Ok([])`，不进入合并路径。
+  - stateHash 零影响：纯查询路径（只读派生），不进 canonical/stateHash
+    ——K6 golden 回归 PASS 为证。
+  - 测试：新增 4 用例（自动发现 3 active 盒 + 权限过滤 + 与显式 across
+    一致、archived 盒排除 + none 权限盒排除、无可见盒空结果、limit 下推
+    生效）；内核 555/555 全绿；K6 golden 回归 PASS。
 - **模板/schema 字段类型校验（I7 · 轨道 I 语义扩展）**：`template` /
   `slots` 此前仅作上下文渲染提示（`query.mbt` 按 slot 名过滤展示），**写
   路径完全不校验**——任意 field/value 都能 `set_task`，模板形同虚设。

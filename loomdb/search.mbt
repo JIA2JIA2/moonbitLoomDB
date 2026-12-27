@@ -1523,6 +1523,32 @@ pub fn Store::query_across(
 }
 
 ///|
+/// I8 跨盒联邦查询：自动发现所有 active 盒，按 agent 读权限过滤后，
+/// 复用 query_across 的下推合并路径。调用方无需显式传 task_ids——
+/// 「按条件自动发现相关盒，带权限过滤」。
+pub fn Store::query_across_federated(
+  self : Store,
+  agent_id : String,
+  options : QueryOptions,
+) -> Result[Array[SearchHit], LoomError] {
+  let infos = self.list_boxes(include_archived=false)
+  let task_ids : Array[String] = []
+  for info in infos {
+    match self.touch_and_get(info.task_id) {
+      Some(box) =>
+        if box.can_read(agent_id) {
+          task_ids.push(info.task_id)
+        }
+      None => ()
+    }
+  }
+  if task_ids.is_empty() {
+    return Ok([])
+  }
+  self.query_across(task_ids, options)
+}
+
+///|
 pub fn Store::common_dependencies(
   self : Store,
   task_ids : Array[String],
