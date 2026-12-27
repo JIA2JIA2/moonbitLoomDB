@@ -48,6 +48,8 @@ pub fn import_events(String, agent_id? : String, template? : String) -> Result[B
 
 pub fn import_events_jsonl(String, String, agent_id? : String, template? : String, since_clock? : Int32) -> Result[Box, LoomError]
 
+pub fn legacy_sign_event(Event, String) -> String
+
 pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
 pub fn merge_into_box(Box, Box) -> Result[MergeReport, LoomError]
@@ -178,6 +180,7 @@ pub struct Box {
   permissions : Map[String, String]
   field_visibility : Map[String, Bool]
   sensitive_fields : Map[String, Bool]
+  sensitive_modes : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   vectors : Map[String, Array[Double]]
@@ -290,8 +293,10 @@ pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
 pub fn Box::set_sensitive(Self, String, Bool) -> Result[Event, LoomError]
+pub fn Box::set_sensitive_mode(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
 pub fn Box::set_vector(Self, String, Array[Double]) -> Result[Event, LoomError]
+pub fn Box::sign_event_ledger(Self, String) -> String
 pub fn Box::slots(Self) -> Array[BoxSlot]
 pub fn Box::snapshot(Self) -> String
 pub fn Box::snapshot_at(Self, String) -> Result[BoxSnapshot, LoomError]
@@ -305,6 +310,7 @@ pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
 pub fn Box::timeline_for(Self, String) -> Array[TimelineEntry]
+pub fn Box::verify_event_signatures(Self, String, String) -> IntegrityReport
 pub fn Box::verify_events(Self, Array[Event]) -> IntegrityReport
 pub fn Box::verify_integrity(Self) -> IntegrityReport
 pub fn Box::version_vector(Self) -> Array[VersionEntry]

@@ -598,7 +598,8 @@ pub fn verify_event(event : Event, signature : String, secret : String) -> Bool 
     signature == sign_event(event, secret)
   } else if signature.has_prefix("sig:sha256:") {
     // 旧迁移路径：原样重算旧算法，逐字节比对。
-    signature == "sig:sha256:" + sha256_hex(encode_event(event) + "\u{1f}" + secret)
+    signature ==
+    "sig:sha256:" + sha256_hex(encode_event(event) + "\u{1f}" + secret)
   } else {
     false
   }
