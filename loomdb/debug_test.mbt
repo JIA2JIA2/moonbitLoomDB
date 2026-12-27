@@ -234,6 +234,40 @@ test "audit export contains events explanations health and merge report" {
 }
 
 ///|
+// G6：安全审计日志——筛 SecuritySet/PolicySet 渲染结构化 JSON 轨迹。
+test "G6 security_audit tracks security-sensitive events" {
+  let b = expect(@loomdb.create_box("g6-audit", agent_id="agent:planner"))
+  let _ = expect(b.put_fact("repo", "buildTool", "pnpm"))
+  let _ = expect(b.set_permission("agent:executor", "write"))
+  let _ = expect(b.set_field_visibility("email", "agent:stranger", false))
+  let _ = expect(b.set_sensitive("email", true))
+  let _ = expect(b.set_policy("retention", "30", true))
+  let audit = b.security_audit()
+  // 4 条安全事件（permission / field_visibility / sensitive / policy）。
+  assert_true(audit.contains("\"action\":\"set_permission\""))
+  assert_true(audit.contains("\"action\":\"set_field_visibility\""))
+  assert_true(audit.contains("\"action\":\"set_sensitive\""))
+  assert_true(audit.contains("\"action\":\"set_policy:retention\""))
+  // 每条都含 who/clock/eventId/target/detail。
+  assert_true(audit.contains("\"who\":\"agent:planner\""))
+  assert_true(audit.contains("\"eventId\":\""))
+  assert_true(audit.contains("\"target\":\"email\""))
+  // 非安全事件（put_fact）不进审计轨迹。
+  assert_true(!audit.contains("put_fact"))
+}
+
+///|
+// G6：security_audit 是纯派生视图，不改变 stateHash。
+test "G6 security_audit is read-only" {
+  let b = expect(@loomdb.create_box("g6-ro", agent_id="agent:planner"))
+  let _ = expect(b.put_fact("repo", "buildTool", "pnpm"))
+  let _ = expect(b.set_sensitive("email", true))
+  let before = b.state_hash()
+  let _ = b.security_audit()
+  assert_eq(b.state_hash(), before)
+}
+
+///|
 test "store debug wrappers cover all queries and missing tasks" {
   let store = @loomdb.new_store()
   let box = expect(store.create_box("issue-42", agent_id="agent:planner"))

@@ -75,6 +75,16 @@
     （返回 `{archived, kept, stateHash}`）。
   - 测试：新增 3 用例（按 retention 归档最早事件且 stateHash 不变、未设/
     超阈值/非法 value 不动作、disabled policy 不归档）；内核 497/497 全绿。
+- **安全审计日志（G6 · 轨道 G 加密与安全）**：新增 `Box::security_audit()`——
+  从事件流**派生**安全敏感事件的结构化审计轨迹，筛 SecuritySet
+  （permission/visibility/sensitive/smode/seal）与 PolicySet，渲染为 JSON
+  数组 `{who, clock, eventId, action, target, detail}`。回答"谁在何时改了
+  什么安全设置"，与 `export_audit`（调试解释视图）互补。纯派生视图——**不
+  入 canonical、不进 stateHash、不新增事件类型**。
+  - 接入 bridge `security_audit` op + Python SDK `LoomBox.security_audit()`
+    （返回 list[dict]）。
+  - 测试：新增 2 用例（审计轨迹含 permission/visibility/sensitive/policy 四类
+    动作且非安全事件被过滤、只读不改 stateHash）；内核 499/499 全绿。
 
 ### Added
 

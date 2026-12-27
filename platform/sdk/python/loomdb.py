@@ -1512,6 +1512,23 @@ class LoomBox:
             {"op": "audit", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )["audit"]
 
+    def security_audit(self) -> list[dict[str, Any]]:
+        """G6：安全审计日志。返回结构化审计轨迹（list[dict]），每条
+        {who, clock, eventId, action, target, detail}——记录权限/字段可见性/
+        敏感标记/脱敏策略/seal/policy 等安全敏感动作。纯派生视图，不改
+        stateHash。"""
+        import json
+
+        raw = self.bridge.call(
+            {
+                "op": "security_audit",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self._request_data(),
+            }
+        )["entries"]
+        return json.loads(raw)
+
     def query_across(
         self,
         others: "list[LoomBox]",

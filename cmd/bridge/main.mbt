@@ -1682,6 +1682,9 @@ fn run(
     )
   } else if op == "audit" {
     Ok(ok_response(cache_hit, [("audit", jstr(box.export_audit()))]))
+  } else if op == "security_audit" {
+    // G6：安全审计日志——筛 SecuritySet/PolicySet 渲染结构化 JSON 轨迹。
+    Ok(ok_response(cache_hit, [("entries", jstr(box.security_audit()))]))
   } else if op == "merge" {
     let other_data = field_string(input, "otherData")
     let other_task_id = field_optional(input, "otherTaskId")

@@ -524,6 +524,70 @@ pub fn Box::export_audit(self : Box) -> String {
 }
 
 ///|
+/// G6：安全审计日志。从事件流**派生**安全敏感事件的结构化审计轨迹——
+/// 筛 SecuritySet（permission/field_visibility/sensitive/smode/seal）与
+/// PolicySet，渲染为 JSON 数组 `{who, clock, eventId, action, target, detail}`。
+/// 纯派生视图（不入 canonical、不进 stateHash、不新增事件类型），与
+/// export_audit（调试解释视图）互补：后者解释"字段为何如此"，本函数回答
+/// "谁在何时改了什么安全设置"。
+pub fn Box::security_audit(self : Box) -> String {
+  let (ordered, _, _) = self.build_event_index()
+  let entries : Array[String] = []
+  for event in ordered {
+    let action = match event.kind {
+      SecuritySet(category, _, _, _) =>
+        // 映射为人类可读的安全动作名。
+      if category == "permission" {
+        "set_permission"
+      } else if category == "visibility" {
+        "set_field_visibility"
+      } else if category == "sensitive" {
+        "set_sensitive"
+      } else if category == "smode" {
+        "set_sensitive_mode"
+      } else if category == "seal" {
+        "seal_integrity"
+      } else {
+        "security:" + category
+      }
+      PolicySet(_, key, _, _) => "set_policy:" + key
+      _ => ""
+    }
+    if action.is_empty() {
+      continue
+    }
+    let (target, detail) = match event.kind {
+      SecuritySet(_, t, d, v) => (t, d + "=" + v)
+      PolicySet(scope, _, v, enabled) => (scope, "enabled=" + (if enabled { "true" } else { "false" }) + ",value=" + v)
+      _ => ("", "")
+    }
+    entries.push(
+      "{\"who\":\"" +
+      json_escape(event.author) +
+      "\",\"clock\":" +
+      event.clock.to_string() +
+      ",\"eventId\":\"" +
+      json_escape(event.id) +
+      "\",\"action\":\"" +
+      json_escape(action) +
+      "\",\"target\":\"" +
+      json_escape(target) +
+      "\",\"detail\":\"" +
+      json_escape(detail) +
+      "\"}",
+    )
+  }
+  let mut json = "["
+  for index in 0..<entries.length() {
+    if index > 0 {
+      json = json + ","
+    }
+    json = json + entries[index]
+  }
+  json + "]"
+}
+
+///|
 pub fn Store::timeline(
   self : Store,
   task_id : String,
