@@ -1,0 +1,82 @@
+[
+  {
+    "author": "agent:planner",
+    "clock": 1,
+    "eventId": "agent:planner#1",
+    "kind": "fact",
+    "position": 1,
+    "summary": "fact repo#buildTool=moonbit"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 2,
+    "eventId": "agent:planner#2",
+    "kind": "fact",
+    "position": 2,
+    "summary": "fact repo#lang=moonbit"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 3,
+    "eventId": "agent:planner#3",
+    "kind": "fact",
+    "position": 3,
+    "summary": "fact repo#license=Apache-2.0"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 4,
+    "eventId": "agent:planner#4",
+    "kind": "field",
+    "position": 4,
+    "summary": "set status=wip"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 5,
+    "eventId": "agent:planner#5",
+    "kind": "field",
+    "position": 5,
+    "summary": "set priority=high"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 6,
+    "eventId": "agent:planner#6",
+    "kind": "observation",
+    "position": 6,
+    "summary": "observation o6: p0 pass"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 7,
+    "eventId": "agent:planner#7",
+    "kind": "observation",
+    "position": 7,
+    "summary": "observation o7: p0 pass"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 8,
+    "eventId": "agent:planner#8",
+    "kind": "decision",
+    "position": 8,
+    "summary": "decision decision:d8: 脱敏是否进 stateHash -> 旁路"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 9,
+    "eventId": "agent:planner#9",
+    "kind": "artifact",
+    "position": 9,
+    "summary": "artifact artifact:a9: golden.txt -> local://k6"
+  },
+  {
+    "author": "agent:planner",
+    "clock": 10,
+    "eventId": "agent:planner#10",
+    "kind": "policy",
+    "position": 10,
+    "summary": "policy box.retention=permanent on"
+  }
+]

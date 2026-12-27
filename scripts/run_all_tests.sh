@@ -99,6 +99,8 @@ run_suite "cross-target probe" bash -c 'sh scripts/build_wasm.sh >/dev/null 2>&1
 run_suite "query_across probe" python3 scripts/query_across_probe.py
 # H1 跨进程文件锁：8 进程并发 append 同一盒，断言行数精确/无半截行/id 唯一
 run_suite "h1 cross-process lock" python3 scripts/h1_cross_process_lock_test.py
+# K6 确定性 golden 回归：固定事件序列 → stateHash/export/timeline/audit 逐字节比对
+run_suite "k6 golden regression" python3 scripts/k6_golden_test.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
 run_suite "multi_agent encrypted demo" python3 scripts/multi_agent_encrypted_demo.py
 run_suite "two_agent test" python3 scripts/two_agent_test.py

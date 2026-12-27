@@ -47,6 +47,15 @@
   - 测试：`scripts/h1_cross_process_lock_test.py` 8 进程 × 25 行并发 append，
     断言行数精确 200 / 无半截行（全部可解析 JSON）/ id 唯一 / 锁载体存在，
     挂入 `run_all_tests.sh` 聚合链。
+- **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
+  `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
+  add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获
+  state_hash / export_events_jsonl / timeline / audit 四个可观测产物，与
+  `tests/golden/*.expected` 逐字节比对。任何改变归约态/导出格式/事件摘要
+  的无意行为都会让 diff 暴露；为后续所有性能/语义改动兜底。
+  - stateHash golden 为固定 sha256 值（`dea6…b1a`），连续两次跑幂等一致；
+    支持 `--update` 模式在确认行为有意变更时刷新 golden。
+  - 挂入 `run_all_tests.sh` 聚合链。
 
 ### Added
 
