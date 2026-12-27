@@ -1706,6 +1706,29 @@ class LoomBox:
             "archived": len(prefix_lines),
         }
 
+    def verify_base(self, expected_state_hash: str) -> dict[str, Any]:
+        """G8：base 段完整性校验。以 compact 返回的 stateHash 作锚，校验
+        compact 进 base 的归约态未被篡改（verify_integrity 的盲区——前缀
+        事件已不可逐条哈希）。
+
+        用法：compact 后保存其返回的 stateHash，日后重开/换端时用它调本
+        方法——stateHash 漂移即判伪。纯校验，不改任何归约态。"""
+        result = self.bridge.call(
+            {
+                "op": "verify_base",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "expectedStateHash": expected_state_hash,
+                "data": self._request_data(),
+            }
+        )
+        return {
+            "ok": bool(result["ok"]),
+            "checked": int(result["checked"]),
+            "expectedHash": result.get("expectedHash", ""),
+            "actualHash": result.get("actualHash", ""),
+        }
+
     def fork(self, new_task_id: str) -> "LoomBox":
         """Fork 当前 box 到一个新 task_id，事件和派生状态自动重写。
 

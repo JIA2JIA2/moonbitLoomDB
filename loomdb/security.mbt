@@ -281,6 +281,38 @@ pub fn Box::verify_integrity(self : Box) -> IntegrityReport {
 }
 
 ///|
+/// G8：base 段完整性校验。compact 后前缀事件已从 events() 归约进 base，
+/// `verify_events` 无法逐条哈希（其原始事件体不再可得）——此前这些 base
+/// 段处于校验盲区。本函数用 stateHash 作 base 段的整体完整性证明：
+/// `stateHash = sha256(replay(base 归约态 ++ suffix 事件))`，base 段任何
+/// 篡改（facts/tasks/... 任一行被改）都会使 stateHash 漂移。
+///
+/// 期望 stateHash 由调用方锚定——典型来源：`compact` 返回的
+/// `CompactReport.state_hash`，或外部可信快照。纯校验函数，**不改变任何
+/// 归约态**，stateHash 契约零影响。与 verify_events 互补：后者管未 compact
+/// 的增量事件，本函数管 compact 进 base 的归约态。
+pub fn Box::verify_base(self : Box, expected_state_hash : String) -> IntegrityReport {
+  let actual = self.state_hash()
+  if actual == expected_state_hash {
+    {
+      ok: true,
+      tampered_position: 0,
+      checked: 1,
+      expected_hash: Some(expected_state_hash),
+      actual_hash: Some(actual),
+    }
+  } else {
+    {
+      ok: false,
+      tampered_position: 0,
+      checked: 1,
+      expected_hash: Some(expected_state_hash),
+      actual_hash: Some(actual),
+    }
+  }
+}
+
+///|
 pub fn Store::set_permission(
   self : Store,
   task_id : String,

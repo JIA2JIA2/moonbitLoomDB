@@ -1456,6 +1456,27 @@ fn run(
         ("tamperedPosition", jnum(report.tampered_position)),
       ]),
     )
+  } else if op == "verify_base" {
+    // G8：base 段完整性校验——以 compact 返回的 stateHash 作锚，抓出
+    // compact 进 base 的归约态被篡改（verify_events 的盲区）。
+    let anchor = field_string(input, "expectedStateHash")
+    let report = box.verify_base(anchor)
+    let expected_text = match report.expected_hash {
+      Some(value) => value
+      None => ""
+    }
+    let actual_text = match report.actual_hash {
+      Some(value) => value
+      None => ""
+    }
+    Ok(
+      ok_response(cache_hit, [
+        ("ok", jbool(report.ok)),
+        ("checked", jnum(report.checked)),
+        ("expectedHash", jstr(expected_text)),
+        ("actualHash", jstr(actual_text)),
+      ]),
+    )
   } else if op == "compact" {
     // B5 量化探针入口 → D3 冷热分层落盘通道：Store::compact 直通（at 可选
     // ——全切/at 切点两形态）。响应回传 suffix events（热段 JSONL）与完整

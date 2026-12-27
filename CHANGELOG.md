@@ -56,6 +56,16 @@
   - stateHash golden 为固定 sha256 值（`dea6…b1a`），连续两次跑幂等一致；
     支持 `--update` 模式在确认行为有意变更时刷新 golden。
   - 挂入 `run_all_tests.sh` 聚合链。
+- **base 段完整性校验（G8 · 轨道 G 加密与安全）**：compact 后前缀事件已
+  从 events() 归约进 base，`verify_events` 无法逐条哈希（原始事件体不再
+  可得）——此前这些 base 段处于校验盲区。新增 `Box::verify_base(expected)`：
+  用 stateHash 作 base 段整体完整性证明（`stateHash = sha256(replay(base
+  归约态 ++ suffix))`，base 任一行被篡改即漂移）。期望 stateHash 由调用方
+  锚定——典型来源 `compact` 返回的 `stateHash`。纯校验函数，**不改任何归约
+  态，stateHash 契约零影响**（K6 golden 回归仍 PASS 为证）。
+  - 接入 bridge `verify_base` op + Python SDK `LoomBox.verify_base(hash)`。
+  - 测试：新增 2 用例（篡改 base 归约态判伪并返回期望/实际哈希、verify_base
+    只读不改 stateHash）；内核 494/494 全绿。
 
 ### Added
 
