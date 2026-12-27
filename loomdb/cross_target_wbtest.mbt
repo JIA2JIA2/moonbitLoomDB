@@ -56,7 +56,7 @@ test "cross_target stateHash/export anchors (native/wasm/js 同锚)" {
   // sha256_hex 返回裸 hex（无前缀）
   assert_eq(
     sha256_hex(ev),
-    "e82d4f3935a6082006ea12dbecc62da95923685334c45f4cb61be1b93fd81b0a",
+    "126e87078b2cee9c0c236a20a415595f02a1fd5519cb09449ec47b0df28586b9",
   )
   assert_eq(
     sha256_hex(snap),

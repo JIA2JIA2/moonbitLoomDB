@@ -817,7 +817,7 @@ pub fn import_box(
         Some(value) => value
         None => return Err(ImportFailed)
       }
-      let event : Event = { id, author, clock, kind, }
+      let event : Event = { id, author, clock, kind, schema_version: 1, }
       if !valid_event(event) {
         return Err(InvalidEvent)
       }

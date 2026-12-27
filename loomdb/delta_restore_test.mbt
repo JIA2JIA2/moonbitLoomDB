@@ -21,6 +21,7 @@ fn make_fact_events(count : Int32) -> Array[@loomdb.Event] {
         None,
         None,
       ),
+      schema_version: 1,
     })
   }
   events

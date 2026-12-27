@@ -772,7 +772,7 @@ pub fn unpack_events(pack : EventPack) -> Result[Array[Event], LoomError] {
       Some(value) => value
       None => return Err(ImportFailed)
     }
-    let event : Event = { id, author, clock, kind, }
+    let event : Event = { id, author, clock, kind, schema_version: 1, }
     if event.id != event.author + "#" + event.clock.to_string() ||
       !valid_event(event) {
       return Err(InvalidEvent)
@@ -1129,7 +1129,7 @@ pub fn sync_message_decode(text : String) -> Result[SyncMessage, LoomError] {
         Some(value) => value
         None => return Err(ImportFailed)
       }
-      let event : Event = { id, author, clock, kind, }
+      let event : Event = { id, author, clock, kind, schema_version: 1, }
       if event.id != event.author + "#" + event.clock.to_string() ||
         !valid_event(event) {
         return Err(InvalidEvent)

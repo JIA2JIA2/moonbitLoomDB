@@ -37,11 +37,16 @@ pub(all) enum EventKind {
 }
 
 ///|
+/// I1：事件 schema 版本字段。**不进 canonical、不进 stateHash**（encode_event
+/// 不含此字段）——纯事件元数据，仅用于 JSONL 导出/导入的版本协商。旧事件
+///（无 schemaVersion 字段导入）缺省 = 1。
 pub(all) struct Event {
   id : String
   author : String
   clock : Int32
   kind : EventKind
+  /// I1：事件 schema 版本。当前恒为 1；未来加字段时旧事件按 v1 处理。
+  schema_version : Int32
 }
 
 ///|

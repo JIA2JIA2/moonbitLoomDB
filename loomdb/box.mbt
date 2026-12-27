@@ -1670,6 +1670,7 @@ fn Box::append(self : Box, kind : EventKind) -> Event {
     author: self.agent_id,
     clock: self.clock,
     kind,
+    schema_version: 1,
   }
   self.events.push(event)
   self.apply_one_event(event)
@@ -4082,7 +4083,7 @@ pub fn rewrite_event_for_task(
   // 注意：这里**不改 event.id / author / clock**。
   // fork 的 agent_id 加 task_id 后缀（sdk → sdk-{new_task_id}）天然隔离 counter，
   // 保持了 valid_event 的 id == author#clock 硬约束，import_events_jsonl / rebuild / replay 全兼容。
-  { id: event.id, author: event.author, clock: event.clock, kind, }
+  { id: event.id, author: event.author, clock: event.clock, kind, schema_version: event.schema_version, }
 }
 
 ///|

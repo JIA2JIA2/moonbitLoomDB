@@ -26,6 +26,7 @@ fn make_probe_event(clock : Int32, author : String, seq : Int32) -> Event {
     author,
     clock,
     kind: FactSet("s\{seq}", "p", "v\{seq}", None, None, None, None),
+    schema_version: 1,
   }
 }
 

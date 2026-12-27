@@ -111,6 +111,11 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
     Some(value) => value
     None => return Err(ImportFailed)
   }
+  // I1：schemaVersion 可选——旧事件（无此字段）缺省 = 1，向后兼容。
+  let schema_version = match fields.get("schemaVersion") {
+    Some(Number(value, ..)) => value.to_int()
+    Some(_) | None => 1
+  }
   let kind_name = match text_field(fields, "kind") {
     Some(value) => value
     None => return Err(ImportFailed)
@@ -439,7 +444,7 @@ fn decode_event_jsonl(line : StringView) -> Result[Event, LoomError] {
   } else {
     return Err(ImportFailed)
   }
-  let event : Event = { id, author, clock, kind, }
+  let event : Event = { id, author, clock, kind, schema_version, }
   if !valid_event(event) {
     return Err(InvalidEvent)
   }

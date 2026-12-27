@@ -91,6 +91,7 @@ test "integrity seal locates a tampered event" {
     author: events[2].author,
     clock: events[2].clock,
     kind: TaskFieldSet("issue-42", "status", "tampered"),
+    schema_version: events[2].schema_version,
   }
   let report = box.verify_events(events)
   assert_false(report.ok)

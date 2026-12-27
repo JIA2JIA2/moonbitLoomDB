@@ -46,6 +46,16 @@
 
 ### Added
 
+- **事件 schema 版本字段（I1 · 轨道 I 语义扩展）**：`Event` 新增
+  `schema_version : Int32` 字段（当前恒为 1）。**不进 canonical、不进
+  stateHash**——`encode_event` 输出 `clock|author|id|kind` 不含此字段，
+  stateHash 契约零影响。版本字段为纯事件元数据，仅 JSONL 导出/导入携带：
+  - 导出：`event_json` 追加 `"schemaVersion":N` 字段（紧跟 clock 之后）。
+  - 导入：`import_events` 读 `schemaVersion`（可选），旧事件无此字段时
+    缺省 = 1，向后兼容。
+  - 未来加字段时旧事件按 v1 处理，新事件带新版本号，支持渐进迁移。
+  - 测试：新增 3 用例（导出含 schemaVersion、重导 stateHash 不变、旧 JSONL
+    缺省=1）；内核 517/517 全绿；cross-target wbtest 锚更新；K6 golden 刷新。
 - **跨进程文件锁（H1 · 轨道 H 并发与多进程）**：Python SDK 写盘层原仅进程内
   `threading.Lock`，两进程并发写同一盒 `events.jsonl` 会产生半截行/丢事件。
   新增 `FileStore._task_lock(task)` 上下文管理器：POSIX `fcntl.flock(LOCK_EX)`

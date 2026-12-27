@@ -1104,7 +1104,10 @@ pub fn event_json(event : Event) -> String {
     "\",\"author\":\"" +
     json_escape(event.author) +
     "\",\"clock\":" +
-    event.clock.to_string()
+    event.clock.to_string() +
+    // I1：schema 版本元数据——不进 canonical/stateHash，仅 JSONL 携带。
+    ",\"schemaVersion\":" +
+    event.schema_version.to_string()
   let body = match event.kind {
     FactSet(
       subject,

@@ -217,6 +217,7 @@ test "asof cursor replay is equivalent with same-clock cross-author events" {
       author: "agent:a",
       clock: i,
       kind: FactSet("s", "p\{i}", "va\{i}", None, None, None, None),
+      schema_version: 1,
     })
   }
   events.push({
@@ -224,18 +225,21 @@ test "asof cursor replay is equivalent with same-clock cross-author events" {
     author: "agent:a",
     clock: 3,
     kind: FactSet("s", "p3", "same-clock-a", None, None, None, None),
+    schema_version: 1,
   })
   events.push({
     id: "agent:b#3",
     author: "agent:b",
     clock: 3,
     kind: FactSet("s", "p4", "same-clock-b", None, None, None, None),
+    schema_version: 1,
   })
   events.push({
     id: "agent:a#4",
     author: "agent:a",
     clock: 4,
     kind: FactSet("s", "p5", "after", None, None, None, None),
+    schema_version: 1,
   })
   let box = unwrap_box(a.replay(events))
   // 顺序查询跨同 clock 边界（E3 → E4 续放段首事件 clock == 前缀末 clock）

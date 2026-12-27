@@ -110,6 +110,7 @@ test "event signatures detect tampering" {
     author: event.author,
     clock: event.clock,
     kind: FactSet("repo", "buildTool", "npm", None, None, None, None),
+    schema_version: 1,
   }
   assert_false(@loomdb.verify_event(tampered, signature, "secret"))
 }
