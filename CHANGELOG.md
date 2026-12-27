@@ -73,6 +73,12 @@
   每进程 5 条观测——校验契约：无丢失（失败 0）、事件坐标唯一、20 作者
   全部到齐、全部可解密 + stateHash 稳定、重开 hash 一致。
   - 此前 27 套件链未覆盖此并发压力场景；接入后 28 passed。
+- **BoxCache LRU/TTL 行为测试接入（K4 · 轨道 K 测试质量）**：既有
+  `scripts/lru_ttl_probe.py` 此前为 standalone 探针，现挂入
+  `run_all_tests.sh` 聚合链。env `LOOMBOX_CACHE_CAPACITY=2` /
+  `LOOMBOX_CACHE_TTL_MS=300` 下校验：首载 miss → 载入后命中、LRU 容量逐出
+  （最久未访问被逐出、访问续约保活）、TTL 租约到期 miss。
+  - 此前 28 套件链未覆盖此缓存行为场景；接入后 29 passed。
 - **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
   `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
   add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获
