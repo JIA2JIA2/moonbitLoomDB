@@ -46,6 +46,20 @@
 
 ### Added
 
+- **Git 集成增强（J6 · 轨道 J 平台生态）**：现有 Git 集成仅是
+  `git diff events.jsonl`（`loombox-history.sh`），**大盒 diff 整行增删
+  难读 + merge 冲突无自动解决**。本次新增两个脚本：
+  - **`loombox-git-diff.sh`**：按事件 id 对齐 diff——相同 id 的事件只
+    显示内容变化（`~ id:xxx`），新增/删除的 id 单独列出（`+/-`），
+    未变的不显示。输出 `N added, M removed, K changed` 摘要。
+  - **`loombox-git-merge.sh`**：git merge driver（配置
+    `*.jsonl merge=loombox`）——按事件 id 三方合并：ours 独有保留、
+    theirs 独有补充、双方都有但内容不同时 ours-wins（简化策略，未来
+    可接 loombox compact 三方合并）。输出冲突统计。
+  - 用法：
+    - diff：`loombox-git-diff.sh old.jsonl new.jsonl`
+    - merge：`git config merge.loombox.driver "loombox-git-merge.sh %O %A %B"`
+      + `.gitattributes: *.jsonl merge=loombox`
 - **浏览器存储扩展 OPFS（J5 · 轨道 J 平台生态）**：浏览器端已有
   IndexedDB 适配层（`platform/storage/indexeddb.mjs`），**缺 OPFS
   （Origin Private File System）适配**——OPFS 比 IndexedDB 更适合大文件
