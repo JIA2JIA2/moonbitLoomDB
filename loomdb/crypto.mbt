@@ -841,3 +841,99 @@ pub fn decrypt_event_line(
     None => Err(CryptoFailed)
   }
 }
+
+// ──────────────────────────────────────────────────────────────
+// G2：密钥轮换与多密钥并存
+//
+// KeyRing 管理多版本密钥：当前版本用于新加密，旧版本保留用于解密
+// 历史密文。密文头/行格式可携带 version 字段，SDK 据此从 KeyRing
+// 取对应版本密钥解密。纯密钥管理，不改加密算法——stateHash 零影响。
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// G2：密钥环。版本号从 1 开始递增。
+pub(all) struct KeyRing {
+  // version → key_hex（64 字符 hex = 32 字节）
+  mut keys : Map[Int32, String]
+  // 当前版本（新加密用此版本密钥）
+  mut current_version : Int32
+}
+
+///|
+/// G2：创建空 KeyRing。
+pub fn KeyRing::new() -> KeyRing {
+  { keys: Map([]), current_version: 0 }
+}
+
+///|
+/// G2：添加一个版本密钥。如果 current_version==0（空环），自动设为当前。
+/// 返回 Err 如果 key_hex 格式非法（非 64 字符 hex）或版本已存在。
+pub fn KeyRing::add_key(self : KeyRing, version : Int32, key_hex : String) -> Result[Unit, LoomError] {
+  if version < 1 {
+    return Err(CryptoFailed)
+  }
+  if !valid_key_hex(key_hex) {
+    return Err(CryptoFailed)
+  }
+  if self.keys.contains(version) {
+    return Err(CryptoFailed)
+  }
+  self.keys.set(version, key_hex)
+  // 空环时首个密钥自动设为当前版本
+  if self.current_version == 0 {
+    self.current_version = version
+  }
+  Ok(())
+}
+
+///|
+/// G2：轮换密钥——新增版本并设为当前。旧版本保留（解密历史密文）。
+pub fn KeyRing::rotate(self : KeyRing, new_key_hex : String) -> Result[Int32, LoomError] {
+  if !valid_key_hex(new_key_hex) {
+    return Err(CryptoFailed)
+  }
+  let new_version = self.current_version + 1
+  self.keys.set(new_version, new_key_hex)
+  self.current_version = new_version
+  Ok(new_version)
+}
+
+///|
+/// G2：取指定版本密钥。None → 取当前版本。
+pub fn KeyRing::get_key(self : KeyRing, version : Int32?) -> String? {
+  match version {
+    Some(v) => self.keys.get(v)
+    None => self.keys.get(self.current_version)
+  }
+}
+
+///|
+/// G2：当前版本号。
+pub fn KeyRing::current_version(self : KeyRing) -> Int32 {
+  self.current_version
+}
+
+///|
+/// G2：所有已存版本号（排序）。
+pub fn KeyRing::versions(self : KeyRing) -> Array[Int32] {
+  let vs : Array[Int32] = Array::from_iter(self.keys.keys())
+  vs.sort_by(fn(a, b) { a.compare(b) })
+  vs
+}
+
+///|
+/// G2：校验 key_hex 格式（64 字符 hex）。
+fn valid_key_hex(key_hex : String) -> Bool {
+  if key_hex.length() != 64 {
+    return false
+  }
+  for c in key_hex {
+    let ascii = c.to_int()
+    let is_digit = ascii >= 48 && ascii <= 57
+    let is_lower = ascii >= 97 && ascii <= 102
+    if !is_digit && !is_lower {
+      return false
+    }
+  }
+  true
+}

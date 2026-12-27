@@ -46,6 +46,26 @@
 
 ### Added
 
+- **密钥轮换与多密钥并存（G2 · 轨道 G 加密与安全）**：此前加密模块
+  只有单一密钥（`derive_key_hex` → 单 key_hex 用于所有加解密），**无法
+  轮换、无法并存多版本**。本次新增 `KeyRing`：
+  - **结构**：`keys : Map[Int32, String]`（version → key_hex）+
+    `current_version : Int32`（当前版本用于新加密）。
+  - **`add_key(version, key_hex)`**：添加版本密钥。空环时首个密钥自动
+    设为当前版本。非法 key_hex / 版本冲突 / 版本 < 1 → `CryptoFailed`。
+  - **`rotate(new_key_hex)`**：轮换——`current_version + 1` 为新版本，
+    旧版本保留（解密历史密文）。
+  - **`get_key(version?)`**：`None` → 当前版本；`Some(v)` → 指定版本。
+    未知版本 → `None`。
+  - **`versions()`**：返回排序版本列表。
+  - **key_hex 校验**：64 字符小写 hex（32 字节 = ChaCha20-Poly1305
+    密钥长度）。
+  - stateHash 零影响：纯密钥管理，不改加密算法/密文格式——K6 golden
+    回归 PASS 为证。SDK 后续可在密文头加 `version` 字段，按版本从
+    KeyRing 取密钥解密历史密文。
+  - 测试：新增 5 用例（add_key + get_key + versions、rotate 旧版本
+    保留 + 新版本递增、非法 key_hex 被拒、版本冲突/版本号校验、未知
+    版本 None + 空环当前 None）；内核 564/564 全绿；K6 golden 回归 PASS。
 - **决策依赖图可视化数据（I10 · 轨道 I 语义扩展）**：`causal_graph()`
   此前仅返回边列表（`Array[CausalEdge]`），缺节点信息、缺环检测、不可
   直接渲染。本次新增 `Box::decision_graph()`：
