@@ -60,6 +60,13 @@
   - P4 合并语义结合性：`(a⨁b)⨁c` 与 `a⨁(b⨁c)` 产出相同事实集。
   - 测试：新增 4 用例（85 轮随机形态）；内核 510/510 全绿，K6 golden 回归
     PASS。
+- **崩溃恢复混沌测试接入（K2 · 轨道 K 测试质量）**：既有
+  `scripts/crash_recovery_probe.py` 此前为 standalone 探针，现挂入
+  `run_all_tests.sh` 聚合链。三场景（kill -9 真实进程崩溃，非模拟落后窗口）：
+  ①kill bridge（响应中止）②killpg 写入者进程组（宿主崩溃模拟）③双写者交替
+  kill 其一。重开校验契约：events.jsonl 无半行撕裂、盘面行数 ≥ 已确认数
+  （已确认永不丢）、两次独立重开 hash 相同（重放确定性）、行数单调不回退。
+  - 此前 26 套件链未覆盖此混沌场景；接入后 27 passed。
 - **确定性 golden 回归（K6 · 轨道 K 测试质量）**：新增
   `scripts/k6_golden_test.py`——固定种子事件序列（put_fact/set_task/
   add_observation/add_decision/add_artifact/set_policy），端到端跑后捕获

@@ -101,6 +101,8 @@ run_suite "query_across probe" python3 scripts/query_across_probe.py
 run_suite "h1 cross-process lock" python3 scripts/h1_cross_process_lock_test.py
 # K6 确定性 golden 回归：固定事件序列 → stateHash/export/timeline/audit 逐字节比对
 run_suite "k6 golden regression" python3 scripts/k6_golden_test.py
+# K2 崩溃恢复混沌测试：写盘中途 kill -9 → 重开后半行撕裂/已确认丢失/重放确定性
+run_suite "k2 crash recovery chaos" python3 scripts/crash_recovery_probe.py
 # H5 订阅与变更通知：后台线程轮询 stateHash 变化 → 触发回调 + stop 停止
 run_suite "h5 subscribe notify" python3 scripts/h5_subscribe_test.py
 run_suite "multi_agent demo" python3 scripts/multi_agent_demo.py
