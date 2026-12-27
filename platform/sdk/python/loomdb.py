@@ -1268,7 +1268,10 @@ class LoomBox:
         return result["stateHash"]
 
     def _apply(
-        self, ops: list[dict[str, Any]], force_data: bool = False
+        self,
+        ops: list[dict[str, Any]],
+        force_data: bool = False,
+        expected_vector: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         # P1 发现：bridge persistent 模式的 stdio read_until 对超大 request
         # 行（~36KB，约 500 ops 嵌 argv）会静默退出（moonbitlang/async
@@ -1277,36 +1280,45 @@ class LoomBox:
         # 80 ops 短值），bridge 侧 LineBuf 字节级读行后残余的 ops 处理与
         # stdio 交互崩点仍在——分片降到 50 ops/批（request ~3.7KB、响应
         # ~12KB，全部落在实测安全区），大批量场景由降级兜底（正确性优先）。
+        # H2 乐观并发：expected_vector 仅在首批带上（写前校验一次即可）。
         results: list[dict[str, Any]] = []
         for start in range(0, len(ops), 50):
             results.append(
-                self._apply_chunk(ops[start:start + 50], force_data=force_data)
+                self._apply_chunk(
+                    ops[start:start + 50],
+                    force_data=force_data,
+                    expected_vector=expected_vector if start == 0 else None,
+                )
             )
         return results[-1] if results else {"ok": True, "appendedEvents": "", "eventCount": self.store.events_tail_clock(self.task) or 0}
 
     def _apply_chunk(
-        self, ops: list[dict[str, Any]], force_data: bool = False
+        self,
+        ops: list[dict[str, Any]],
+        force_data: bool = False,
+        expected_vector: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         # D5：请求前记录 SDK 侧驻留判断——was_cached=true 时 data 走 cached
         # 快路径（空串），若响应 cacheHit=false（真 miss：逐出/降级窗口），
         # bridge 从空串重载空盒 → 批内增量全丢（冻结）。响应侧防线据此触发。
         was_cached = self.bridge.is_cached(self.task)
-        result = self.bridge.call(
-            {
-                "op": "apply",
-                "taskId": self.task,
-                "agentId": self.agent,
-                "data": self._request_data(),
-                "ops": ops,
-                "lastSnapshotClock": self._last_snapshot_clock,
+        payload = {
+            "op": "apply",
+            "taskId": self.task,
+            "agentId": self.agent,
+            "data": self._request_data(),
+            "ops": ops,
+            "lastSnapshotClock": self._last_snapshot_clock,
                 # P2-4 stateHash 延迟化：SDK 写路径不消费 apply 响应里的
                 # stateHash——传 omitStateHash 跳过内核每次 apply 的
                 # canonical+sha256 全量重算（逐条 append O(n²) 根因，
                 # profiler 实证占 bridge CPU ~68-129%）。需要指纹时显式
                 # 调 state_hash()（一次 O(n) 而非每写 O(n)）。
                 "omitStateHash": True,
-            }
-        )
+        }
+        if expected_vector is not None:
+            payload["expectedVersionVector"] = expected_vector
+        result = self.bridge.call(payload)
         appended = result.get("appendedEvents")
         if appended is not None:
             # 协议 v2：bridge 只回传本次新增事件 → 追加写本地 events.jsonl，O(增量)，
@@ -1528,6 +1540,19 @@ class LoomBox:
             }
         )["entries"]
         return json.loads(raw)
+
+    def version_vector(self) -> list[dict[str, Any]]:
+        """H2 乐观并发基线：返回 [{agent, clock}, ...] 版本向量。写前先
+        快照本向量，写时通过 _apply(..., expected_vector=...) 带回——若基线后
+        有别的进程抢先写，bridge 返回 E_VERSION_CONFLICT。"""
+        return self.bridge.call(
+            {
+                "op": "version_vector",
+                "taskId": self.task,
+                "agentId": self.agent,
+                "data": self._request_data(),
+            }
+        )["vector"]
 
     def query_across(
         self,

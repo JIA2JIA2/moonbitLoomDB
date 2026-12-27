@@ -359,3 +359,43 @@ test "monotonic strategies are exempt from conflict log" {
   let log = box.conflict_log()
   assert_eq(log.length(), 0)
 }
+
+///|
+// H2 乐观并发：写前版本向量校验。基线后若有别的进程抢先写，check_version_conflict
+// 返回 true（冲突）；无新写则 false。纯只读校验，不改 stateHash。
+test "H2 check_version_conflict detects lost update" {
+  let b = expect(@loomdb.create_box("h2-conflict", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s", "p", "v1"))
+  // 快照基线向量（agent:a clock=1）。
+  let baseline = b.version_vector()
+  // 基线后无新写 → 无冲突。
+  assert_false(b.check_version_conflict(baseline))
+  // 基线后别的进程抢先写（agent:a clock 推进到 2）。
+  let _ = expect(b.put_fact("s2", "p", "v2"))
+  assert_true(b.check_version_conflict(baseline))
+}
+
+///|
+// H2：新作者首次写不判冲突（基线缺失的 agent 视为 0，当前 clock>0 但基线
+// 里没有该 agent——属于首次写，不算 lost update）。
+test "H2 new author first write is not a conflict" {
+  let b = expect(@loomdb.create_box("h2-new", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s", "p", "v1"))
+  // 基线只含 agent:a。
+  let baseline = b.version_vector()
+  // 新作者 agent:b 首次写——基线里没有 b，但当前向量新增 b。
+  // 这不算 lost update（基线快照时 b 还不存在）。
+  let _ = expect(b.fork("h2-fork", agent_id="agent:b"))
+  assert_false(b.check_version_conflict(baseline))
+}
+
+///|
+// H2：check_version_conflict 是纯只读校验，不改 stateHash。
+test "H2 check_version_conflict is read-only" {
+  let b = expect(@loomdb.create_box("h2-ro", agent_id="agent:a"))
+  let _ = expect(b.put_fact("s", "p", "v1"))
+  let baseline = b.version_vector()
+  let before = b.state_hash()
+  let _ = b.check_version_conflict(baseline)
+  assert_eq(b.state_hash(), before)
+}

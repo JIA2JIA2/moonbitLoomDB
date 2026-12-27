@@ -85,6 +85,17 @@
     （返回 list[dict]）。
   - 测试：新增 2 用例（审计轨迹含 permission/visibility/sensitive/policy 四类
     动作且非安全事件被过滤、只读不改 stateHash）；内核 499/499 全绿。
+- **乐观并发写前版本向量校验（H2 · 轨道 H 并发多进程）**：新增
+  `Box::check_version_conflict(baseline)`——客户端写前快照基线版本向量，
+  写时带回；若当前向量对任一 agent 的 clock 已超过基线，说明基线后有别的
+  进程抢先写，返回 true（冲突，可能 lost update）。新作者首次写（基线缺失
+  的 agent 视为 0）不判冲突。纯只读校验，**不改归约态、不进 canonical**。
+  - 接入 bridge：`version_vector` op 读基线 + `apply` op 支持可选
+    `expectedVersionVector`（冲突返回 `E_VERSION_CONFLICT`）。
+  - Python SDK：`LoomBox.version_vector()` 读基线 + `_apply(ops,
+    expected_vector=...)` 写前校验（首批带向量）。
+  - 测试：新增 3 用例（基线后抢先写判冲突、新作者首次写不判冲突、只读不
+    改 stateHash）；内核 502/502 全绿。
 
 ### Added
 

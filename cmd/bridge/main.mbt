@@ -373,6 +373,48 @@ fn field_optional(input : @json.Json, key : String) -> String? {
 }
 
 ///|
+/// H2：把 JSON 数组 `[{"agent":"a","clock":1},...]` 解析为 Array[VersionEntry]。
+fn parse_version_vector_json(value : @json.Json) -> Array[@loomdb.VersionEntry] {
+  let entries : Array[@loomdb.VersionEntry] = []
+  match value {
+    Array(items) =>
+      for item in items {
+        let agent = version_entry_agent(item)
+        let clock = version_entry_clock(item)
+        if !agent.is_blank() {
+          entries.push({ agent, clock })
+        }
+      }
+    _ => ()
+  }
+  entries
+}
+
+///|
+fn version_entry_agent(item : @json.Json) -> String {
+  match item {
+    Object(kv) =>
+      match kv.get("agent") {
+        Some(@json.Json::String(s)) => s
+        _ => ""
+      }
+    _ => ""
+  }
+}
+
+///|
+fn version_entry_clock(item : @json.Json) -> Int32 {
+  match item {
+    Object(kv) =>
+      match kv.get("clock") {
+        Some(@json.Json::Number(n)) => n.to_int()
+        _ => 0
+      }
+    _ => 0
+  }
+}
+
+///|
 fn error_json(code : String) -> String {
   jobj([("ok", jbool(false)), ("code", jstr(code))]).stringify()
 }
@@ -1281,6 +1323,19 @@ fn run(
     // ——写放大从 O(N)/apply 降为 O(增量) + O(N)/SNAPSHOT_INTERVAL。
     let last_snapshot_clock : Int32 = field_int(input, "lastSnapshotClock")
     let before : Int32 = box.stored_event_count().to_int()
+    // H2 乐观并发：调用方传 expectedVersionVector 时，写前校验当前向量
+    // 是否仍在基线上——若基线后有别的进程抢先写，拒绝本次写（E_VERSION_CONFLICT）。
+    let baseline = match input {
+      Object(map) =>
+        match map.get("expectedVersionVector") {
+          Some(arr) => parse_version_vector_json(arr)
+          None => []
+        }
+      _ => []
+    }
+    if baseline.length() > 0 && box.check_version_conflict(baseline) {
+      return Err(VersionConflict)
+    }
     match apply_ops(box, task_id, ops) {
       Ok(_) => ()
       Err(error) => return Err(error)
@@ -1682,6 +1737,17 @@ fn run(
     )
   } else if op == "audit" {
     Ok(ok_response(cache_hit, [("audit", jstr(box.export_audit()))]))
+  } else if op == "version_vector" {
+    // H2 乐观并发基线：返回盒内 agent→clock 版本向量数组。
+    let entries = box.version_vector()
+    let result_json : Array[@json.Json] = []
+    for entry in entries {
+      let obj : Map[String, @json.Json] = Map([])
+      obj.set("agent", jstr(entry.agent))
+      obj.set("clock", jnum(entry.clock))
+      result_json.push(@json.Json::object(obj))
+    }
+    Ok(ok_response(cache_hit, [("vector", @json.Json::array(result_json))]))
   } else if op == "security_audit" {
     // G6：安全审计日志——筛 SecuritySet/PolicySet 渲染结构化 JSON 轨迹。
     Ok(ok_response(cache_hit, [("entries", jstr(box.security_audit()))]))

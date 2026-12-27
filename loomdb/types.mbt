@@ -103,6 +103,7 @@ pub(all) enum LoomError {
   InvalidAgentId
   CryptoFailed
   KeyRequired
+  VersionConflict
 }
 
 ///|
@@ -165,6 +166,7 @@ pub fn LoomError::code(self : LoomError) -> String {
     BridgeRestarted => "E_BRIDGE_RESTARTED"
     CryptoFailed => "E_CRYPTO_FAILED"
     KeyRequired => "E_KEY_REQUIRED"
+    VersionConflict => "E_VERSION_CONFLICT"
   }
 }
 

@@ -197,6 +197,36 @@ pub fn Box::version_vector(self : Box) -> Array[VersionEntry] {
 }
 
 ///|
+/// H2 乐观并发：写前版本向量校验。客户端写前先快照基线版本向量
+/// `baseline`，写时带回；若**当前**向量对任一 agent 的 clock 已**超过**
+/// 基线该 agent 的 clock——说明基线之后有别的进程/作者抢先写入，本写
+/// 可能造成 lost update，返回 true（冲突）。无冲突返回 false。
+///
+/// 纯只读校验（不改变归约态、不进 canonical），stateHash 零影响。
+/// 基线缺失的 agent 视为 0（新作者首次写不判冲突）。
+pub fn Box::check_version_conflict(
+  self : Box,
+  baseline : Array[VersionEntry],
+) -> Bool {
+  let baseline_map : Map[String, Int32] = Map([])
+  for entry in baseline {
+    baseline_map.set(entry.agent, entry.clock)
+  }
+  let current = self.version_vector()
+  for entry in current {
+    let base_clock = match baseline_map.get(entry.agent) {
+      Some(value) => value
+      None => 0
+    }
+    // 当前已超过基线 → 基线后有新写 → 冲突。
+    if entry.clock > base_clock {
+      return true
+    }
+  }
+  false
+}
+
+///|
 pub fn Box::delta_sync(
   self : Box,
   vector : Array[VersionEntry],
