@@ -46,6 +46,13 @@
 
 ### Added
 
+- **事实有效期冲突检测（I3 · 轨道 I 语义扩展）**：`FactSet` 已携带
+  `valid_from`/`valid_to` 字段，本次新增只读查询 `find_overlapping_facts`
+  返回所有时间窗口与给定窗口重叠的事实（跨全盒 subject#predicate）。
+  归约期不自动报冲突（保持 stateHash 不变），调用者可在 `put_fact` 前
+  据此检测潜在时间区间冲突。重叠判定采用 [from, to] 闭区间字典序比较，
+  None 端视为开放；无有效期的事实不参与重叠判定。测试：4 用例（重叠
+  命中、不重叠排除、无有效期排除、只读不改 stateHash）；内核 525/525 全绿。
 - **命名分支/标签（I2 · 轨道 I 语义扩展）**：在 asOf 之上提供可复用的
   时间点引用。`named_ref` 是同盒内轻量指针（ref_name → event_id），与
   fork（独立 box 副本）语义区分。旁路归约态，不进 canonical/stateHash：

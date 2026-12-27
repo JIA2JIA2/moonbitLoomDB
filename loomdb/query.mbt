@@ -565,6 +565,90 @@ pub fn Box::query_facts(
 }
 
 ///|
+/// I3：判断两个有效期窗口是否重叠。窗口为 [from, to] 闭区间（字典序 ISO
+/// 时间串）。任一端为 None 视为开放端（无界）。重叠条件：A.from <= B.to
+/// 且 B.from <= A.to。两个无有效期的事实（均 None）视为不重叠（恒真）。
+fn windows_overlap(
+  a_from : String?,
+  a_to : String?,
+  b_from : String?,
+  b_to : String?,
+) -> Bool {
+  // 任一事实无有效期（两端均 None）→ 不参与重叠判定（视为无时间约束）。
+  if a_from is None {
+    if a_to is None {
+      return false
+    }
+  }
+  if b_from is None {
+    if b_to is None {
+      return false
+    }
+  }
+  // 区间比较：A.from <= B.to 且 B.from <= A.to。
+  // None 端视为开放（无界），只要另一端满足约束即重叠。
+  let a_le_b_to = match a_from {
+    Some(from) => match b_to {
+      Some(to) => from.compare(to) <= 0
+      None => true // b 无到期 → a 起点永远在 b 终点之前
+    }
+    None => match b_to {
+      Some(_) => true // a 无起点 → a.from <= b.to 恒真
+      None => true // 双方均无界
+    }
+  }
+  let b_le_a_to = match b_from {
+    Some(from) => match a_to {
+      Some(to) => from.compare(to) <= 0
+      None => true
+    }
+    None => match a_to {
+      Some(_) => true
+      None => true
+    }
+  }
+  a_le_b_to && b_le_a_to
+}
+
+///|
+/// I3：有效期冲突检测——返回所有时间窗口与给定窗口重叠的事实（跨全盒
+/// subject#predicate）。**只读查询，不改归约态、不进 stateHash**。
+/// 调用者可据此在 put_fact 前检测潜在时间区间冲突。
+pub fn Box::find_overlapping_facts(
+  self : Box,
+  valid_from : String?,
+  valid_to : String?,
+) -> Array[FactView] {
+  let overlaps : Array[FactView] = []
+  for entry in self.fact_range_index() {
+    match self.facts.get(entry.key) {
+      Some(state) =>
+        if !state.retracted {
+          if windows_overlap(valid_from, valid_to, state.valid_from, state.valid_to) {
+            let parts = Array::from_iter(entry.key.split("\u{1f}"))
+            if parts.length() == 2 {
+              overlaps.push({
+                subject: parts[0].to_owned(),
+                predicate: parts[1].to_owned(),
+                object: state.object,
+                event_id: state.event_id,
+                clock: entry.clock,
+                valid_from: state.valid_from,
+                valid_to: state.valid_to,
+                source: state.source,
+                confidence: state.confidence,
+                confidence_display: confidence_display(state.confidence),
+              })
+            }
+          }
+        }
+      None => ()
+    }
+  }
+  overlaps
+}
+
+///|
 fn Box::decision_views(self : Box) -> Array[DecisionView] {
   let views : Array[DecisionView] = []
   for id in self.decision_ids {
