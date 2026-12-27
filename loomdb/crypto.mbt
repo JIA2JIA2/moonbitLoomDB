@@ -652,14 +652,47 @@ pub fn aead_decrypt(
 // ──────────────────────────────────────────────────────────────
 
 ///|
+// ──────────────────────────────────────────────────────────────
+// G3：KDF 成本可调
+//
+// PBKDF2-HMAC-SHA256 的 iterations 可由调用方配置（SDK 经 env var
+// LOOMBOX_KDF_ITERATIONS 覆盖 box.json 记录值）。本层补参数校验：
+//   - 推荐值 DEFAULT_KDF_ITERATIONS（与 SDK 一致）
+//   - 过低（< MIN_KDF_ITERATIONS）拒绝——不安全
+//   - 过高（> MAX_KDF_ITERATIONS）拒绝——防 DoS
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// G3：推荐 KDF 迭代数（与 Python SDK DEFAULT_KDF_ITERATIONS 一致）。
+pub fn default_kdf_iterations() -> Int32 {
+  100_000
+}
+
+///|
+/// G3：最低安全迭代数（低于此视为不安全，拒绝派生）。
+pub fn min_kdf_iterations() -> Int32 {
+  1_000
+}
+
+///|
+/// G3：最高迭代数上限（防恶意超大值 DoS）。
+pub fn max_kdf_iterations() -> Int32 {
+  10_000_000
+}
+
+///|
 /// PBKDF2-HMAC-SHA256 派生 32 字节 key，返回 hex。salt 为 hex，
-/// iterations 必须 >= 1（SDK 默认值与 salt/迭代记录在 box.json）。
+/// iterations 必须在 [min_kdf_iterations, max_kdf_iterations] 区间。
+/// SDK 默认值与 salt/迭代记录在 box.json。
 pub fn derive_key_hex(
   passphrase : String,
   salt_hex : String,
   iterations : Int32,
 ) -> Result[String, LoomError] {
-  if iterations < 1 {
+  if iterations < min_kdf_iterations() {
+    return Err(CryptoFailed)
+  }
+  if iterations > max_kdf_iterations() {
     return Err(CryptoFailed)
   }
   match hex_decode(salt_hex) {

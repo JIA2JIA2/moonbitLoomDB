@@ -46,6 +46,24 @@
 
 ### Added
 
+- **KDF 成本可调（G3 · 轨道 G 加密与安全）**：SDK 已有
+  `DEFAULT_KDF_ITERATIONS = 100_000` + `LOOMBOX_KDF_ITERATIONS` env var
+  覆盖 + `box.json` 记录 iterations，但**内核只校验 `iterations < 1`**——
+  无推荐值常量、无过低/过高保护。本次补内核层参数校验：
+  - **`default_kdf_iterations()`**：推荐值 100_000（与 Python SDK 一致）。
+  - **`min_kdf_iterations()`**：最低安全值 1_000——低于此视为不安全
+    （GPU 暴力破解成本不足），拒绝派生。
+  - **`max_kdf_iterations()`**：最高上限 10_000_000——防恶意超大值
+    DoS（一次性派生成本过高）。
+  - **`derive_key_hex` 校验收紧**：`iterations` 必须在
+    `[min, max]` 区间，否则 `CryptoFailed`。
+  - 向后兼容：现有测试 `iterations=100` 全部升级为 `1000`（min 边界）；
+    `iterations=0` 测试保留（仍拒绝）。
+  - stateHash 零影响：纯 KDF 参数校验，不改密文格式——K6 golden 回归
+    PASS 为证。
+  - 测试：新增 4 用例（推荐值/最低值/最高值常量正确、min/max 边界通过、
+    低于 min/高于 max/0 拒绝、推荐值派生成功）；内核 568/568 全绿；
+    K6 golden 回归 PASS。
 - **密钥轮换与多密钥并存（G2 · 轨道 G 加密与安全）**：此前加密模块
   只有单一密钥（`derive_key_hex` → 单 key_hex 用于所有加解密），**无法
   轮换、无法并存多版本**。本次新增 `KeyRing`：

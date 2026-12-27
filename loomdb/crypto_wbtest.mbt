@@ -207,12 +207,14 @@ test "derive_key_hex is deterministic and salt-dependent" {
   assert_not_eq(a, c)
   expect_crypto_failed(derive_key_hex("x", "nothex", 1000), "nothex")
   expect_crypto_failed(derive_key_hex("x", "0011", 0), "zero-iterations")
+  // G3：低于 min_kdf_iterations(1000) 拒绝
+  expect_crypto_failed(derive_key_hex("x", "0011", 999), "below-min-iterations")
 }
 
 ///|
 test "container text roundtrip with multi-line unicode plaintext" {
   let key = derive_key_hex(
-    "passphrase", "00112233445566778899aabbccddeeff", 100,
+    "passphrase", "00112233445566778899aabbccddeeff", 1000,
   ).unwrap()
   let nonce = "0123456789abcdef01234567"
   let aad = "issue-42:snapshot"
@@ -234,7 +236,7 @@ test "container text roundtrip with multi-line unicode plaintext" {
     "wrong-aad",
   )
   // 错 key → 拒绝
-  let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 100).unwrap()
+  let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 1000).unwrap()
   expect_crypto_failed(
     decrypt_container_text(wrong, aad, encrypted),
     "wrong-key",
@@ -262,7 +264,7 @@ test "container text roundtrip with multi-line unicode plaintext" {
 ///|
 test "event line roundtrip and failure paths" {
   let key = derive_key_hex(
-    "passphrase", "00112233445566778899aabbccddeeff", 100,
+    "passphrase", "00112233445566778899aabbccddeeff", 1000,
   ).unwrap()
   let nonce = "fedcba9876543210fedcba99"
   let aad = "issue-42:events"
@@ -279,7 +281,7 @@ test "event line roundtrip and failure paths" {
     decrypt_event_line(key, "other:events", line),
     "wrong-aad",
   )
-  let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 100).unwrap()
+  let wrong = derive_key_hex("other", "00112233445566778899aabbccddeeff", 1000).unwrap()
   expect_crypto_failed(decrypt_event_line(wrong, aad, line), "wrong-key")
   expect_crypto_failed(
     decrypt_event_line(key, aad, "PLAIN {\"event\":1}"),
@@ -298,7 +300,7 @@ test "event line roundtrip and failure paths" {
 ///|
 test "wrong nonce length rejected" {
   let key = derive_key_hex(
-    "passphrase", "00112233445566778899aabbccddeeff", 100,
+    "passphrase", "00112233445566778899aabbccddeeff", 1000,
   ).unwrap()
   expect_crypto_failed(
     encrypt_event_line(key, "0123456789abcdef0123", "aad", "data"),
