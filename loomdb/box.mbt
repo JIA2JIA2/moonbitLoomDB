@@ -140,6 +140,15 @@ pub struct Box {
   ///——纯本地命名指针（从 SecuritySet("ref", name, "", event_id) 事件派生），
   /// 与 fork（独立 box 副本）语义区分：named_ref 是同盒内的轻量时间点标签。
   named_refs : Map[String, String]
+  /// I5 行动增强旁路表（均不进 canonical/stateHash）：
+  /// - action_completions：action_id → 完成度 ratio（"0.0"-"1.0" 字符串）。
+  /// - action_milestones：action_id → 里程碑名。
+  /// - action_due_dates：action_id → 截止时间 ISO 8601。
+  /// 三者均从 SecuritySet("action_completion"/"action_milestone"/"action_due",
+  /// action_id, "", value) 事件派生，与 named_refs 同模式。
+  action_completions : Map[String, String]
+  action_milestones : Map[String, String]
+  action_due_dates : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   // P2-13：盒内持久向量（id → 浮点分量）——VectorSet 事件归约态，落盘
@@ -279,6 +288,9 @@ fn new_box(task_id : String, agent_id : String) -> Box {
     group_members: Map([]),
     group_perms: Map([]),
     named_refs: Map([]),
+    action_completions: Map([]),
+    action_milestones: Map([]),
+    action_due_dates: Map([]),
     integrity_ledger: None,
     dependencies: Map([]),
     vectors: Map([]),
@@ -1250,6 +1262,15 @@ fn Box::apply_one_event(self : Box, event : Event) -> Unit {
       } else if category == "ref" {
         // I2：命名引用（ref_name → event_id）归约进旁路表，不进 canonical。
         self.named_refs.set(target, value)
+      } else if category == "action_completion" {
+        // I5：行动完成度（action_id → ratio 字符串）归约进旁路表，不进 canonical。
+        self.action_completions.set(target, value)
+      } else if category == "action_milestone" {
+        // I5：行动里程碑名（action_id → 里程碑名）归约进旁路表，不进 canonical。
+        self.action_milestones.set(target, value)
+      } else if category == "action_due" {
+        // I5：行动截止时间（action_id → ISO 8601）归约进旁路表，不进 canonical。
+        self.action_due_dates.set(target, value)
       }
     DecisionRetracted(decision_id) => {
       let key = self.decision_storage_key_for(decision_id, event.author)

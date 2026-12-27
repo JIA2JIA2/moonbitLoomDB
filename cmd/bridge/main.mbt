@@ -1150,6 +1150,10 @@ fn action_json(action : @loomdb.Action) -> @json.Json {
     ("dependsOn", jarr(action.depends_on.map(jstr))),
     ("requiresApproval", jbool(action.requires_approval)),
     ("retryPlan", jarr(action.retry_plan.map(jstr))),
+    // I5：行动增强字段（旁路归约态，None = 未设置）
+    ("completion", jopt_double(action.completion)),
+    ("milestone", jopt(action.milestone)),
+    ("dueAt", jopt(action.due_at)),
   ])
 }
 

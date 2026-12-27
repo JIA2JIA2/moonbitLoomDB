@@ -110,6 +110,10 @@ pub(all) enum LoomError {
   KeyRequired
   VersionConflict
   ReadOnlyReplica
+  // I5：行动增强校验错误
+  InvalidCompletion
+  EmptyMilestone
+  EmptyDueDate
 }
 
 ///|
@@ -174,6 +178,9 @@ pub fn LoomError::code(self : LoomError) -> String {
     KeyRequired => "E_KEY_REQUIRED"
     VersionConflict => "E_VERSION_CONFLICT"
     ReadOnlyReplica => "E_READ_ONLY_REPLICA"
+    InvalidCompletion => "E_INVALID_COMPLETION"
+    EmptyMilestone => "E_EMPTY_MILESTONE"
+    EmptyDueDate => "E_EMPTY_DUE_DATE"
   }
 }
 
@@ -439,6 +446,12 @@ pub(all) struct Action {
   requires_approval : Bool
   retry_plan : Array[String]
   storage_key : String
+  // I5：行动/计划增强——子任务完成度（0.0-1.0，None=未设置）、
+  // 里程碑名（None=非里程碑）、截止时间（ISO 8601，None=无截止）。
+  // 三者均为旁路归约态（SecuritySet 派生），不进 canonical/stateHash。
+  completion : Double?
+  milestone : String?
+  due_at : String?
 }
 
 ///|

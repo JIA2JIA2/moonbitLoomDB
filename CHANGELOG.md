@@ -46,6 +46,29 @@
 
 ### Added
 
+- **行动/计划增强（I5 · 轨道 I 语义扩展）**：在既有 `add_action` / `plan`
+  （优先级、依赖、人工确认、超时重试、计划树）之上补三项可观测维度——
+  子任务完成度、里程碑、截止时间。三者均走 `SecuritySet` 旁路（与 I2
+  `named_refs` 同模式），**不进 canonical、不进 stateHash**——stateHash
+  契约零影响（K6 golden 回归 PASS）。
+  - 新增 4 个方法：
+    - `set_action_completion(action_id, ratio)`：0.0-1.0 完成度（越界报
+      `InvalidCompletion`），归约进 `action_completions` 旁路表。
+    - `set_action_milestone(action_id, name)`：里程碑名（空报
+      `EmptyMilestone`），归约进 `action_milestones` 旁路表。
+    - `set_action_due(action_id, iso)`：ISO 8601 截止时间（空报
+      `EmptyDueDate`），归约进 `action_due_dates` 旁路表。
+    - `plan_completion(plan_id)`：只读派生——该 plan 下所有行动完成度
+      均值（`done` 状态按 1.0 计入，未设完成度按 0.0 计入）。
+  - `Action` view struct 加 3 个可选字段：`completion : Double?`、
+    `milestone : String?`、`due_at : String?`——bridge `action_json`
+    同步输出 `completion` / `milestone` / `dueAt` 三字段（None=null）。
+  - 校验：仅持久 action 可设旁路属性（derived action 不可）；不存在的
+    action_id 报 `ActionNotFound`。
+  - 测试：新增 9 用例（completion 往返、边界拒绝、milestone 往返、空
+    milestone 拒绝、due 往返、空 due 拒绝、plan_completion 均值、
+    stateHash 不变、未知 action 拒绝）；内核 538/538 全绿；K6 golden
+    回归 PASS。
 - **equivalence_hash 归一化单遍编码（B7 · 轨道 B 性能优化）**：跨 taskId
   语义等价指纹的归一化路径原在 `canonical()` 整串上 `replace_all` 构建
   normalized 串（O(N) 扫描 + 大串分配）→ `utf8_encode` 再两遍迭代——

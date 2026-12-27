@@ -72,6 +72,9 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
       requires_approval: false,
       retry_plan: [],
       storage_key: "",
+      completion: None,
+      milestone: None,
+      due_at: None,
     })
     let suggest = match self.policy_for(task_id, "action") {
       Some(policy) => policy.enabled && policy.value == "suggest_fix_on_failure"
@@ -95,6 +98,9 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
         requires_approval: false,
         retry_plan: [],
         storage_key: "",
+        completion: None,
+        milestone: None,
+        due_at: None,
       })
     }
   } else if status == "open" {
@@ -114,6 +120,9 @@ fn Box::derived_action_views(self : Box, agent_id : String) -> Array[Action] {
       requires_approval: false,
       retry_plan: [],
       storage_key: "",
+      completion: None,
+      milestone: None,
+      due_at: None,
     })
   }
   actions
@@ -160,6 +169,19 @@ fn Box::persisted_action_views(
             reason = "awaiting approval"
           }
         }
+        // I5：从旁路表查 completion/milestone/due_at（不进 canonical/stateHash）。
+        let completion = match self.action_completions.get(state.id) {
+          Some(ratio_str) => action_parse_ratio(ratio_str)
+          None => None
+        }
+        let milestone = match self.action_milestones.get(state.id) {
+          Some(name) => Some(name)
+          None => None
+        }
+        let due_at = match self.action_due_dates.get(state.id) {
+          Some(iso) => Some(iso)
+          None => None
+        }
         actions.push(
           (
             id,
@@ -175,6 +197,9 @@ fn Box::persisted_action_views(
               requires_approval: state.requires_approval,
               retry_plan: action_retry_plan(state),
               storage_key: id,
+              completion,
+              milestone,
+              due_at,
             },
           ),
         )
@@ -608,5 +633,120 @@ pub fn Store::plan(
   match self.touch_and_get(task_id) {
     Some(box) => box.plan(goal)
     None => Err(TaskNotFound)
+  }
+}
+
+// ──────────────────────────────────────────────────────────────
+// I5：行动/计划增强——子任务完成度、里程碑、截止时间。
+// 三者均走 SecuritySet 旁路（与 I2 named_refs 同模式），不进
+// canonical、不进 stateHash——stateHash 契约零影响。
+// ──────────────────────────────────────────────────────────────
+
+///|
+/// I5 helper：把旁路表里的 ratio 字符串解析为 Double，失败返回 None。
+fn action_parse_ratio(text : String) -> Double? {
+  Some(@string.parse_double(text)) catch {
+    _ => None
+  }
+}
+
+///|
+/// I5：设置行动完成度（0.0-1.0）。归约进旁路表
+/// `action_completions`，不进 canonical/stateHash。
+pub fn Box::set_action_completion(
+  self : Box,
+  action_id : String,
+  ratio : Double,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if ratio < 0.0 || ratio > 1.0 {
+    return Err(InvalidCompletion)
+  }
+  // 校验 action 存在（resolve_action 会派生 derived actions，所以
+  // 必须查持久表——只有持久 action 才能设旁路属性）。
+  match self.action_by_id(action_id) {
+    Some(_) => ()
+    None => return Err(ActionNotFound)
+  }
+  Ok(self.append(SecuritySet("action_completion", action_id, "", ratio.to_string())))
+}
+
+///|
+/// I5：设置行动里程碑名。归约进旁路表 `action_milestones`，
+/// 不进 canonical/stateHash。
+pub fn Box::set_action_milestone(
+  self : Box,
+  action_id : String,
+  milestone : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if milestone.is_blank() {
+    return Err(EmptyMilestone)
+  }
+  match self.action_by_id(action_id) {
+    Some(_) => ()
+    None => return Err(ActionNotFound)
+  }
+  Ok(self.append(SecuritySet("action_milestone", action_id, "", milestone)))
+}
+
+///|
+/// I5：设置行动截止时间（ISO 8601 字符串）。归约进旁路表
+/// `action_due_dates`，不进 canonical/stateHash。
+pub fn Box::set_action_due(
+  self : Box,
+  action_id : String,
+  due_at : String,
+) -> Result[Event, LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if due_at.is_blank() {
+    return Err(EmptyDueDate)
+  }
+  match self.action_by_id(action_id) {
+    Some(_) => ()
+    None => return Err(ActionNotFound)
+  }
+  Ok(self.append(SecuritySet("action_due", action_id, "", due_at)))
+}
+
+///|
+/// I5：查询计划的整体完成度 = 该 plan 下所有行动完成度的均值
+/// （未设置完成度的行动按 0.0 计入；done 状态的行动按 1.0 计入）。
+/// 纯只读派生，不写事件。
+pub fn Box::plan_completion(self : Box, plan_id : String) -> Double {
+  let mut sum = 0.0
+  let mut count = 0
+  for id in self.action_ids {
+    match self.actions.get(id) {
+      Some(state) => {
+        if state.plan_id == plan_id {
+          count = count + 1
+          if state.status == "done" {
+            sum = sum + 1.0
+          } else {
+            match self.action_completions.get(state.id) {
+              Some(ratio_str) =>
+                match action_parse_ratio(ratio_str) {
+                  Some(ratio) => sum = sum + ratio
+                  None => ()
+                }
+              None => ()
+            }
+          }
+        }
+      }
+      None => ()
+    }
+  }
+  if count == 0 {
+    0.0
+  } else {
+    sum / count.to_double()
   }
 }
