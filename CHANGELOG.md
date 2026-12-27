@@ -46,6 +46,19 @@
 
 ### Added
 
+- **浏览器存储扩展 OPFS（J5 · 轨道 J 平台生态）**：浏览器端已有
+  IndexedDB 适配层（`platform/storage/indexeddb.mjs`），**缺 OPFS
+  （Origin Private File System）适配**——OPFS 比 IndexedDB 更适合大文件
+  （事件日志、快照），浏览器原生原子写入、配额更大。本次新增：
+  - **`OPFSStore`**（`platform/storage/opfs.mjs`）：与 `IndexedDBStore`
+    同接口（create/metadata/events/saveEvents/list/remove/checkpoint），
+    浏览器端直接注入 `navigator.storage.getDirectory()` 即可。
+  - **内存 mock** `MemoryOPFS`：Node.js 测试用，模拟 OPFS 文件系统
+    （文件路径 → 内容 Map）。
+  - 加密路径与 IndexedDBStore 完全对齐（derive_key / encrypt_lines /
+    decrypt_lines / AAD 绑定盒身份）。
+  - 测试：7 用例（CRUD roundtrip / 重复创建 / 缺失任务 / list / remove /
+    checkpoint 全流程 / 缺失 checkpoint）；全部通过。
 - **MCP 订阅式通知（J2 · 轨道 J 平台生态）**：H5 已有 Python SDK
   `subscribe(callback, interval)` 后台线程轮询 stateHash，但 **MCP 侧无
   对应工具**。MCP 是无状态请求-响应协议，不能跑后台线程——改为轮询
