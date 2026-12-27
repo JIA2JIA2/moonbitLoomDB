@@ -9,6 +9,7 @@ import pathlib
 import os
 import subprocess
 import threading
+import time
 import urllib.parse
 import zlib
 from contextlib import contextmanager
@@ -105,6 +106,21 @@ def bridge_candidates() -> list[Path]:
 #   1. 消除 spawn 开销
 #   2. （后续扩展）bridge 内按 task_id 缓存 Box，读操作秒回
 # ──────────────────────────────────────────────────────────────
+
+
+class Subscription:
+    """H5：订阅句柄。由 LoomBox.subscribe() 返回，调 .stop() 停止后台轮询。"""
+
+    def __init__(self, state: dict[str, Any], thread: Any) -> None:
+        self._state = state
+        self._thread = thread
+
+    def stop(self) -> None:
+        """停止后台轮询线程（daemon，进程退出自动清理）。"""
+        self._state["stop"] = True
+
+    def is_running(self) -> bool:
+        return not self._state["stop"]
 
 
 class Bridge:
@@ -1266,6 +1282,43 @@ class LoomBox:
             {"op": "state_hash", "taskId": self.task, "agentId": self.agent, "data": self._request_data()}
         )
         return result["stateHash"]
+
+    def subscribe(self, callback: Any, interval: float = 1.0) -> "Subscription":
+        """H5 订阅与变更通知。后台线程以 interval 秒轮询本盒 stateHash，
+        一旦检测到 stateHash 变化（别的进程/作者写入），立即调用
+        callback(task_id, new_state_hash)。返回 Subscription 句柄，调
+        .stop() 停止轮询。
+
+        典型用法：
+            sub = box.subscribe(lambda task, h: print(f"{task} changed: {h}"))
+            ...  # 后台自动检测
+            sub.stop()
+
+        纯 SDK 层实现（基于 state_hash 轮询 + 变化检测），不改内核/bridge，
+        零 stateHash 影响。"""
+        import threading
+
+        state = {"hash": self.state_hash(), "stop": False}
+
+        def loop() -> None:
+            while not state["stop"]:
+                time.sleep(interval)
+                try:
+                    new_hash = self.state_hash()
+                except Exception:
+                    continue  # bridge 抖动——下一轮重试
+                if new_hash != state["hash"]:
+                    state["hash"] = new_hash
+                    try:
+                        callback(self.task, new_hash)
+                    except Exception:
+                        pass  # 回调异常不中断订阅
+                if state["stop"]:
+                    break
+
+        thread = threading.Thread(target=loop, daemon=True)
+        thread.start()
+        return Subscription(state, thread)
 
     def _apply(
         self,

@@ -107,6 +107,16 @@
     进 canonical——权限是本地策略，非数据）。
   - 测试：新增 2 用例（角色/组继承与优先级、角色/组不改 stateHash）；
     内核 504/504 全绿。
+- **订阅与变更通知（H5 · 轨道 H 并发多进程）**：SDK 层新增
+  `LoomBox.subscribe(callback, interval=1.0)`——后台 daemon 线程以 interval
+  秒轮询本盒 stateHash，一旦检测到变化（别的进程/作者写入），立即回调
+  `callback(task_id, new_state_hash)`。返回 `Subscription` 句柄，调
+  `.stop()` 停止。bridge 抖动/回调异常均不中断订阅（静默下轮重试）。
+  纯 SDK 层实现（基于 state_hash 轮询 + 变化检测），**不改内核/bridge，零
+  stateHash 影响**。
+  - 挂入 `run_all_tests.sh` 聚合链。
+  - 测试：新增端到端探针（检测到变化触发回调、stop 停止、回调异常不中断
+    订阅）；全量 26 passed。
 
 ### Added
 
