@@ -3702,6 +3702,31 @@ pub fn Box::add_artifact(
 }
 
 ///|
+/// I4：产物内容寻址存储（CAS）便捷入口。计算内容的 sha256 作为 content_hash，
+/// uri 自动设为 `cas:<sha256>` 指针——事件流仅存指针，不存大文件本体。
+/// 调用者负责将 content 写入 blob 存储（如 `<root>/blobs/<sha256>`），
+/// 内核只记录指针。同一内容的 sha256 相同 → 天然去重。
+/// 返回 (event, content_hash)——调用者可用 content_hash 做 blob 寻址。
+pub fn Box::add_artifact_cas(
+  self : Box,
+  name : String,
+  content : String,
+) -> Result[(Event, String), LoomError] {
+  if !self.can_write(self.agent_id) {
+    return Err(PermissionDenied)
+  }
+  if name.is_blank() {
+    return Err(EmptyArtifactName)
+  }
+  let content_hash = sha256_hex(content)
+  let uri = "cas:" + content_hash
+  let next_clock = self.clock + 1
+  let id = "artifact:a" + next_clock.to_string()
+  let event = self.append(ArtifactAdded(id, name, uri, content_hash))
+  Ok((event, content_hash))
+}
+
+///|
 pub fn Box::set_policy(
   self : Box,
   key : String,

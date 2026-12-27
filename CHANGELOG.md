@@ -46,6 +46,19 @@
 
 ### Added
 
+- **产物内容寻址存储（I4 · 轨道 I 语义扩展）**：新增便捷入口
+  `add_artifact_cas(name, content) -> Result[(Event, String), LoomError]`。
+  调用者传入产物正文，内核自动计算 `content_hash = sha256(content)`（hex
+  64 字符），并把 `uri` 设为 `cas:<sha256>` 指针——事件流仅存指针，不存
+  大文件本体；同一内容的 sha256 相同 → 天然去重。返回 `(event, content_hash)`
+  元组，调用者可用 `content_hash` 直接做 blob 寻址（如写入
+  `<root>/blobs/<sha256>`）。
+  - 复用既有 `ArtifactAdded(id, name, uri, content_hash)` 事件类型与
+    归约路径，stateHash 契约零影响。
+  - 与手工 `add_artifact(name, uri, content_hash)` 等价——区别仅在内核
+    代算 sha256 与 uri 前缀，避免调用者手写错哈希。
+  - 测试：新增 4 用例（sha256 指针计算、同内容去重、异内容异哈希、CAS
+    归约入盒态）；内核 529/529 全绿；K6 golden 回归 PASS。
 - **事实有效期冲突检测（I3 · 轨道 I 语义扩展）**：`FactSet` 已携带
   `valid_from`/`valid_to` 字段，本次新增只读查询 `find_overlapping_facts`
   返回所有时间窗口与给定窗口重叠的事实（跨全盒 subject#predicate）。
