@@ -30,8 +30,7 @@ fn Box::group_access_for(self : Box, agent_id : String) -> String? {
     if parts.length() == 2 && parts[1].to_string() == agent_id {
       let group = parts[0].to_string()
       match self.group_perms.get(group) {
-        Some(access) =>
-          best = higher_access(best, access)
+        Some(access) => best = higher_access(best, access)
         None => ()
       }
     }
@@ -42,7 +41,7 @@ fn Box::group_access_for(self : Box, agent_id : String) -> String? {
 ///|
 fn higher_access(current : String?, candidate : String) -> String? {
   // 优先级 write > read > none。
-  let rank = fn(a : String) -> Int {
+  let rank = fn(a : String) -> Int32 {
     if a == "write" {
       2
     } else if a == "read" {
@@ -399,7 +398,10 @@ pub fn Box::verify_integrity(self : Box) -> IntegrityReport {
 /// `CompactReport.state_hash`，或外部可信快照。纯校验函数，**不改变任何
 /// 归约态**，stateHash 契约零影响。与 verify_events 互补：后者管未 compact
 /// 的增量事件，本函数管 compact 进 base 的归约态。
-pub fn Box::verify_base(self : Box, expected_state_hash : String) -> IntegrityReport {
+pub fn Box::verify_base(
+  self : Box,
+  expected_state_hash : String,
+) -> IntegrityReport {
   let actual = self.state_hash()
   if actual == expected_state_hash {
     {

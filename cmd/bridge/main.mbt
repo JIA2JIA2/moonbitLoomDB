@@ -382,7 +382,7 @@ fn parse_version_vector_json(value : @json.Json) -> Array[@loomdb.VersionEntry] 
         let agent = version_entry_agent(item)
         let clock = version_entry_clock(item)
         if !agent.is_blank() {
-          entries.push({ agent, clock })
+          entries.push({ agent, clock, })
         }
       }
     _ => ()

@@ -3752,7 +3752,7 @@ pub fn Box::apply_retention(self : Box) -> Result[CompactReport?, LoomError] {
 
 ///|
 /// 读 retention policy 的保留事件数；未设/disabled/非法返回 -1。
-fn Box::retention_ttl(self : Box) -> Int {
+fn Box::retention_ttl(self : Box) -> Int32 {
   let storage_key = policy_storage_key("box", "retention")
   let policy = match self.policies.get(storage_key) {
     Some(value) => value
@@ -3761,7 +3761,7 @@ fn Box::retention_ttl(self : Box) -> Int {
   if !policy.enabled {
     return -1
   }
-  let parsed : Int? = Some(@string.parse_int(policy.value)) catch {
+  let parsed : Int32? = Some(@string.parse_int(policy.value)) catch {
     _ => None
   }
   match parsed {

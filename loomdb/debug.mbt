@@ -537,19 +537,19 @@ pub fn Box::security_audit(self : Box) -> String {
     let action = match event.kind {
       SecuritySet(category, _, _, _) =>
         // 映射为人类可读的安全动作名。
-      if category == "permission" {
-        "set_permission"
-      } else if category == "visibility" {
-        "set_field_visibility"
-      } else if category == "sensitive" {
-        "set_sensitive"
-      } else if category == "smode" {
-        "set_sensitive_mode"
-      } else if category == "seal" {
-        "seal_integrity"
-      } else {
-        "security:" + category
-      }
+        if category == "permission" {
+          "set_permission"
+        } else if category == "visibility" {
+          "set_field_visibility"
+        } else if category == "sensitive" {
+          "set_sensitive"
+        } else if category == "smode" {
+          "set_sensitive_mode"
+        } else if category == "seal" {
+          "seal_integrity"
+        } else {
+          "security:" + category
+        }
       PolicySet(_, key, _, _) => "set_policy:" + key
       _ => ""
     }
@@ -558,7 +558,11 @@ pub fn Box::security_audit(self : Box) -> String {
     }
     let (target, detail) = match event.kind {
       SecuritySet(_, t, d, v) => (t, d + "=" + v)
-      PolicySet(scope, _, v, enabled) => (scope, "enabled=" + (if enabled { "true" } else { "false" }) + ",value=" + v)
+      PolicySet(scope, _, v, enabled) =>
+        (
+          scope,
+          "enabled=" + (if enabled { "true" } else { "false" }) + ",value=" + v,
+        )
       _ => ("", "")
     }
     entries.push(

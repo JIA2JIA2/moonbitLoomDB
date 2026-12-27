@@ -181,6 +181,9 @@ pub struct Box {
   field_visibility : Map[String, Bool]
   sensitive_fields : Map[String, Bool]
   sensitive_modes : Map[String, String]
+  agent_roles : Map[String, String]
+  group_members : Map[String, String]
+  group_perms : Map[String, String]
   mut integrity_ledger : String?
   dependencies : Map[String, DependencyState]
   vectors : Map[String, Array[Double]]
@@ -218,16 +221,19 @@ pub fn Box::add_decision(Self, String, String, String, supersedes? : String, dep
 pub fn Box::add_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::add_observation(Self, String, String, String, task_id? : String, output_ref? : String) -> Result[Event, LoomError]
 pub fn Box::add_observations(Self, Array[ObservationInput]) -> Result[Array[Event], LoomError]
+pub fn Box::add_to_group(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::agent_id(Self) -> String
 pub fn Box::aggregate(Self, String) -> Result[Array[AggregateGroup], LoomError]
 pub fn Box::apply_delta_events(Self, Array[Event]) -> Int32
 pub fn Box::apply_events_incremental(Self, Array[Event]) -> Self
+pub fn Box::apply_retention(Self) -> Result[CompactReport?, LoomError]
 pub fn Box::approve_action(Self, String) -> Result[Event, LoomError]
 pub fn Box::at_event(Self, String) -> Result[Self, LoomError]
 pub fn Box::blockers(Self, String) -> Result[Array[Blocker], LoomError]
 pub fn Box::can_read(Self, String) -> Bool
 pub fn Box::can_write(Self, String) -> Bool
 pub fn Box::causal_graph(Self) -> Array[CausalEdge]
+pub fn Box::check_version_conflict(Self, Array[VersionEntry]) -> Bool
 pub fn Box::clear_task_field(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::clock(Self) -> Int32
 pub fn Box::compact(Self, at? : String) -> Result[CompactReport, LoomError]
@@ -287,11 +293,14 @@ pub fn Box::retract_observation(Self, String) -> Result[Event, LoomError]
 pub fn Box::seal_integrity(Self) -> Result[Event, LoomError]
 pub fn Box::search(Self, String) -> Result[Array[SearchHit], LoomError]
 pub fn Box::search_vectors(Self, Array[Double], limit? : Int32, nprobe? : Int32) -> Result[Array[VectorHit], LoomError]
+pub fn Box::security_audit(Self) -> String
 pub fn Box::set_field_visibility(Self, String, String, Bool) -> Result[Event, LoomError]
+pub fn Box::set_group_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_merge_strategy(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_now(Self, String) -> Result[Unit, LoomError]
 pub fn Box::set_permission(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_policy(Self, String, String, Bool, scope? : String) -> Result[Event, LoomError]
+pub fn Box::set_role(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_sensitive(Self, String, Bool) -> Result[Event, LoomError]
 pub fn Box::set_sensitive_mode(Self, String, String) -> Result[Event, LoomError]
 pub fn Box::set_task(Self, String, String, String) -> Result[Event, LoomError]
@@ -310,6 +319,7 @@ pub fn Box::task_id(Self) -> String
 pub fn Box::template(Self) -> String?
 pub fn Box::timeline(Self) -> Array[TimelineEntry]
 pub fn Box::timeline_for(Self, String) -> Array[TimelineEntry]
+pub fn Box::verify_base(Self, String) -> IntegrityReport
 pub fn Box::verify_event_signatures(Self, String, String) -> IntegrityReport
 pub fn Box::verify_events(Self, Array[Event]) -> IntegrityReport
 pub fn Box::verify_integrity(Self) -> IntegrityReport
@@ -664,6 +674,7 @@ pub(all) enum LoomError {
   InvalidAgentId
   CryptoFailed
   KeyRequired
+  VersionConflict
 }
 pub fn LoomError::code(Self) -> String
 
