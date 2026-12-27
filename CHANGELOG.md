@@ -46,6 +46,25 @@
 
 ### Added
 
+- **上下文预算智能裁剪（I6 · 轨道 I 语义扩展）**：`ContextPack::trim`
+  原 `drop_lowest_priority` 对 facts / observations 两类条目采用 LIFO pop
+  （数组末尾删），不区分条目价值。改为按**重要性 / 新鲜度**评分选最低
+  删除——
+  - **facts 重要性**：`fact_importance(fact) = fact.confidence`（None=0.0）。
+    裁剪时选 confidence 最低的 fact 删除，同分时保留数组靠前项（确定性
+    稳定）。无 confidence 的 fact 优先被裁。
+  - **observations 新鲜度**：`observation_freshness(id)` 从 observation_id
+    派生 clock（"o{clock}" 或 "agent#o{clock}"）。裁剪时保留 failed
+    observations（诊断价值）优先，在非 failed 候选中选 clock 最低（最旧）
+    删除；全是 failed 时裁最旧 failed。
+  - 其余类别（policies / artifacts / dependencies / decisions / fields /
+    slots / blocked_reasons）保持原 LIFO 策略不变——它们无 confidence /
+    clock 字段可量化。
+  - stateHash 零影响：trim 是 context 渲染层派生（只读），不改归约态——
+    K6 golden 回归 PASS。
+  - 测试：新增 6 用例（高 confidence 保留、无 confidence 优先删、failed
+    obs 保留、全 failed 裁最旧、stateHash 不变、预算充足不裁）；内核
+    544/544 全绿；K6 golden 回归 PASS。
 - **行动/计划增强（I5 · 轨道 I 语义扩展）**：在既有 `add_action` / `plan`
   （优先级、依赖、人工确认、超时重试、计划树）之上补三项可观测维度——
   子任务完成度、里程碑、截止时间。三者均走 `SecuritySet` 旁路（与 I2

@@ -1196,6 +1196,35 @@ fn ContextPack::item_count(self : ContextPack) -> Int32 {
 ///|
 /// 删除最低优先级的一项，返回其渲染字符数（含换行）；0 表示已无可删项。
 /// 与 render 共用行渲染函数，trim 可据此增量维护总字符数，避免每轮全量渲染。
+///|
+/// I6：fact 重要性评分——confidence（None=0.0）。裁剪时选最低分删除。
+fn fact_importance(fact : FactView) -> Double {
+  match fact.confidence {
+    Some(value) => value
+    None => 0.0
+  }
+}
+
+///|
+/// I6：observation 新鲜度评分——从 observation_id 派生 clock。
+/// id 格式："o{clock}"（逻辑编号）或 "agent#o{clock}"（fallback_key）。
+/// 解析失败返回 0（最旧，优先被裁）。
+fn observation_freshness(id : String) -> Int32 {
+  // 去掉可能的 "agent#" 前缀
+  let parts = Array::from_iter(id.split("#"))
+  let suffix = parts[parts.length() - 1].to_string()
+  // 去掉 "o" 前缀：用 split_at(1) 取后半
+  if suffix.length() > 0 && suffix[0] == 'o' {
+    let (_, rest) = suffix.split_at(1)
+    match parse_int(rest.to_string()) {
+      Some(value) => return value
+      None => ()
+    }
+  }
+  0
+}
+
+///|
 fn ContextPack::drop_lowest_priority(self : ContextPack) -> Int32 {
   if !self.policies.is_empty() {
     let last = self.policies.length() - 1
@@ -1242,25 +1271,55 @@ fn ContextPack::drop_lowest_priority(self : ContextPack) -> Int32 {
     }
   }
   if !self.facts.is_empty() {
-    let last = self.facts.length() - 1
-    let removed = self.facts[last]
-    let _ = self.facts.pop()
+    // I6：按重要性裁剪——选 confidence 最低的 fact 删除（None=0.0），
+    // 而非原 LIFO pop。同分时保留数组靠前项（确定性稳定）。
+    let mut lowest_idx = 0
+    let mut lowest_score = fact_importance(self.facts[0])
+    for i in 1..<self.facts.length() {
+      let score = fact_importance(self.facts[i])
+      if score < lowest_score {
+        lowest_score = score
+        lowest_idx = i
+      }
+    }
+    let removed = self.facts[lowest_idx]
+    let _ = self.facts.remove(lowest_idx)
     return render_fact_line(removed).length()
   }
   if !self.observations.is_empty() {
-    let mut index = self.observations.length() - 1
+    // I6：保留 failed observations（诊断价值）优先，在非 failed 候选中
+    // 按新鲜度裁剪——选 clock 最低（最旧）的删除。clock 从 observation_id
+    // 派生（复用 event_clock_of，格式 agent#clock 或 tool:clock）。
     let mut target = -1
-    while index >= 0 {
-      if !failed_status(self.observations[index].status) {
-        target = index
-        index = -1
-      } else {
-        index = index - 1
+    let mut lowest_clock = 0
+    for i in 0..<self.observations.length() {
+      if failed_status(self.observations[i].status) {
+        continue
+      }
+      let clock = observation_freshness(self.observations[i].id)
+      if target < 0 || clock < lowest_clock {
+        lowest_clock = clock
+        target = i
       }
     }
     if target >= 0 {
       let removed = self.observations[target]
       let _ = self.observations.remove(target)
+      return render_observation_line(removed).length()
+    }
+    // 全是 failed observations：保留诊断价值，但若必须裁剪则 pop 最旧 failed。
+    let mut ftarget = -1
+    let mut flowest = 0
+    for i in 0..<self.observations.length() {
+      let clock = observation_freshness(self.observations[i].id)
+      if ftarget < 0 || clock < flowest {
+        flowest = clock
+        ftarget = i
+      }
+    }
+    if ftarget >= 0 {
+      let removed = self.observations[ftarget]
+      let _ = self.observations.remove(ftarget)
       return render_observation_line(removed).length()
     }
     let last = self.observations.length() - 1
