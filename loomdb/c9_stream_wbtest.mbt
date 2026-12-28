@@ -81,7 +81,7 @@ test "c9: full traversal sequence identical to baseline (random box)" {
   let state : Ref[UInt64] = Ref(424242UL)
   let b = expect_box(create_box("c9-random", agent_id="agent:c9"))
   for i in 0..<120 {
-    let contains = (state.val >> 41).to_int64() % 3L == 0L // 1/3 命中率
+    let contains = (state.val >> 41).reinterpret_as_int64() % 3L == 0L // 1/3 命中率
     let summary = match contains {
       true => "report zqx finding \{i}"
       false => "routine check \{i} ok"

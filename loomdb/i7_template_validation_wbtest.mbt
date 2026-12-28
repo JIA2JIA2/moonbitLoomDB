@@ -14,8 +14,6 @@ test "i7: 未声明 field 被拒 + 枚举值校验 + agent 值校验" {
     Ok(b) => b
     Err(err) => abort("\{err.code()}")
   }
-  let hash_before = box.state_hash()
-
   // ① 合法枚举值通过
   let _ = match box.set_task("i7-t1", "status", "blocked") {
     Ok(event) => event

@@ -1,12 +1,18 @@
 // Generated file, DON'T EDIT IT
 package "JIA2JIA2/loomdb/loomdb"
 
+import {
+  "moonbitlang/core/debug",
+}
+
 // Values
 pub fn adler32(Array[UInt32]) -> UInt32
 
 pub fn aead_decrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]?
 
 pub fn aead_encrypt(Array[UInt32], Array[UInt32], Array[UInt32], Array[UInt32]) -> Array[UInt32]
+
+pub fn all_kdf_methods() -> Array[KdfMethod]
 
 pub fn base64_decode(String) -> Array[UInt32]?
 
@@ -660,7 +666,7 @@ pub(all) struct IvfIndex {
   members : Array[Array[String]]
 }
 
-#derive(Eq, Show)
+#derive(Eq, @debug.Debug)
 pub enum KdfMethod {
   Pbkdf2Sha256
   Argon2id

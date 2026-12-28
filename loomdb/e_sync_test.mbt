@@ -228,7 +228,7 @@ test "sync message bidirectional convergence with idempotent replay" {
   let report = expect(peer.sync_apply(full_msg))
   assert_true(report.added >= 1)
   let delta_msg = peer.sync_respond(src.version_vector())
-  let report_back = expect(src.sync_apply(delta_msg))
+  let _ = expect(src.sync_apply(delta_msg))
   // delta 特性：只含 src 缺失的事件（peer 独有的 s5）
   assert_eq(delta_msg.events.length(), 1)
   assert_eq(delta_msg.events[0].id, peer_own_id)

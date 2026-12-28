@@ -1222,11 +1222,11 @@ fn fact_importance(fact : FactView) -> Double {
 fn observation_freshness(id : String) -> Int32 {
   // 去掉可能的 "agent#" 前缀
   let parts = Array::from_iter(id.split("#"))
-  let suffix = parts[parts.length() - 1].to_string()
+  let suffix = parts[parts.length() - 1].to_owned()
   // 去掉 "o" 前缀：用 split_at(1) 取后半
   if suffix.length() > 0 && suffix[0] == 'o' {
     let (_, rest) = suffix.split_at(1)
-    match parse_int(rest.to_string()) {
+    match parse_int(rest.to_owned()) {
       Some(value) => return value
       None => ()
     }

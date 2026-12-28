@@ -9,7 +9,7 @@
 test "I2 tag_ref creates resolvable named pointer" {
   let box = expect(@loomdb.create_box("i2-tag", agent_id="agent:writer"))
   let e1 = expect(box.put_fact("s", "p", "v1"))
-  let e2 = expect(box.put_fact("s", "p", "v2"))
+  let _ = expect(box.put_fact("s", "p", "v2"))
   let hash_after_e2 = box.state_hash()
 
   // 打标签到 e1 的位置。

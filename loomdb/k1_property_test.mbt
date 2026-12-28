@@ -23,7 +23,11 @@ fn k1_lcg(seed : Int64) -> (Int64, Int32) {
 ///|
 /// 向盒写入一轮随机事实（subject 取自有限池制造重叠/更新，object 取随机值）。
 /// 返回推进后的种子，便于逐轮延续随机流。
-fn k1_write_random_facts(box : Box, seed : Int64, rounds : Int32) -> Int64 {
+fn k1_write_random_facts(
+  box : @loomdb.Box,
+  seed : Int64,
+  rounds : Int32,
+) -> Int64 {
   let mut s = seed
   let subjects = ["alpha", "beta", "gamma", "delta"]
   for _ in 0..<rounds {
@@ -42,7 +46,7 @@ fn k1_write_random_facts(box : Box, seed : Int64, rounds : Int32) -> Int64 {
 /// 语义事实集指纹：从 context 抽取 (subject, predicate, object) 三元组，
 /// 排序后拼接——用于比较两个盒「归约后事实集是否一致」（与事件顺序无关）。
 /// context 的 task_id 用盒自身的 task_id（merge_three_way 结果继承 a 的 task_id）。
-fn k1_fact_fingerprint(box : Box) -> String {
+fn k1_fact_fingerprint(box : @loomdb.Box) -> String {
   let ctx = expect(box.context("agent:observer", box.task_id()))
   let triples : Array[String] = []
   for fact in ctx.facts {

@@ -31,8 +31,8 @@ test "G8 verify_base detects base tampering" {
   let after = b.verify_base(anchor)
   assert_false(after.ok)
   // 期望/实际哈希都应返回（便于定位）。
-  assert_true(after.expected_hash.is_some())
-  assert_true(after.actual_hash.is_some())
+  assert_true(after.expected_hash is Some(_))
+  assert_true(after.actual_hash is Some(_))
 }
 
 ///|

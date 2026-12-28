@@ -510,7 +510,7 @@ fn version_entry_clock(item : @json.Json) -> Int32 {
   match item {
     Object(kv) =>
       match kv.get("clock") {
-        Some(@json.Json::Number(n)) => n.to_int()
+        Some(@json.Json::Number(n, ..)) => n.to_int()
         _ => 0
       }
     _ => 0

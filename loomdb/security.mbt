@@ -7,8 +7,8 @@ pub fn Box::permission(self : Box, agent_id : String) -> String {
   }
   // G5：组继承——agent 所属组里最高权限的组权限（write > read > none）。
   let group_access = self.group_access_for(agent_id)
-  if group_access.is_some() {
-    return group_access.unwrap()
+  if group_access is Some(access) {
+    return access
   }
   // G5：角色默认——admin=write，其余角色默认 read。
   match self.agent_roles.get(agent_id) {
@@ -27,8 +27,8 @@ fn Box::group_access_for(self : Box, agent_id : String) -> String? {
   for key in self.group_members.keys() {
     // key = group + "\u{1f}" + agent
     let parts = key.split("\u{1f}").to_array()
-    if parts.length() == 2 && parts[1].to_string() == agent_id {
-      let group = parts[0].to_string()
+    if parts.length() == 2 && parts[1].to_owned() == agent_id {
+      let group = parts[0].to_owned()
       match self.group_perms.get(group) {
         Some(access) => best = higher_access(best, access)
         None => ()

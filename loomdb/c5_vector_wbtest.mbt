@@ -57,7 +57,7 @@ fn assert_hits_eq(a : Array[VectorHit], b : Array[VectorHit]) -> Unit raise {
 /// 确定性 LCG 伪随机 [0,1)（固定种子——wbtest 可复现）
 fn lcg_next(state : Ref[UInt64]) -> Double {
   state.val = state.val * 6364136223846793005UL + 1442695040888963407UL
-  let fraction = (state.val >> 40).to_int64().to_double()
+  let fraction = (state.val >> 40).reinterpret_as_int64().to_double()
   fraction / 16777216.0
 }
 
@@ -197,10 +197,9 @@ test "c5: ivf deterministic same data same result" {
 test "c5: ivf recall vs brute force on clustered data" {
   let state : Ref[UInt64] = Ref(987654UL)
   let b = clustered_vector_box("c5-recall", 32, 60, 16, state) // 1920 向量
-  let total = 1920
   let mut matched = 0
   let mut probed = 0
-  for q in 0..<10 {
+  for _ in 0..<10 {
     let query = lcg_vector(state, 16)
     let exact = expect_hits(b.search_vectors(query, limit=10))
     let approx = expect_hits(b.search_vectors(query, limit=10, nprobe=8))

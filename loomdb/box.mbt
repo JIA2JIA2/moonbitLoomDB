@@ -2739,7 +2739,7 @@ pub fn Box::set_task(
         Some(slot) =>
           match slot.value_type {
             Some(vt) =>
-              if !self.value_matches_type(value, vt) {
+              if !value_matches_type(value, vt) {
                 return Err(SlotViolation)
               }
             None => ()
@@ -2766,12 +2766,8 @@ fn Box::find_field_slot(self : Box, field : String) -> BoxSlot? {
 /// I7：值类型匹配判定。当前支持：
 ///   "enum:a,b,c" → value ∈ 逗号分隔枚举集
 ///   "agent" → value 符合 agent_id 语法
-fn Box::value_matches_type(
-  self : Box,
-  value : String,
-  value_type : String,
-) -> Bool {
-  if value_type.starts_with("enum:") {
+fn value_matches_type(value : String, value_type : String) -> Bool {
+  if value_type.has_prefix("enum:") {
     let allowed = value_type[5:]
     for item in allowed.split(",") {
       if item == value {
@@ -3957,10 +3953,6 @@ pub fn Box::apply_retention(self : Box) -> Result[CompactReport?, LoomError] {
     return Ok(None)
   }
   let (ordered, _, _) = self.build_event_index()
-  let dropped = match self.base {
-    Some(base) => base.events_dropped
-    None => 0
-  }
   // 保留最近 ttl 个事件 → 需归档 ordered.length - ttl 个前缀。
   if ttl >= ordered.length() {
     return Ok(None)

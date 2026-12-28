@@ -7,7 +7,9 @@
 // ──────────────────────────────────────────────────────────────
 
 ///|
-fn expect_box_i5(result : Result[Box, LoomError]) -> Box {
+fn expect_box_i5(
+  result : Result[@loomdb.Box, @loomdb.LoomError],
+) -> @loomdb.Box {
   match result {
     Ok(box) => box
     Err(err) => abort("box op failed: \{err.code()}")
@@ -15,7 +17,9 @@ fn expect_box_i5(result : Result[Box, LoomError]) -> Box {
 }
 
 ///|
-fn expect_event_i5(result : Result[Event, LoomError]) -> Event {
+fn expect_event_i5(
+  result : Result[@loomdb.Event, @loomdb.LoomError],
+) -> @loomdb.Event {
   match result {
     Ok(event) => event
     Err(err) => abort("event op failed: \{err.code()}")
@@ -23,7 +27,7 @@ fn expect_event_i5(result : Result[Event, LoomError]) -> Event {
 }
 
 ///|
-fn action_id_of(event : Event) -> String {
+fn action_id_of(event : @loomdb.Event) -> String {
   match event.kind {
     ActionStateSet(id, _, _, _, _, _, _, _, _, _, _, _) => id
     _ => abort("expected action event")
@@ -33,7 +37,9 @@ fn action_id_of(event : Event) -> String {
 ///|
 // I5：set_action_completion 设置完成度 → action_views 读出 completion。
 test "i5: set_action_completion stores ratio and reads back" {
-  let box = expect_box_i5(create_box("i5-completion", agent_id="agent:i5"))
+  let box = expect_box_i5(
+    @loomdb.create_box("i5-completion", agent_id="agent:i5"),
+  )
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -49,7 +55,7 @@ test "i5: set_action_completion stores ratio and reads back" {
 ///|
 // I5：完成度边界拒绝——<0 或 >1 报错。
 test "i5: completion out of range rejected" {
-  let box = expect_box_i5(create_box("i5-range", agent_id="agent:i5"))
+  let box = expect_box_i5(@loomdb.create_box("i5-range", agent_id="agent:i5"))
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -71,7 +77,9 @@ test "i5: completion out of range rejected" {
 ///|
 // I5：set_action_milestone 设置里程碑名 → action_views 读出 milestone。
 test "i5: set_action_milestone stores name and reads back" {
-  let box = expect_box_i5(create_box("i5-milestone", agent_id="agent:i5"))
+  let box = expect_box_i5(
+    @loomdb.create_box("i5-milestone", agent_id="agent:i5"),
+  )
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -89,7 +97,9 @@ test "i5: set_action_milestone stores name and reads back" {
 ///|
 // I5：空里程碑名被拒绝。
 test "i5: blank milestone rejected" {
-  let box = expect_box_i5(create_box("i5-milestone-blank", agent_id="agent:i5"))
+  let box = expect_box_i5(
+    @loomdb.create_box("i5-milestone-blank", agent_id="agent:i5"),
+  )
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -103,7 +113,7 @@ test "i5: blank milestone rejected" {
 ///|
 // I5：set_action_due 设置截止时间 → action_views 读出 due_at。
 test "i5: set_action_due stores ISO date and reads back" {
-  let box = expect_box_i5(create_box("i5-due", agent_id="agent:i5"))
+  let box = expect_box_i5(@loomdb.create_box("i5-due", agent_id="agent:i5"))
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -119,7 +129,9 @@ test "i5: set_action_due stores ISO date and reads back" {
 ///|
 // I5：空截止时间被拒绝。
 test "i5: blank due date rejected" {
-  let box = expect_box_i5(create_box("i5-due-blank", agent_id="agent:i5"))
+  let box = expect_box_i5(
+    @loomdb.create_box("i5-due-blank", agent_id="agent:i5"),
+  )
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -133,7 +145,7 @@ test "i5: blank due date rejected" {
 ///|
 // I5：plan_completion = 该 plan 下所有行动完成度均值（done=1.0，未设=0.0）。
 test "i5: plan_completion averages across plan actions" {
-  let box = expect_box_i5(create_box("i5-plan", agent_id="agent:i5"))
+  let box = expect_box_i5(@loomdb.create_box("i5-plan", agent_id="agent:i5"))
   // 用 box.plan(goal) 生成 3 个串联行动（plan_id = plan:p1）
   let plan = expect(box.plan("finish feature"))
   let plan_id = plan.id
@@ -157,7 +169,9 @@ test "i5: plan_completion averages across plan actions" {
 // I5：stateHash 契约——set_action_* 写旁路事件但不改 stateHash。
 // 锁死：先 snapshot state_hash，set 后再取，必须一致。
 test "i5: state_hash unchanged by bypass attributes" {
-  let box = expect_box_i5(create_box("i5-statehash", agent_id="agent:i5"))
+  let box = expect_box_i5(
+    @loomdb.create_box("i5-statehash", agent_id="agent:i5"),
+  )
   let event = expect_event_i5(box.add_action("k1", "write test", "P1"))
   let action_id = action_id_of(event)
 
@@ -172,7 +186,7 @@ test "i5: state_hash unchanged by bypass attributes" {
 ///|
 // I5：对不存在的 action_id 设旁路属性 → ActionNotFound。
 test "i5: bypass attribute on unknown action rejected" {
-  let box = expect_box_i5(create_box("i5-unknown", agent_id="agent:i5"))
+  let box = expect_box_i5(@loomdb.create_box("i5-unknown", agent_id="agent:i5"))
   let r1 = box.set_action_completion("a999", 0.5)
   match r1 {
     Err(ActionNotFound) => ()

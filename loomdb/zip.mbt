@@ -83,7 +83,7 @@ priv struct BitWriter {
 
 ///|
 fn BitWriter::new() -> BitWriter {
-  { out: Array::new(), acc: 0, nbits: 0, }
+  { out: Array(capacity=0), acc: 0, nbits: 0, }
 }
 
 ///|
@@ -140,8 +140,8 @@ priv struct ZipToken {
 /// LZ77 贪心匹配：3 字节哈希链（head/prev 表），窗口 32KB，链深 64。
 /// 匹配覆盖区间的每个位置都登记进链（保证后续位置可回引全部前文）。
 fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
-  let tokens : Array[ZipToken] = Array::new()
   let total = data.length()
+  let tokens : Array[ZipToken] = Array(capacity=0)
   if total == 0 {
     return tokens
   }
@@ -152,9 +152,9 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
     let mut best_len = 0
     let mut best_dist = 0
     if pos + 3 <= total {
-      let b0 = data[pos].to_int()
-      let b1 = data[pos + 1].to_int()
-      let b2 = data[pos + 2].to_int()
+      let b0 = data[pos].reinterpret_as_int()
+      let b1 = data[pos + 1].reinterpret_as_int()
+      let b2 = data[pos + 2].reinterpret_as_int()
       let h = (b0 * 65536 + b1 * 256 + b2) & 32767
       let mut candidate = head[h]
       let mut chain = 0
@@ -185,9 +185,9 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
       while covered < best_len {
         let p = pos + covered
         if p + 3 <= total {
-          let b0 = data[p].to_int()
-          let b1 = data[p + 1].to_int()
-          let b2 = data[p + 2].to_int()
+          let b0 = data[p].reinterpret_as_int()
+          let b1 = data[p + 1].reinterpret_as_int()
+          let b2 = data[p + 2].reinterpret_as_int()
           let h = (b0 * 65536 + b1 * 256 + b2) & 32767
           prev[p & 32767] = head[h]
           head[h] = p
@@ -197,16 +197,16 @@ fn lz77_tokens(data : Array[UInt32]) -> Array[ZipToken] {
       pos = pos + best_len
     } else {
       if pos + 3 <= total {
-        let b0 = data[pos].to_int()
-        let b1 = data[pos + 1].to_int()
-        let b2 = data[pos + 2].to_int()
+        let b0 = data[pos].reinterpret_as_int()
+        let b1 = data[pos + 1].reinterpret_as_int()
+        let b2 = data[pos + 2].reinterpret_as_int()
         let h = (b0 * 65536 + b1 * 256 + b2) & 32767
         prev[pos & 32767] = head[h]
         head[h] = pos
       }
       tokens.push({
         is_match: false,
-        lit: data[pos].to_int(),
+        lit: data[pos].reinterpret_as_int(),
         length: 0,
         dist: 0,
       })

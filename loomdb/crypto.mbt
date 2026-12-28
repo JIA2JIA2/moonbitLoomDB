@@ -690,12 +690,18 @@ pub fn max_kdf_iterations() -> Int32 {
 
 ///|
 /// G4：KDF 方法枚举。
-#derive(Show, Eq)
+#derive(Debug, Eq)
 pub enum KdfMethod {
   /// PBKDF2-HMAC-SHA256（当前实现）
   Pbkdf2Sha256
   /// Argon2id（占位，未实现）
   Argon2id
+}
+
+///|
+/// G4：列出全部已声明的 KDF 方法（供宿主枚举与兼容检查）。
+pub fn all_kdf_methods() -> Array[KdfMethod] {
+  [Pbkdf2Sha256, Argon2id]
 }
 
 ///|
@@ -705,9 +711,9 @@ pub fn derive_key_with_method(
   passphrase : String,
   salt_hex : String,
   iterations : Int32,
-  method : KdfMethod,
+  kdf_method : KdfMethod,
 ) -> Result[String, LoomError] {
-  match method {
+  match kdf_method {
     Pbkdf2Sha256 => derive_key_hex(passphrase, salt_hex, iterations)
     Argon2id => Err(CryptoFailed) // 占位：未来实现 Argon2id
   }
