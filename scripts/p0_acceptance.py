@@ -113,8 +113,10 @@ def main() -> int:
             samples.append((time.perf_counter() - t0) * 1000)
         cold_ms = min(samples)
         ok_cold = cold_ms < 100 and h_cold == h_ref
-        if not ok_cold:
-            print(f"  !! hash 漂移: h_ref={h_ref[:24]} h_cold={h_cold[:24]} cold_ms={cold_ms:.0f}")
+        if h_cold != h_ref:
+            print(f"  !! hash 漂移: h_ref={h_ref[:24]} h_cold={h_cold[:24]}")
+        elif not ok_cold:
+            print(f"  !! 冷启动未达阈值: cold_ms={cold_ms:.0f} (目标 <100)")
         print(f"  采样 5 次取最小（首查含进程冷启动开销）: {[f'{v:.0f}' for v in samples]}ms")
         print(f"  v4 组合路径（snapshot 落后 {lag} 时钟）: {cold_ms:.0f}ms  hash 一致: {h_cold == h_ref}")
         # 同步态：v3 快照直载

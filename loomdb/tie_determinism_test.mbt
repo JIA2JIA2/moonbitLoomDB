@@ -14,12 +14,11 @@ test "same-lamport tie is deterministic across merge directions" {
   let _ = expect(planner.set_task("issue-plan", "status", "done"))
   // 正向：executor 目标
   let forward = expect(@loomdb.merge_to_box(executor, planner))
-  let _ = expect(forward.context("agent:observer", "issue-exec"))
+  let fctx = expect(forward.context("agent:observer", "issue-exec"))
   // 反向：planner 目标
   let backward = expect(@loomdb.merge_to_box(planner, executor))
-  let _ = expect(backward.context("agent:observer", "issue-plan"))
-  let s1 = "agent:planner"
-  let s2 = "agent:executor"
-  println("compare(planner,executor)=\{s1.compare(s2)}")
-  assert_true(true)
+  let bctx = expect(backward.context("agent:observer", "issue-plan"))
+  // 同 Lamport tie：两方向终态裁决一致，且由 author 字典序大者后 apply 胜
+  assert_eq(fctx.status, bctx.status)
+  assert_eq(fctx.status, "blocked")
 }

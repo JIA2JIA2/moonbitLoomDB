@@ -153,3 +153,25 @@ test "deep-copy derived state completeness merges equivalently" {
   assert_eq(merged.state_hash(), full.state_hash())
   profile_reset()
 }
+
+///|
+/// 回归锁（timeline 失序缺陷）：原地 merge_into_box（bridge merge op 路径）
+/// 曾因后缀资格判定在 push 后求值而恒真，clock 重叠的 fork 合并误走增量
+/// 路径、向 event_index_cache 有序数组尾部乱序 push → timeline 非 Lamport 序。
+test "in-place fork merge keeps timeline clock-sorted" {
+  let a = unwrap_box(create_box("b2-tl", agent_id="agent:planner"))
+  for i in 1..<=3 {
+    unwrap_event(a.put_fact("s\{i}", "p\{i}", "v\{i}"))
+  }
+  let b = unwrap_box(create_box("b2-tl", agent_id="agent:executor"))
+  for i in 1..<=3 {
+    unwrap_event(b.put_fact("o\{i}", "po\{i}", "vo\{i}"))
+  }
+  match merge_into_box(a, b) {
+    Ok(_) => ()
+    Err(err) => abort("merge_into_box failed: \{err.code()}")
+  }
+  let clocks = a.timeline().map(fn(e) { e.clock })
+  // planner < executor 字典序：同 clock 段内 planner 先 apply
+  assert_eq(clocks, [1, 1, 2, 2, 3, 3])
+}

@@ -640,6 +640,31 @@
 
 ### Fixed
 
+- **merge 增量路径资格判定错位（timeline 失序根因）**：`Box::merge_events` 的
+  B2 后缀资格判定 `merge_suffix_eligible(self.events, incoming)` 在 push
+  之后才求值——新事件 id 已并入 `self.events`，去重跳过把全部 incoming 判为
+  重复 → `mn=None` → 恒真，重叠时钟合并（fork 后双方各自写同号事件）经
+  bridge `merge` op（`merge_into_box` 原地路径）误走增量路径，向
+  `event_index_cache` 有序数组尾部乱序 push，merge 后 timeline 按作者分块
+  而非 Lamport 序（copy 路径因 `deep` 标志幸免）。资格判定提到 push 前求值，
+  fork 交错形态回退全量 rebuild（与 b2 wbtest 既定语义一致，幂等/delta 常态
+  性能不变）。验证：fork 合并后 clocks `[1..8,6,7,8]`→`[1,2,3,4,5,6,6,7,7,8,8]`。
+- **Python SDK/CLI create 不校验 agentId**：`FileStore.create` 直写 box.json
+  绕过内核 `valid_agent_id`，`loombox create --agent "bad agent!"` 可建出事件
+  写入全被拒（E_INVALID_AGENT_ID）的不可用垃圾盒。SDK 补同规则校验
+  （非空白、无 <=0x20/0x7F/#、与 box.mbt 对齐），CLI/fork/batch 入口统一生效。
+- **multi_agent_demo.py 假绿**：`ok()` 只打印不计数，`main()` 无条件输出
+  「全部通过」并 return 0——聚合链 PASS 掩盖了 timeline 失序缺陷。补失败
+  计数，任一断言失败即 exit 1。
+- **tie_determinism_test 调试 println 残留**：`println("compare(...)")` 污染
+  测试输出——清除并把占位 `assert_true(true)` 替换为实质断言（两 merge 方向
+  终态 status 一致且为 blocked）。
+- **p0_acceptance 误导标签**：冷启动仅耗时未达（如 102ms<100ms 阈值）时误报
+  「hash 漂移」——拆分条件，hash 真漂移与耗时未达分别提示。
+- **CLI 缺 sensitive 命令**：脱敏标记仅 SDK `sensitive()` 可达，CLI 无入口。
+  新增 `loombox sensitive <task> <field> [--off]`（context/timeline 即时
+  `***`，batch 复用主 parser 自动支持）。
+
 - **restore 回归根因**（P2 收尾）：`Box::apply_delta_events` 只 push 不推进分配
   时钟——组合 data reload 后 bridge 端 box.clock 停在快照头，后续写入与已有
   事件撞 clock 撞 id（SDK 忠实追加 → 盘面/快照毒化 → 同步态直载

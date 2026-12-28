@@ -31,9 +31,14 @@ def sep(title: str) -> None:
     print("=" * 64)
 
 
+FAILURES: list[str] = []
+
+
 def ok(label: str, cond: bool, detail: str = "") -> None:
     mark = "✅" if cond else "❌"
     print(f"  {mark} {label}" + (f"  —  {detail}" if detail else ""))
+    if not cond:
+        FAILURES.append(label)
 
 
 def hash_eq(a: LoomBox, b: LoomBox) -> bool:
@@ -264,6 +269,10 @@ def main() -> int:
         shutil.rmtree(ROOT, ignore_errors=True)
 
     print(f"\n{'=' * 64}")
+    if FAILURES:
+        print(f"  ❌ {len(FAILURES)} 个断言失败: {'; '.join(FAILURES)}")
+        print(f"{'=' * 64}")
+        return 1
     print("  全部通过 ✅")
     print(f"{'=' * 64}")
     return 0

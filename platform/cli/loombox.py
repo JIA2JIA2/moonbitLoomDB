@@ -132,6 +132,8 @@ def command_write(args: argparse.Namespace) -> int:
         result = box.policy(args.key, args.value, enabled=not args.disabled, scope=args.scope)
     elif args.command == "permission":
         result = box.permission(args.agent_id, args.access)
+    elif args.command == "sensitive":
+        result = box.sensitive(args.field, sensitive=not args.off)
     elif args.command == "retract-fact":
         result = box.retract_fact(args.subject, args.predicate)
     elif args.command == "retract-observation":
@@ -691,7 +693,7 @@ def build_parser() -> argparse.ArgumentParser:
     list_cmd = sub.add_parser("list")
     list_cmd.set_defaults(func=command_list)
 
-    for name in ("set", "fact", "observe", "decide", "artifact", "policy", "permission"):
+    for name in ("set", "fact", "observe", "decide", "artifact", "policy", "permission", "sensitive"):
         command = sub.add_parser(name)
         command.add_argument("task")
         command.add_argument("--agent", default=None)
@@ -726,6 +728,11 @@ def build_parser() -> argparse.ArgumentParser:
         elif name == "permission":
             command.add_argument("agent_id")
             command.add_argument("access", choices=["read", "write", "none"])
+        elif name == "sensitive":
+            command.add_argument("field")
+            command.add_argument(
+                "--off", action="store_true", help="取消敏感标记（默认标记）"
+            )
         command.set_defaults(func=command_write)
 
     for name in (

@@ -44,6 +44,18 @@ class LoomError(RuntimeError):
         super().__init__(f"{code}: {message}" if message else code)
 
 
+def valid_agent_id(agent: str) -> bool:
+    """与内核 box.mbt valid_agent_id 同规则：非空白、无空白/控制字符
+    (<=0x20)、无 DEL(0x7F)、无事件 id 分隔符 '#'(0x23)。"""
+    if not agent or not agent.strip():
+        return False
+    for ch in agent:
+        code = ord(ch)
+        if code <= 0x20 or code == 0x7F or code == 0x23:
+            return False
+    return True
+
+
 def default_root() -> Path:
     return Path(os.environ.get("LOOMBOX_ROOT", str(DEFAULT_ROOT)))
 
@@ -679,6 +691,8 @@ class FileStore:
         return self.task_dir(task) / "box.ivf"
 
     def create(self, task: str, agent: str, encrypt: bool = False) -> None:
+        if not valid_agent_id(agent):
+            raise LoomError("E_INVALID_AGENT_ID", repr(agent))
         directory = self.task_dir(task)
         if (directory / "box.json").exists():
             raise LoomError("E_BOX_EXISTS", task)

@@ -232,8 +232,8 @@ fn template_slots(name : String) -> Array[BoxSlot]? {
         // I7：owner 须为合法 agent_id
         value_type: Some("agent"),
       },
-      { kind: "decision", name: "current", value_type: None },
-      { kind: "observation", name: "tool-result", value_type: None },
+      { kind: "decision", name: "current", value_type: None, },
+      { kind: "observation", name: "tool-result", value_type: None, },
     ])
   } else {
     None
@@ -2766,7 +2766,11 @@ fn Box::find_field_slot(self : Box, field : String) -> BoxSlot? {
 /// I7：值类型匹配判定。当前支持：
 ///   "enum:a,b,c" → value ∈ 逗号分隔枚举集
 ///   "agent" → value 符合 agent_id 语法
-fn Box::value_matches_type(self : Box, value : String, value_type : String) -> Bool {
+fn Box::value_matches_type(
+  self : Box,
+  value : String,
+  value_type : String,
+) -> Bool {
   if value_type.starts_with("enum:") {
     let allowed = value_type[5:]
     for item in allowed.split(",") {
@@ -4129,6 +4133,11 @@ fn Box::merge_events(
   let mut added = 0
   let mut duplicates = 0
   let new_events : Array[Event] = []
+  // B2 后缀资格判定必须在 push 之前对既有事件序求值：push 之后新事件 id
+  // 已并入 self.events，merge_suffix_eligible 的去重跳过会把全部 incoming
+  // 判为重复 → mn=None → 恒真，重叠时钟合并（fork 后双方各自写同号事件）
+  // 误走增量路径，向有序缓存尾部乱序 push（timeline 失序根因）。
+  let suffix_pre = merge_suffix_eligible(self.events, incoming)
   for event in incoming {
     match known.get(event.id) {
       Some(existing) =>
@@ -4153,12 +4162,11 @@ fn Box::merge_events(
   let events_len = self.events.length()
   // B2：新增事件整体位于既有事件之后（后缀形态，delta 同步 merge 的常态）
   // ⇒ 既有序 ++ sorted(新增) 即全量 replay 序，逐个增量 apply 与 rebuild
-  // 全量重放逐字节等价 ⇒ 免全量 rebuild。判定在 push 前以同一口径执行
-  // （self.events 未变）。派生状态就绪防御（deep 拷贝产物 replayed_count
+  // 全量重放逐字节等价 ⇒ 免全量 rebuild。资格判定 suffix_pre 在 push 前
+  // 求值（见上）。派生状态就绪防御（deep 拷贝产物 replayed_count
   // == push 前事件数）：调用方漏传 deep 时性能回退而非正确性问题——回退
   // 现状全量路径。
-  let suffix_ok = merge_suffix_eligible(self.events, incoming) &&
-    self.replayed_count == events_len - added
+  let suffix_ok = suffix_pre && self.replayed_count == events_len - added
   if suffix_ok {
     // ═══ B2 增量路径 ═══ 派生状态已就绪（= replay(既有事件)），新事件
     // 按 compare_event 序逐个增量 apply——顺序与全量 replay 一致；尾段
