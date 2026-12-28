@@ -169,7 +169,7 @@ box.merge(other)              # 自动传 otherTaskId，跨 taskId 时 rewrite t
 | `observe <task> <tool> <status> <summary>` | 记观测 |
 | `decide <task> <q> <choice> <rationale>` | 记决策 |
 | `artifact <task> <name> <uri> <hash>` | 记产物 |
-| `set/policy/permission` | 任务字段 / 策略 / 权限 |
+| `set/policy/permission/sensitive` | 任务字段 / 策略 / 权限 / 敏感字段标记（`--off` 取消） |
 | `retract-fact/-observation/-artifact/-decision <task>` | 撤回对应记忆 |
 | `clear-field <task> <field>` | 清空任务字段 |
 | `events <task>` | 原始事件 JSONL |
@@ -511,6 +511,47 @@ EOF polling loop 已经处理了 /dev/null，所以 loombridge.sh 不需要 `exe
 Python Bridge 类默认 `LOOMBOX_BRIDGE_PERSISTENT=1`，直接 `subprocess.Popen` 常驻 bridge 进程。如果环境里已经有一个外部 daemon（systemd / loombridge.sh），Python SDK 不直接连它——两种方式独立：
 - **外部 daemon**：给多进程共享 / MCP Server 用，通过 argv one-shot JSON RPC 调用（每次 spawn 新进程，但 box_cache 进程内缓存 + state_hash_cache 仍然生效——只是每 op 一次 spawn）
 - **Python 内置 persistent**：单 Python 进程内最高性能（12-57× 提升），因为 bridge 进程存活期间 BoxCache 一直热着
+
+---
+
+## 验收缺陷修复 · 2026-12-28
+
+按 check.md 第 5 节五组标准严格验收（每项 CLI/SDK 独立实测取证），发现 4 个缺陷并全部修复，提交 `f3380f0`。
+
+### 问题清单
+
+| # | 问题 | 影响 | 根因 |
+|---|---|---|---|
+| 1 | **merge 后 timeline 未按 Lamport 排序** | fork 后双方各自演化再 merge，timeline 按作者分块（clocks `[1..8,6,7,8]`），事后追问视图违背因果时序 | `Box::merge_events` 的 B2 后缀资格判定在 push **之后**才求值——新事件 id 已并入 `self.events`，去重跳过把全部 incoming 判为重复 → 恒真；重叠时钟合并经 bridge `merge` op（`merge_into_box` 原地路径）误走增量路径，向 `event_index_cache` 有序数组尾部乱序 push。copy 路径因 `deep` 标志幸免，故 b2 wbtest 长期全绿、缺陷被掩盖 |
+| 2 | **Python SDK/CLI `create` 不校验 agentId** | `loombox create t --agent "bad agent!"` 建出事件写入全被拒（`E_INVALID_AGENT_ID`）的不可用垃圾盒 | `FileStore.create` 直写 box.json，绕过内核 `valid_agent_id` |
+| 3 | **multi_agent_demo.py 假绿** | `ok()` 只打印不计数、`main()` 无条件「全部通过」return 0——聚合链 PASS 掩盖缺陷 #1 | 脚本缺失败跟踪 |
+| 4 | **CLI 缺 `sensitive` 命令** | 敏感字段脱敏仅 SDK `sensitive()` 可达，CLI 无入口 | 子命令覆盖缺口 |
+
+### 修复方案
+
+**#1 资格判定前置**（`loomdb/box.mbt`）：`merge_suffix_eligible` 移到 push 循环前求值（`suffix_pre`），fork 交错形态回退全量 rebuild（与 b2 wbtest 既定语义一致）；幂等 / delta 同步常态仍走增量路径，性能无回退（`merge_10k_idem +10% PASS`）。新增回归锁 wbtest「in-place fork merge keeps timeline clock-sorted」锁死盘面行为。修复后 clocks `[1,2,3,4,5,6,6,7,7,8,8]`。
+
+**#2 SDK 同规则校验**（`platform/sdk/python/loomdb.py`）：新增 `valid_agent_id`（非空白、无 `<=0x20` / `0x7F` / `#`，与内核 `box.mbt` 逐字符对齐），接入 `FileStore.create` 入口——CLI / fork / batch 统一生效。
+
+**#3 demo 诚实退出**（`scripts/multi_agent_demo.py`）：`ok()` 记入 `FAILURES`，任一断言失败 → exit 1。修复后立即暴露缺陷 #1，修复 #1 后转为真绿。
+
+**#4 CLI sensitive + 卫生项**：
+
+```bash
+loombox sensitive <task> <field>        # 标记敏感：context 字段与 timeline 摘要即时 ***
+loombox sensitive <task> <field> --off  # 取消标记，恢复原值
+```
+
+另清理：`tie_determinism_test.mbt` 调试 println 残留（占位断言替换为「双向 merge 终态一致且 blocked」实质断言）；`p0_acceptance.py` 拆分「hash 漂移」与「冷启动未达阈值」标签（此前耗时 106ms 未达会误报 hash 漂移）。
+
+### 验证结果
+
+| 检查项 | 结果 |
+|---|---|
+| `moon test`（内核） | **575/575 ✅**（含新增 timeline 回归锁） |
+| 聚合链 `run_all_tests.sh` | 29/33，失败集与修复前基线完全一致（p0 边缘 106ms / perf gate 聚合负载 / go、rust 工具链缺失） |
+| `multi_agent_demo.py`（诚实版） | ✅ 23 断言全过，timeline 有序断言实测生效 |
+| k6 golden / two_agent / mcp / js / 崩溃恢复 / 并发压力 / 同步链 | ✅ 全绿，golden 未破 |
 
 ---
 
