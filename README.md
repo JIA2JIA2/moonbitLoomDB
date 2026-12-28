@@ -46,6 +46,54 @@ python3 platform/cli/loombox.py batch /tmp/cmds.txt
 
 ---
 
+## 5 分钟跑通 3 个预期场景
+
+check.md 第 4 节定义了三个核心使用场景，以下命令均可直接复制运行。
+
+### 场景 1：单 Agent 修一个 bug
+
+```bash
+# 建盒 → 记事实 → 记观测 → 决策 → 写字段 → 取上下文
+python3 platform/cli/loombox.py create   bugfix-101
+python3 platform/cli/loombox.py fact     bugfix-101 server symptom "NPE at line 42"
+python3 platform/cli/loombox.py observe bugfix-101 pytest failed "64/64 ok"
+python3 platform/cli/loombox.py decide  bugfix-101 "how to fix" "add null check" "stack trace shows missing guard"
+python3 platform/cli/loombox.py set     bugfix-101 status in_progress
+python3 platform/cli/loombox.py context bugfix-101          # Agent 拿到当前情况说明书
+python3 platform/cli/loombox.py next    bugfix-101         # 下一步待办
+```
+
+### 场景 2：两个 Agent 分头干活，再合并
+
+```bash
+# 一键演示（Planner + Executor 协作链，23 断言）
+python3 scripts/multi_agent_demo.py
+
+# 或手动：两个加密盒各自写入 → 合并 → 双方 stateHash 一致
+python3 scripts/two_agent_test.py
+```
+
+### 场景 3：事后追问"当时是什么状态、为什么改成这样"
+
+```bash
+# why 追溯：某个字段的源头事件链
+python3 platform/cli/loombox.py why bugfix-101 status
+
+# as-of 回放：看过去某个时点的快照（不影响当前状态）
+python3 platform/cli/loombox.py context bugfix-101 --as-of 2099-12-31
+
+# 因果依赖图：哪些观测/决策影响了当前状态（I10）
+python3 platform/cli/loombox.py causal bugfix-101
+```
+
+### 一键全场景演示
+
+```bash
+bash scripts/demo.sh    # 多 Agent 协作 + 加密协作，自动清理临时数据
+```
+
+---
+
 ## 架构
 
 ```
