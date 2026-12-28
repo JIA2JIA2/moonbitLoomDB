@@ -6,7 +6,6 @@ import atexit
 import base64
 import hashlib
 import json
-import pathlib
 import os
 import subprocess
 import threading

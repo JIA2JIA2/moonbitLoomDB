@@ -4,8 +4,6 @@
 moonrun + wasm MVP bridge 真实端到端（产物缺失时 skip）。
 """
 
-import json
-import os
 import shutil
 import stat
 import sys

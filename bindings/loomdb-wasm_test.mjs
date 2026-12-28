@@ -3,7 +3,7 @@
 // 导出探针、selftest 通过、缺导出模块的拒绝。
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import test from "node:test";
 import { loadLoomDB } from "../bindings/loomdb.mjs";
 

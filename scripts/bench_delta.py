@@ -5,10 +5,8 @@
 """
 from __future__ import annotations
 import argparse, json, subprocess, sys, time
-from pathlib import Path
 
 sys.path.insert(0, "platform/sdk/python")
-from loomdb import LoomBox  # noqa: E402
 
 EXE = "_build/native/release/build/cmd/bridge/bridge.exe"
 

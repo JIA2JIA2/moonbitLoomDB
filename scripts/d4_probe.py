@@ -12,7 +12,7 @@
 失败模式即 D4 分片的真实缺口定位。
 """
 from __future__ import annotations
-import json, sys, time
+import sys, time
 from pathlib import Path
 
 REPO = str(Path(__file__).resolve().parents[1])

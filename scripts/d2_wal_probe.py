@@ -9,13 +9,12 @@
 - 恢复窗口对照：快照恢复 vs events 直载（节流 INTERVAL 加大的代价量化）。
 """
 from __future__ import annotations
-import json, sys, time
+import sys, time
 from pathlib import Path
 
 REPO = str(Path(__file__).resolve().parents[1])
 sys.path.insert(0, REPO + "/scripts")
 sys.path.insert(0, REPO + "/platform/sdk/python")
-from bench_delta import BridgeLong  # noqa: E402  (仅 ws 清理辅助)
 from loomdb import Bridge, LoomBox  # noqa: E402
 
 BASE = 10000

@@ -12,8 +12,6 @@
 
 import json
 import sys
-import os
-import glob
 from pathlib import Path
 
 

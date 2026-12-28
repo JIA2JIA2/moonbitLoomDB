@@ -10,7 +10,7 @@
 - IVF 构建成本单独计（reload 后首次 nprobe 调用）。
 """
 from __future__ import annotations
-import json, random, sys, time
+import random, sys, time
 from pathlib import Path
 
 REPO = str(Path(__file__).resolve().parents[1])

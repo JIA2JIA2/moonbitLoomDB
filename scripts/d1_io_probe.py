@@ -9,7 +9,7 @@
 P0-d v2/v4 治理，本探针给出量化证据；SDK 落盘字节数同比例）。
 """
 from __future__ import annotations
-import json, sys
+import sys
 from pathlib import Path
 
 REPO = str(Path(__file__).resolve().parents[1])

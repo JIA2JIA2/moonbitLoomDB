@@ -37,7 +37,6 @@ close() 发 exit 行 + idle timer 30s）覆盖主动回收路径，裸调（无�
 
 from __future__ import annotations
 
-import json
 import os
 import shutil
 import stat

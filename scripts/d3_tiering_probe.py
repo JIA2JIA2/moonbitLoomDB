@@ -12,7 +12,7 @@
   在归档（read_archive 按需冷查询），热段事件视图不受影响。
 """
 from __future__ import annotations
-import json, sys, time
+import sys, time
 from pathlib import Path
 
 REPO = str(Path(__file__).resolve().parents[1])

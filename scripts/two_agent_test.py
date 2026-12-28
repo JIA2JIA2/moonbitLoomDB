@@ -26,7 +26,6 @@ pytest 运行
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import sys
 import threading
@@ -38,7 +37,7 @@ from typing import Any
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "platform" / "sdk" / "python"))
 
-from loomdb import LoomBox, LoomError  # noqa: E402
+from loomdb import LoomBox  # noqa: E402
 
 ROOT = REPO / ".loombox_two_agent"
 TASK = "two-agent-fix-build"

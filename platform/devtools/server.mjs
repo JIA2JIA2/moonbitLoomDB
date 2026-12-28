@@ -6,7 +6,7 @@
 // 端口：LOOMBOX_DEVTOOLS_PORT（默认 7777）
 // 只读：不提供写 API（写入走 SDK/CLI/MCP），DevTools 是观察镜。
 import { createServer } from "node:http";
-import { readFileSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync } from "node:fs";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { LoomError, PersistentBridge } from "../mcp/bridge.mjs";
