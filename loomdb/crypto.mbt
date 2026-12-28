@@ -690,12 +690,13 @@ pub fn max_kdf_iterations() -> Int32 {
 
 ///|
 /// G4：KDF 方法枚举。
+#derive(Show, Eq)
 pub enum KdfMethod {
   /// PBKDF2-HMAC-SHA256（当前实现）
   Pbkdf2Sha256
   /// Argon2id（占位，未实现）
   Argon2id
-} derive(Show, Eq)
+}
 
 ///|
 /// G4：按方法选择 KDF 派生密钥。当前仅 Pbkdf2Sha256 可用，
@@ -927,13 +928,17 @@ pub(all) struct KeyRing {
 ///|
 /// G2：创建空 KeyRing。
 pub fn KeyRing::new() -> KeyRing {
-  { keys: Map([]), current_version: 0 }
+  { keys: Map([]), current_version: 0, }
 }
 
 ///|
 /// G2：添加一个版本密钥。如果 current_version==0（空环），自动设为当前。
 /// 返回 Err 如果 key_hex 格式非法（非 64 字符 hex）或版本已存在。
-pub fn KeyRing::add_key(self : KeyRing, version : Int32, key_hex : String) -> Result[Unit, LoomError] {
+pub fn KeyRing::add_key(
+  self : KeyRing,
+  version : Int32,
+  key_hex : String,
+) -> Result[Unit, LoomError] {
   if version < 1 {
     return Err(CryptoFailed)
   }
@@ -953,7 +958,10 @@ pub fn KeyRing::add_key(self : KeyRing, version : Int32, key_hex : String) -> Re
 
 ///|
 /// G2：轮换密钥——新增版本并设为当前。旧版本保留（解密历史密文）。
-pub fn KeyRing::rotate(self : KeyRing, new_key_hex : String) -> Result[Int32, LoomError] {
+pub fn KeyRing::rotate(
+  self : KeyRing,
+  new_key_hex : String,
+) -> Result[Int32, LoomError] {
   if !valid_key_hex(new_key_hex) {
     return Err(CryptoFailed)
   }

@@ -18,7 +18,9 @@ test "g3: 推荐值/最低值/最高值常量正确" {
 test "g3: 边界值通过——min / max" {
   // min 边界
   let min_key = derive_key_hex(
-    "pass", "00112233445566778899aabbccddeeff", min_kdf_iterations(),
+    "pass",
+    "00112233445566778899aabbccddeeff",
+    min_kdf_iterations(),
   )
   match min_key {
     Ok(value) => assert_eq(value.length(), 64)
@@ -26,7 +28,9 @@ test "g3: 边界值通过——min / max" {
   }
   // max 边界
   let max_key = derive_key_hex(
-    "pass", "00112233445566778899aabbccddeeff", max_kdf_iterations(),
+    "pass",
+    "00112233445566778899aabbccddeeff",
+    max_kdf_iterations(),
   )
   match max_key {
     Ok(value) => assert_eq(value.length(), 64)
@@ -38,12 +42,16 @@ test "g3: 边界值通过——min / max" {
 test "g3: 低于 min 拒绝 / 高于 max 拒绝" {
   // 低于 min
   let below = derive_key_hex(
-    "pass", "00112233445566778899aabbccddeeff", min_kdf_iterations() - 1,
+    "pass",
+    "00112233445566778899aabbccddeeff",
+    min_kdf_iterations() - 1,
   )
   assert_eq(below.unwrap_err().code(), "E_CRYPTO_FAILED")
   // 高于 max
   let above = derive_key_hex(
-    "pass", "00112233445566778899aabbccddeeff", max_kdf_iterations() + 1,
+    "pass",
+    "00112233445566778899aabbccddeeff",
+    max_kdf_iterations() + 1,
   )
   assert_eq(above.unwrap_err().code(), "E_CRYPTO_FAILED")
   // 0 也拒绝

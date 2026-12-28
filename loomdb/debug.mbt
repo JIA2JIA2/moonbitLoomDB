@@ -217,7 +217,7 @@ pub fn Box::decision_graph(self : Box) -> DecisionGraph {
   nodes.sort_by(fn(a, b) { a.id.compare(b.id) })
   // 环检测
   let cycles = self.detect_cycles(edges)
-  { nodes, edges, cycles }
+  { nodes, edges, cycles, }
 }
 
 ///|
@@ -225,7 +225,7 @@ pub fn Box::decision_graph(self : Box) -> DecisionGraph {
 fn Box::build_graph_node(self : Box, id : String) -> GraphNode {
   if id == "status" {
     let current = self.status_of(self.task_id)
-    return { id, kind: "status", label: "status=" + current }
+    return { id, kind: "status", label: "status=" + current, }
   }
   match self.decision_by_id(id) {
     Some(decision) =>
@@ -245,12 +245,15 @@ fn Box::build_graph_node(self : Box, id : String) -> GraphNode {
       }
     None => ()
   }
-  { id, kind: "unknown", label: id }
+  { id, kind: "unknown", label: id, }
 }
 
 ///|
 /// I10：DFS 环检测。返回所有检测到的环（节点 id 序列，含首尾）。
-fn Box::detect_cycles(self : Box, edges : Array[CausalEdge]) -> Array[Array[String]] {
+fn Box::detect_cycles(
+  self : Box,
+  edges : Array[CausalEdge],
+) -> Array[Array[String]] {
   // 构建邻接表
   let adj : Map[String, Array[String]] = Map([])
   for edge in edges {

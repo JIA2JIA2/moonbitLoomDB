@@ -11,7 +11,9 @@ test "f6: parallel_build_indexes equals rebuild_entity_indexes" {
   unwrap_event(box.put_fact("f#1", "database", "PostgreSQL"))
   unwrap_event(box.add_observation("o#1", "monitor", "CPU 80%"))
   unwrap_event(box.add_artifact("a#1", "dist/app", "hash123"))
-  unwrap_event(box.add_decision("Use PostgreSQL?", "Go", "We need relational data"))
+  unwrap_event(
+    box.add_decision("Use PostgreSQL?", "Go", "We need relational data"),
+  )
 
   // 全量重建
   box.rebuild_entity_indexes()

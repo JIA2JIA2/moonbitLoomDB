@@ -81,7 +81,10 @@ test "g2: 非法 key_hex 被拒" {
     Err(err) => assert_eq(err.code(), "E_CRYPTO_FAILED")
   }
   // 非法字符
-  match ring.add_key(1, "ZZ112233445566778899aabbccddeeff00112233445566778899aabbccddeeff") {
+  match
+    ring.add_key(
+      1, "ZZ112233445566778899aabbccddeeff00112233445566778899aabbccddeeff",
+    ) {
     Ok(_) => abort("bad hex accepted")
     Err(err) => assert_eq(err.code(), "E_CRYPTO_FAILED")
   }

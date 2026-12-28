@@ -8,18 +8,20 @@
 ///|
 test "g4: Pbkdf2Sha256 方法派生成功且与 derive_key_hex 等价" {
   let key1 = derive_key_with_method(
-    "passphrase", "00112233445566778899aabbccddeeff", 1000, Pbkdf2Sha256,
+    "passphrase",
+    "00112233445566778899aabbccddeeff",
+    1000,
+    Pbkdf2Sha256,
   )
   let key2 = derive_key_hex(
     "passphrase", "00112233445566778899aabbccddeeff", 1000,
   )
   match key1 {
-    Ok(v1) => {
+    Ok(v1) =>
       match key2 {
         Ok(v2) => assert_eq(v1, v2)
         Err(err) => abort("derive_key_hex failed: \{err.code()}")
       }
-    }
     Err(err) => abort("Pbkdf2Sha256 failed: \{err.code()}")
   }
 }
@@ -27,7 +29,10 @@ test "g4: Pbkdf2Sha256 方法派生成功且与 derive_key_hex 等价" {
 ///|
 test "g4: Argon2id 占位返回 CryptoFailed" {
   let result = derive_key_with_method(
-    "passphrase", "00112233445566778899aabbccddeeff", 1000, Argon2id,
+    "passphrase",
+    "00112233445566778899aabbccddeeff",
+    1000,
+    Argon2id,
   )
   match result {
     Ok(_) => abort("Argon2id should not be implemented yet")

@@ -24,7 +24,11 @@ pub fn decrypt_container_text(String, String, String) -> Result[String, LoomErro
 
 pub fn decrypt_event_line(String, String, String) -> Result[String, LoomError]
 
+pub fn default_kdf_iterations() -> Int32
+
 pub fn derive_key_hex(String, String, Int32) -> Result[String, LoomError]
+
+pub fn derive_key_with_method(String, String, Int32, KdfMethod) -> Result[String, LoomError]
 
 pub fn encode_event(Event) -> String
 
@@ -50,6 +54,8 @@ pub fn import_events_jsonl(String, String, agent_id? : String, template? : Strin
 
 pub fn legacy_sign_event(Event, String) -> String
 
+pub fn max_kdf_iterations() -> Int32
+
 pub fn merge_boxes(Box, Box) -> Result[MergeReport, LoomError]
 
 pub fn merge_into_box(Box, Box) -> Result[MergeReport, LoomError]
@@ -61,6 +67,8 @@ pub fn merge_three_way_dry_run(Box, Box, Box) -> Result[MergePreview, LoomError]
 pub fn merge_to_box(Box, Box) -> Result[Box, LoomError]
 
 pub fn merge_to_box_with_report(Box, Box) -> Result[(Box, MergeReport), LoomError]
+
+pub fn min_kdf_iterations() -> Int32
 
 pub fn new_store() -> Store
 
@@ -252,6 +260,7 @@ pub fn Box::conflict_stats(Self) -> ConflictStats
 pub fn Box::context(Self, String, String, as_of? : String, sort? : String, view? : String, budget? : ContextBudget, template? : String) -> Result[ContextPack, LoomError]
 pub fn Box::contradictions(Self) -> Array[FactContradiction]
 pub fn Box::dangling_references(Self) -> Array[DanglingReference]
+pub fn Box::decision_graph(Self) -> DecisionGraph
 pub fn Box::decision_history(Self, String) -> Result[Array[DecisionView], LoomError]
 pub fn Box::decrement(Self, String, amount? : Int32) -> Result[Array[Event], LoomError]
 pub fn Box::delta_sync(Self, Array[VersionEntry]) -> Array[Event]
@@ -289,6 +298,7 @@ pub fn Box::merge_dry_run(Self, Self) -> Result[MergePreview, LoomError]
 pub fn Box::next(Self, String, String) -> Result[Array[Action], LoomError]
 pub fn Box::now(Self) -> String
 pub fn Box::pack(Self) -> BoxPack
+pub fn Box::parallel_build_indexes(Self) -> Unit
 pub fn Box::permission(Self, String) -> String
 pub fn Box::plan(Self, String) -> Result[PlanView, LoomError]
 pub fn Box::plan_completion(Self, String) -> Double
@@ -367,6 +377,7 @@ pub(all) struct BoxPack {
 pub(all) struct BoxSlot {
   kind : String
   name : String
+  value_type : String?
 }
 
 pub(all) struct BoxSnapshot {
@@ -463,6 +474,12 @@ pub(all) struct DecisionExplanation {
   superseded_by : String?
   depends_on : Array[String]
   chain : Array[ExplanationStep]
+}
+
+pub(all) struct DecisionGraph {
+  nodes : Array[GraphNode]
+  edges : Array[CausalEdge]
+  cycles : Array[Array[String]]
 }
 
 type DecisionState
@@ -611,6 +628,12 @@ pub(all) struct FieldView {
   event_id : String
 }
 
+pub(all) struct GraphNode {
+  id : String
+  kind : String
+  label : String
+}
+
 pub(all) struct HealthReport {
   contradictions : Int32
   stale_decisions : Int32
@@ -636,6 +659,23 @@ pub(all) struct IvfIndex {
   centroids : Array[Array[Double]]
   members : Array[Array[String]]
 }
+
+#derive(Eq, Show)
+pub enum KdfMethod {
+  Pbkdf2Sha256
+  Argon2id
+}
+
+pub(all) struct KeyRing {
+  mut keys : Map[Int32, String]
+  mut current_version : Int32
+}
+pub fn KeyRing::add_key(Self, Int32, String) -> Result[Unit, LoomError]
+pub fn KeyRing::current_version(Self) -> Int32
+pub fn KeyRing::get_key(Self, Int32?) -> String?
+pub fn KeyRing::new() -> Self
+pub fn KeyRing::rotate(Self, String) -> Result[Int32, LoomError]
+pub fn KeyRing::versions(Self) -> Array[Int32]
 
 pub(all) enum LoomError {
   EmptyTaskId
@@ -700,6 +740,7 @@ pub(all) enum LoomError {
   InvalidCompletion
   EmptyMilestone
   EmptyDueDate
+  SlotViolation
 }
 pub fn LoomError::code(Self) -> String
 
@@ -768,6 +809,7 @@ pub(all) struct QueryOptions {
   limit : Int32?
   cursor : String?
   range : Array[RangeClause]?
+  bool_expr : BoolExpr?
 }
 
 pub(all) struct RangeClause {
@@ -870,6 +912,7 @@ pub fn Store::policies(Self, String) -> Result[Array[PolicyView], LoomError]
 pub fn Store::put_fact(Self, String, String, String, String, valid_from? : String, valid_to? : String, source? : String, confidence? : Double) -> Result[Event, LoomError]
 pub fn Store::query(Self, String, QueryOptions) -> Result[Array[SearchHit], LoomError]
 pub fn Store::query_across(Self, Array[String], QueryOptions) -> Result[Array[SearchHit], LoomError]
+pub fn Store::query_across_federated(Self, String, QueryOptions) -> Result[Array[SearchHit], LoomError]
 pub fn Store::recursive_dependencies(Self, String, Int32) -> Result[Array[DependencyHop], LoomError]
 pub fn Store::remove_dep(Self, String, String) -> Result[Event, LoomError]
 pub fn Store::replay(Self, String, Array[Event]) -> Result[Box, LoomError]

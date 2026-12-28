@@ -9,9 +9,7 @@
 // ──────────────────────────────────────────────────────────────
 
 ///|
-fn c7_unwrap(
-  result : Result[Array[SearchHit], LoomError],
-) -> Array[SearchHit] {
+fn c7_unwrap(result : Result[Array[SearchHit], LoomError]) -> Array[SearchHit] {
   match result {
     Ok(value) => value
     Err(err) => abort("c7 bool query failed: \{err.code()}")
@@ -218,15 +216,17 @@ test "c7: bool_expr 纯查询路径不影响 stateHash" {
       bool_expr: Some(expr),
     }),
   )
-  let _ = c7_unwrap(box.query({
-    kind: None,
-    field: None,
-    value: None,
-    limit: None,
-    cursor: None,
-    range: None,
-    bool_expr: Some(Not(All)),
-  }))
+  let _ = c7_unwrap(
+    box.query({
+      kind: None,
+      field: None,
+      value: None,
+      limit: None,
+      cursor: None,
+      range: None,
+      bool_expr: Some(Not(All)),
+    }),
+  )
   let after = box.state_hash()
   assert_eq(before, after)
 }

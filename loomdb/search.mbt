@@ -703,10 +703,7 @@ pub fn Box::query(
           None => ()
         }
         match options.range {
-          Some(clauses) =>
-            if !self.hit_matches_range(hit, clauses) {
-              continue
-            }
+          Some(clauses) => if !self.hit_matches_range(hit, clauses) { continue }
           None => ()
         }
         hits.push(hit)
@@ -1535,10 +1532,7 @@ pub fn Store::query_across_federated(
   let task_ids : Array[String] = []
   for info in infos {
     match self.touch_and_get(info.task_id) {
-      Some(box) =>
-        if box.can_read(agent_id) {
-          task_ids.push(info.task_id)
-        }
+      Some(box) => if box.can_read(agent_id) { task_ids.push(info.task_id) }
       None => ()
     }
   }

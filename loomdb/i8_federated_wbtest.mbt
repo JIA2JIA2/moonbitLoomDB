@@ -8,9 +8,7 @@
 // ──────────────────────────────────────────────────────────────
 
 ///|
-fn i8_unwrap(
-  result : Result[Array[SearchHit], LoomError],
-) -> Array[SearchHit] {
+fn i8_unwrap(result : Result[Array[SearchHit], LoomError]) -> Array[SearchHit] {
   match result {
     Ok(value) => value
     Err(err) => abort("i8 federated failed: \{err.code()}")
@@ -49,7 +47,9 @@ test "i8: 自动发现 active 盒 + 权限过滤 + 与显式 across 一致" {
   }
 
   // ① 联邦查询：owner agent 可读全部 3 盒 → 3 条
-  let federated = i8_unwrap(store.query_across_federated("agent:owner", options))
+  let federated = i8_unwrap(
+    store.query_across_federated("agent:owner", options),
+  )
   assert_eq(federated.length(), 3)
   let tasks : Array[String] = []
   for hit in federated {
@@ -99,12 +99,16 @@ test "i8: archived 盒不参与 + 权限过滤" {
   }
 
   // ① agent:owner：active 已归档（排除），secret 可读 → 1 条
-  let owner_sees = i8_unwrap(store.query_across_federated("agent:owner", options))
+  let owner_sees = i8_unwrap(
+    store.query_across_federated("agent:owner", options),
+  )
   assert_eq(owner_sees.length(), 1)
   assert_eq(owner_sees[0].task_id, "i8-secret")
 
   // ② agent:other：secret 被拒（none），active 已归档 → 空
-  let other_sees = i8_unwrap(store.query_across_federated("agent:other", options))
+  let other_sees = i8_unwrap(
+    store.query_across_federated("agent:other", options),
+  )
   assert_eq(other_sees.length(), 0)
 }
 
