@@ -165,6 +165,58 @@ def main() -> int:
         passed = passed and ok_crash
         print(f"  {'✅ 通过' if ok_crash else '❌ 未达'}")
 
+        # ── 指标 4：同步态快照不遮蔽 events.jsonl 篡改 ─────────────
+        # 快照与 events 行数一致时旧逻辑直载快照——等行数原地篡改（改值
+        # 不改行）被旧快照静默遮蔽。指纹锚（box.fingerprint 三元组）不符
+        # 必须回退 events.jsonl 重放，篡改内容如实进状态（hash 随之不同）。
+        sep("指标 4：同步态快照不遮蔽 events.jsonl 篡改")
+        h_ref4 = reopened.state_hash()
+        ev_path = Path(root) / "p0-acc" / "events.jsonl"
+        first = ev_path.read_text(encoding="utf-8").splitlines()
+        # 篡改目标必须是「未被 LWW 覆盖」的事件：canonical 只含各
+        # (subject,predicate) 的末次写入——改被覆盖的历史行哈希不变是
+        # 事件溯源正确语义（改历史不改变当前状态）。取最后一个 fact 行
+        # （其 key 的末次写入，必然未被覆盖）的顶层 canonical object。
+        fact_idx = [
+            i for i, line in enumerate(first)
+            if line.startswith("{") and '"kind":"fact"' in line
+        ]
+        tampered = False
+        if fact_idx:
+            i = fact_idx[-1]
+            line = first[i]
+            marker = '"object":"'
+            start = line.rfind(marker)
+            end = line.find('"', start + len(marker))
+            first[i] = (
+                line[: start + len(marker)]
+                + "T4-"
+                + line[start + len(marker) : end]
+                + line[end:]
+            )
+            tampered = True
+        ev_path.write_text("\n".join(first) + "\n", encoding="utf-8")
+        tamper_view = LoomBox.open("p0-acc", root=root)
+        h_tampered = tamper_view.state_hash()
+        ok_tamper = tampered and h_tampered != h_ref4
+        print(f"  篡改落盘（等行数改值）: {tampered}")
+        print(f"  重开 hash 偏离参考: {h_tampered != h_ref4}（遮蔽则相同）")
+        # 恢复盘面（重放参考态），避免污染后续断言/复跑
+        ev_path.write_text("\n".join(
+            (
+                line[: line.rfind('"object":"') + len('"object":"')]
+                + line[line.rfind('"object":"') + len('"object":"') + 3 :]
+                if j == fact_idx[-1] and line.startswith("{") and '"object":"T4-' in line
+                else line
+            )
+            for j, line in enumerate(first)
+        ) + "\n", encoding="utf-8")
+        h_restored = LoomBox.open("p0-acc", root=root).state_hash()
+        ok_restore = h_restored == h_ref4
+        print(f"  恢复后 hash 回归参考: {ok_restore}")
+        passed = passed and ok_tamper and ok_restore
+        print(f"  {'✅ 通过' if ok_tamper and ok_restore else '❌ 未达'}")
+
     print(f"\n{'═' * 64}")
     print(f"  P0 验收结果：{'ALL PASS' if passed else 'FAILED'}（{N} 事件规模）")
     print(f"{'═' * 64}")

@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
@@ -677,6 +677,52 @@ class FileStore {
     }).plain;
   }
 
+  fingerprintPath(task) {
+    // 快照前缀指纹锚 sidecar（对齐 Python box.fingerprint）：保存快照时
+    // events.jsonl 前 snap_count 行的 sha256。P1 计数锚只比行数，等行数
+    // 篡改在同步态直载与落后组合态两条路径上都会被旧快照静默遮蔽——
+    // 锚不符即回退 events 重放（事件日志唯一真相源）；SDK 正常追加只落
+    // 在前缀之后，锚保持相符（P0-c 组合优化不受影响）。
+    return join(this.taskDir(task), "box.fingerprint");
+  }
+
+  writeSnapshotPrefixFingerprint(task, snapCount) {
+    if (!snapCount || snapCount <= 0) return;
+    let raw;
+    try {
+      raw = readFileSync(this.eventsPath(task), "utf8");
+    } catch {
+      return;
+    }
+    const lines = raw.split(/\r?\n/).filter((l) => l.trim());
+    const prefix = lines.slice(0, snapCount).join("\n");
+    const digest = createHash("sha256").update(prefix, "utf8").digest("hex");
+    writeFileSync(
+      this.fingerprintPath(task),
+      JSON.stringify({ count: snapCount, digest }) + "\n",
+      "utf8",
+    );
+  }
+
+  snapshotPrefixMatches(task) {
+    const path = this.fingerprintPath(task);
+    if (!existsSync(path)) return true; // 存量盒（无锚）→ 保守旧语义
+    const events = this.eventsPath(task);
+    if (!existsSync(events)) return true; // events 缺失 → 快照是唯一恢复源
+    try {
+      const { count, digest } = JSON.parse(readFileSync(path, "utf8"));
+      if (!count || count <= 0) return true;
+      const lines = readFileSync(events, "utf8")
+        .split(/\r?\n/)
+        .filter((l) => l.trim());
+      if (lines.length < count) return false;
+      const prefix = lines.slice(0, count).join("\n");
+      return createHash("sha256").update(prefix, "utf8").digest("hex") === digest;
+    } catch {
+      return true;
+    }
+  }
+
   saveSnapshot(task, snapshot) {
     if (snapshot === undefined || snapshot === null) {
       // bridge 省略 snapshot = 无 compact 基座：删除可能陈旧的旧文件，
@@ -684,8 +730,16 @@ class FileStore {
       try {
         unlinkSync(this.snapshotPath(task));
       } catch {}
+      try {
+        unlinkSync(this.fingerprintPath(task));
+      } catch {}
       return;
     }
+    // 前缀指纹锚：快照覆盖的 event 行数（快照文本自身计数，须在加密
+    // 改写前取值——对齐 Python _save_snapshot_locked）
+    const snapEventCount = snapshot
+      .split("\n")
+      .filter((l) => l.startsWith("event|")).length;
     const enc = this.encryptionMeta(task);
     if (enc) {
       const key = this.requireKey(task, enc);
@@ -699,6 +753,8 @@ class FileStore {
       }).cipher;
     }
     writeFileSync(this.snapshotPath(task), snapshot, "utf8");
+    // 前缀指纹锚与快照同步刷新（对齐 Python _save_snapshot_locked）
+    this.writeSnapshotPrefixFingerprint(task, snapEventCount);
   }
 
   checkpointPath(task) {
@@ -898,6 +954,12 @@ export class LoomBox {
       const anchor = this.store.snapshotAnchor(this.task);
       const evCount = this.store.eventsLineCount(this.task);
       if (anchor === null || evCount === null) return this.events();
+      // 快照前缀指纹守卫（同步态直载与落后组合态共用闸门）：快照覆盖的
+      // events 前缀与锚摘要不符 → 快照不可信，整体回退 events.jsonl 全量
+      // 重放（事件日志唯一真相源，对齐 Python _data）。
+      if (!this.store.snapshotPrefixMatches(this.task)) {
+        return this.events();
+      }
       const { clock: snapClock, count: snapCount } = anchor;
       // 落后检测：count>=0 用 P1 计数锚（严格单调，行数 != count 即落后）；
       // count<0（存量加密容器无 count 字段/旧版快照）退化为 clock 对照——
@@ -929,7 +991,7 @@ export class LoomBox {
         }
         return raw;
       }
-      // 同步态：v4 直载快照（锚一致，快照含全部事件）
+      // 同步态：前缀锚相符 → v4 直载快照（锚一致，快照含全部事件）
       return this.store.snapshot(this.task);
     }
     return this.events();

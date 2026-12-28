@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import atexit
 import base64
+import hashlib
 import json
 import pathlib
 import os
@@ -577,6 +578,58 @@ class FileStore:
             return None
         return len([line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()])
 
+    def fingerprint_path(self, task: str) -> Path:
+        """快照前缀指纹锚 sidecar：保存快照时 events.jsonl 前 snap_count 行
+        的 sha256（{"count": N, "digest": "sha256hex"}）。
+
+        P1 计数锚只比行数，等行数篡改（改值不改行）在两条快照消费路径上
+        都会被静默遮蔽：同步态直载整份旧快照；落后组合态信任「events 前
+        snap_count 行 == 快照内容」只拼 delta。前缀指纹锚定快照所覆盖的
+        事件区间——锚不符 = 快照前缀被篡改/替换 → 回退 events.jsonl 全量
+        重放（事件日志是唯一真相源）。SDK 正常追加只改前缀之后的行，锚
+        保持相符（P0-c 落后窗口组合优化不受影响）。"""
+        return self.task_dir(task) / "box.fingerprint"
+
+    def write_snapshot_prefix_fingerprint(self, task: str, snap_count: int) -> None:
+        """锚定 events.jsonl 前 snap_count 行的内容摘要（须与快照写同锁）。"""
+        if snap_count <= 0:
+            return
+        path = self.events_path(task)
+        if not path.exists():
+            return
+        lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
+        prefix = "\n".join(lines[:snap_count])
+        self._write_atomic(
+            self.fingerprint_path(task),
+            json.dumps(
+                {"count": snap_count, "digest": hashlib.sha256(prefix.encode()).hexdigest()}
+            )
+            + "\n",
+        )
+
+    def snapshot_prefix_matches(self, task: str) -> bool:
+        """快照前缀可否信任：锚缺失（存量盒）或 events.jsonl 缺失（快照是
+        唯一恢复源）→ True（保守旧语义）；前缀摘要不符 → False。"""
+        path = self.fingerprint_path(task)
+        if not path.exists():
+            return True
+        events = self.events_path(task)
+        if not events.exists():
+            return True
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            count = int(meta["count"])
+            digest = str(meta["digest"])
+            if count <= 0:
+                return True
+            lines = [l for l in events.read_text(encoding="utf-8").splitlines() if l.strip()]
+            if len(lines) < count:
+                return False
+            prefix = "\n".join(lines[:count])
+        except (OSError, json.JSONDecodeError, KeyError, ValueError):
+            return True
+        return hashlib.sha256(prefix.encode()).hexdigest() == digest
+
     @staticmethod
     def _extract_event_clock(line: str) -> int | None:
         """事件 JSON 行内 clock 快速提取（子串定位，免完整 JSON 解析）。"""
@@ -883,8 +936,17 @@ class FileStore:
                 self.snapshot_path(task).unlink()
             except FileNotFoundError:
                 pass
+            try:
+                self.fingerprint_path(task).unlink()
+            except FileNotFoundError:
+                pass
             return
         enc = self._encryption_meta(task)
+        # 前缀指纹锚：快照覆盖的 event 行数（快照文本自身计数，密文分支
+        # 同值——加密的是同一份文本）。须在加密改写前取值。
+        snap_event_count = sum(
+            1 for line in snapshot.splitlines() if line.startswith("event|")
+        )
         if enc:
             key = self._require_key(task, enc)
             # P2 修复：容器头锚 = 快照文本自身的头 clock/count（P1 计数锚
@@ -912,6 +974,9 @@ class FileStore:
         # D6：原子替换统一——snapshot 全量覆盖（659KB 级）崩溃时不再产生
         # 半截快照（旧快照保留可回退）
         self._write_atomic(self.snapshot_path(task), snapshot)
+        # 前缀指纹锚与快照同锁刷新：锚定快照覆盖的 events.jsonl 前缀内容，
+        # 加载期等行数篡改/替换据此被检出（_data 守卫，同步态与组合态都拦）。
+        self.write_snapshot_prefix_fingerprint(task, snap_event_count)
 
     # ── checkpoint 管理 ──────────────────────────────────────────
 
@@ -1216,8 +1281,16 @@ class LoomBox:
 
         P0-c 断电一致性：append（events.jsonl）落盘后 snapshot 尚未重写的
         崩溃窗口内，快照时钟落后于事件日志——此时回退 events.jsonl 全量
-        （v2 路径，慢但正确），宁可慢不可丢事件。"""
+        （v2 路径，慢但正确），宁可慢不可丢事件。
+
+        快照前缀指纹守卫（两条消费路径共用的闸门）：快照覆盖的 events
+        前缀与锚摘要不符（等行数篡改/外部替换盘面）→ 快照不可信，整体
+        回退 events.jsonl 全量重放——同步态直载与落后组合态都会静默遮蔽
+        前缀内的篡改内容。SDK 正常追加只落在前缀之后，锚保持相符，
+        P0-c 组合优化不受影响；锚缺失（存量盒）保持旧语义。"""
         if self.store.has_snapshot(self.task):
+            if not self.store.snapshot_prefix_matches(self.task):
+                return self.events()
             anchor = self.store.snapshot_anchor(self.task)
             ev_count = self.store.events_line_count(self.task)
             if anchor is None:
@@ -1252,7 +1325,7 @@ class LoomBox:
                 if delta_lines:
                     return snapshot_text + "\n" + "\n".join(delta_lines)
                 return snapshot_text
-            # 同步态：v4 直载快照（锚一致，快照含全部事件）
+            # 同步态：前缀锚相符 → v4 直载快照（锚一致，快照含全部事件）
             return self.store.snapshot(self.task)
         return self.events()
 
@@ -2095,6 +2168,11 @@ class LoomBox:
         # 转换后索引失效：删除 box.index（下次 open 惰性重建）
         if self.store.index_path(self.task).exists():
             self.store.index_path(self.task).unlink()
+        # events.jsonl + snapshot 均已重写：刷新前缀指纹锚（转换后快照覆盖
+        # 全量事件，锚定全部行；否则旧锚永久失配，同步态一直退化为全量重放）
+        self.store.write_snapshot_prefix_fingerprint(
+            self.task, self.store.events_line_count(self.task) or 0
+        )
         self._invalidate_events_cache()
         return {
             "task": self.task,
@@ -2188,5 +2266,9 @@ class LoomBox:
             self.store._write_atomic(cp_path, cp_plain)
         if cp_events_plain is not None:
             self.store._write_atomic(cp_events_path, cp_events_plain)
+        # events.jsonl + snapshot 均已重写：刷新前缀指纹锚（同 encrypt_box）
+        self.store.write_snapshot_prefix_fingerprint(
+            self.task, self.store.events_line_count(self.task) or 0
+        )
         self._invalidate_events_cache()
         return {"task": self.task, "decrypted": True}
