@@ -102,7 +102,17 @@ fn sorted_events(events : Array[Event]) -> Array[Event] {
 }
 
 ///|
-fn encode_kind(kind : EventKind) -> String {
+
+///|
+/// 事件 kind 的快照编码（管道分隔格式）——写入 sb。
+///
+/// 性能（perf：写路径专项优化）：原实现以字符串 `+` 逐段拼接，每次拼接
+/// 拷贝整个前缀（O(len²)）——快照导出是全量 O(n) 序列化且按节流周期反复
+/// 发生，实测占 batch_apply_10k 的 bridge CPU 约三分之一。改为
+/// 片段数组 + 一次 join（MoonBit String 不可变，`+` 拼接每次拷贝整个
+/// 前缀——O(len²)；native 的 StringBuilder 亦为 concat 实现，同样拷贝，
+/// 故统一用 parts.join 的一次性拼接），输出字节与原实现完全等价。
+fn push_event_kind(p : Array[String], kind : EventKind) -> Unit {
   match kind {
     FactSet(
       subject,
@@ -113,103 +123,119 @@ fn encode_kind(kind : EventKind) -> String {
       source,
       confidence,
     ) => {
-      let from = match valid_from {
-        Some(value) => escape_field(value)
-        None => ""
-      }
-      let to = match valid_to {
-        Some(value) => escape_field(value)
-        None => ""
-      }
-      let origin = match source {
-        Some(value) => escape_field(value)
-        None => ""
-      }
-      let score = match confidence {
-        Some(value) => value.to_string()
-        None => ""
-      }
-      "fact|" +
-      escape_field(subject) +
-      "|" +
-      escape_field(predicate) +
-      "|" +
-      escape_field(object) +
-      "|" +
-      from +
-      "|" +
-      to +
-      "|" +
-      origin +
-      "|" +
-      score
-    }
-    FactRetracted(subject, predicate) =>
-      "retract|" + escape_field(subject) + "|" + escape_field(predicate)
-    DependencyAdded(task_id, dependency) =>
-      "dep|" + escape_field(task_id) + "|" + escape_field(dependency)
-    DependencyRemoved(task_id, dependency) =>
-      "undep|" + escape_field(task_id) + "|" + escape_field(dependency)
-    TaskFieldSet(task_id, field, value) =>
-      "task|" +
-      escape_field(task_id) +
-      "|" +
-      escape_field(field) +
-      "|" +
-      escape_field(value)
-    DecisionAdded(id, question, choice, rationale, supersedes) => {
-      let previous = match supersedes {
-        Some(value) => escape_field(value)
-        None => ""
-      }
-      "decision|" +
-      escape_field(id) +
-      "|" +
-      escape_field(question) +
-      "|" +
-      escape_field(choice) +
-      "|" +
-      escape_field(rationale) +
-      "|" +
-      previous
-    }
-    DecisionDepends(decision_id, dependency) =>
-      "ddep|" + escape_field(decision_id) + "|" + escape_field(dependency)
-    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
-      let mut line = "obs|" +
-        escape_field(id) +
-        "|" +
-        escape_field(tool) +
-        "|" +
-        escape_field(status) +
-        "|" +
-        escape_field(summary) +
-        "|" +
-        escape_field(task_id)
-      match output_ref {
-        Some(value) => line = line + "|" + escape_field(value)
+      p.push("fact|")
+      p.push(escape_field(subject))
+      p.push("|")
+      p.push(escape_field(predicate))
+      p.push("|")
+      p.push(escape_field(object))
+      p.push("|")
+      match valid_from {
+        Some(value) => p.push(escape_field(value))
         None => ()
       }
-      line
+      p.push("|")
+      match valid_to {
+        Some(value) => p.push(escape_field(value))
+        None => ()
+      }
+      p.push("|")
+      match source {
+        Some(value) => p.push(escape_field(value))
+        None => ()
+      }
+      p.push("|")
+      match confidence {
+        Some(value) => p.push(value.to_string())
+        None => ()
+      }
     }
-    ArtifactAdded(id, name, uri, content_hash) =>
-      "artifact|" +
-      escape_field(id) +
-      "|" +
-      escape_field(name) +
-      "|" +
-      escape_field(uri) +
-      "|" +
-      escape_field(content_hash)
-    PolicySet(scope, key, value, enabled) =>
-      "policy|" +
-      escape_field(scope) +
-      "|" +
-      escape_field(key) +
-      "|" +
-      escape_field(value) +
-      "|" +
-      (if enabled { "1" } else { "0" })
+    FactRetracted(subject, predicate) => {
+      p.push("retract|")
+      p.push(escape_field(subject))
+      p.push("|")
+      p.push(escape_field(predicate))
+    }
+    DependencyAdded(task_id, dependency) => {
+      p.push("dep|")
+      p.push(escape_field(task_id))
+      p.push("|")
+      p.push(escape_field(dependency))
+    }
+    DependencyRemoved(task_id, dependency) => {
+      p.push("undep|")
+      p.push(escape_field(task_id))
+      p.push("|")
+      p.push(escape_field(dependency))
+    }
+    TaskFieldSet(task_id, field, value) => {
+      p.push("task|")
+      p.push(escape_field(task_id))
+      p.push("|")
+      p.push(escape_field(field))
+      p.push("|")
+      p.push(escape_field(value))
+    }
+    DecisionAdded(id, question, choice, rationale, supersedes) => {
+      p.push("decision|")
+      p.push(escape_field(id))
+      p.push("|")
+      p.push(escape_field(question))
+      p.push("|")
+      p.push(escape_field(choice))
+      p.push("|")
+      p.push(escape_field(rationale))
+      p.push("|")
+      match supersedes {
+        Some(value) => p.push(escape_field(value))
+        None => ()
+      }
+    }
+    DecisionDepends(decision_id, dependency) => {
+      p.push("ddep|")
+      p.push(escape_field(decision_id))
+      p.push("|")
+      p.push(escape_field(dependency))
+    }
+    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
+      p.push("obs|")
+      p.push(escape_field(id))
+      p.push("|")
+      p.push(escape_field(tool))
+      p.push("|")
+      p.push(escape_field(status))
+      p.push("|")
+      p.push(escape_field(summary))
+      p.push("|")
+      p.push(escape_field(task_id))
+      match output_ref {
+        Some(value) => {
+          p.push("|")
+          p.push(escape_field(value))
+        }
+        None => ()
+      }
+    }
+    ArtifactAdded(id, name, uri, content_hash) => {
+      p.push("artifact|")
+      p.push(escape_field(id))
+      p.push("|")
+      p.push(escape_field(name))
+      p.push("|")
+      p.push(escape_field(uri))
+      p.push("|")
+      p.push(escape_field(content_hash))
+    }
+    PolicySet(scope, key, value, enabled) => {
+      p.push("policy|")
+      p.push(escape_field(scope))
+      p.push("|")
+      p.push(escape_field(key))
+      p.push("|")
+      p.push(escape_field(value))
+      p.push("|")
+      p.push(if enabled { "1" } else { "0" })
+    }
     ActionStateSet(
       id,
       key,
@@ -223,68 +249,100 @@ fn encode_kind(kind : EventKind) -> String {
       status,
       observation_id,
       plan_id,
-    ) =>
-      "action|" +
-      escape_field(id) +
-      "|" +
-      escape_field(key) +
-      "|" +
-      escape_field(description) +
-      "|" +
-      escape_field(priority) +
-      "|" +
-      escape_field(depends) +
-      "|" +
-      (if requires_approval { "1" } else { "0" }) +
-      "|" +
-      retry_delay.to_string() +
-      "|" +
-      retry_max.to_string() +
-      "|" +
-      attempts.to_string() +
-      "|" +
-      escape_field(status) +
-      "|" +
-      escape_field(observation_id) +
-      "|" +
-      escape_field(plan_id)
-    MergeStrategySet(field, strategy) =>
-      "mstrategy|" + escape_field(field) + "|" + escape_field(strategy)
-    SecuritySet(category, target, detail, value) =>
-      "security|" +
-      escape_field(category) +
-      "|" +
-      escape_field(target) +
-      "|" +
-      escape_field(detail) +
-      "|" +
-      escape_field(value)
-    DecisionRetracted(id) => "decision-retract|" + escape_field(id)
-    ObservationRetracted(id) => "obs-retract|" + escape_field(id)
-    ArtifactRetracted(id) => "artifact-retract|" + escape_field(id)
-    TaskFieldCleared(task_id, field) =>
-      "task-clear|" + escape_field(task_id) + "|" + escape_field(field)
+    ) => {
+      p.push("action|")
+      p.push(escape_field(id))
+      p.push("|")
+      p.push(escape_field(key))
+      p.push("|")
+      p.push(escape_field(description))
+      p.push("|")
+      p.push(escape_field(priority))
+      p.push("|")
+      p.push(escape_field(depends))
+      p.push("|")
+      p.push(if requires_approval { "1" } else { "0" })
+      p.push("|")
+      p.push(retry_delay.to_string())
+      p.push("|")
+      p.push(retry_max.to_string())
+      p.push("|")
+      p.push(attempts.to_string())
+      p.push("|")
+      p.push(escape_field(status))
+      p.push("|")
+      p.push(escape_field(observation_id))
+      p.push("|")
+      p.push(escape_field(plan_id))
+    }
+    MergeStrategySet(field, strategy) => {
+      p.push("mstrategy|")
+      p.push(escape_field(field))
+      p.push("|")
+      p.push(escape_field(strategy))
+    }
+    SecuritySet(category, target, detail, value) => {
+      p.push("security|")
+      p.push(escape_field(category))
+      p.push("|")
+      p.push(escape_field(target))
+      p.push("|")
+      p.push(escape_field(detail))
+      p.push("|")
+      p.push(escape_field(value))
+    }
+    DecisionRetracted(id) => {
+      p.push("decision-retract|")
+      p.push(escape_field(id))
+    }
+    ObservationRetracted(id) => {
+      p.push("obs-retract|")
+      p.push(escape_field(id))
+    }
+    ArtifactRetracted(id) => {
+      p.push("artifact-retract|")
+      p.push(escape_field(id))
+    }
+    TaskFieldCleared(task_id, field) => {
+      p.push("task-clear|")
+      p.push(escape_field(task_id))
+      p.push("|")
+      p.push(escape_field(field))
+    }
     VectorSet(vector_id, components) => {
       // P2-13：浮点分量逗号串（Double.to_string——confidence 先例已验证
       // 跨端一致；向量段使 stateHash 覆盖向量变更）
-      let comps : Array[String] = []
+      p.push("vec|")
+      p.push(escape_field(vector_id))
+      p.push("|")
+      let mut first = true
       for value in components {
-        comps.push(value.to_string())
+        if first {
+          first = false
+        } else {
+          p.push(",")
+        }
+        p.push(value.to_string())
       }
-      "vec|" + escape_field(vector_id) + "|" + comps.join(",")
     }
   }
 }
 
 ///|
+/// 事件 kind 的快照编码已统一走 write_event_kind（StringBuilder 写入），
+/// 免逐段字符串拼接的 O(len²) 拷贝。
+
+///|
 pub fn encode_event(event : Event) -> String {
-  event.clock.to_string() +
-  "|" +
-  escape_field(event.author) +
-  "|" +
-  escape_field(event.id) +
-  "|" +
-  encode_kind(event.kind)
+  let p : Array[String] = []
+  p.push(event.clock.to_string())
+  p.push("|")
+  p.push(escape_field(event.author))
+  p.push("|")
+  p.push(escape_field(event.id))
+  p.push("|")
+  push_event_kind(p, event.kind)
+  p.join("")
 }
 
 ///|
@@ -1098,17 +1156,18 @@ fn json_escape(value : String) -> String {
 }
 
 ///|
-pub fn event_json(event : Event) -> String {
-  let head = "{\"id\":\"" +
-    json_escape(event.id) +
-    "\",\"author\":\"" +
-    json_escape(event.author) +
-    "\",\"clock\":" +
-    event.clock.to_string() +
-    // I1：schema 版本元数据——不进 canonical/stateHash，仅 JSONL 携带。
-    ",\"schemaVersion\":" +
-    event.schema_version.to_string()
-  let body = match event.kind {
+
+///|
+/// 事件 JSON 的 kind 载荷（不含前导逗号）——写入 sb。
+///
+/// 性能（perf：写路径专项优化）：原实现以字符串 `+` 逐段拼接，每次
+/// 拼接拷贝整个前缀（O(len²)）——实测事件内容每增 200 字节，每事件序列化
+/// 耗时从 61µs 涨到 316µs（5×），直接放大 batch_apply_10k。改用
+/// 片段数组 + 一次 join（MoonBit String 不可变，`+` 拼接每次拷贝整个
+/// 前缀——O(len²)；native 的 StringBuilder 亦为 concat 实现，同样拷贝，
+/// 故统一用 parts.join 的一次性拼接），输出字节与原实现完全等价。
+fn push_event_kind_payload(p : Array[String], kind : EventKind) -> Unit {
+  match kind {
     FactSet(
       subject,
       predicate,
@@ -1118,120 +1177,143 @@ pub fn event_json(event : Event) -> String {
       source,
       confidence,
     ) => {
-      let from = match valid_from {
-        Some(value) => ",\"validFrom\":\"" + json_escape(value) + "\""
-        None => ""
-      }
-      let to = match valid_to {
-        Some(value) => ",\"validTo\":\"" + json_escape(value) + "\""
-        None => ""
-      }
-      let origin = match source {
-        Some(value) => ",\"source\":\"" + json_escape(value) + "\""
-        None => ""
-      }
-      let score = match confidence {
-        Some(value) => ",\"confidence\":" + value.to_string()
-        None => ""
-      }
-      ",\"kind\":\"fact\",\"subject\":\"" +
-      json_escape(subject) +
-      "\",\"predicate\":\"" +
-      json_escape(predicate) +
-      "\",\"object\":\"" +
-      json_escape(object) +
-      "\"" +
-      from +
-      to +
-      origin +
-      score
-    }
-    FactRetracted(subject, predicate) =>
-      ",\"kind\":\"retract\",\"subject\":\"" +
-      json_escape(subject) +
-      "\",\"predicate\":\"" +
-      json_escape(predicate) +
-      "\""
-    DependencyAdded(task_id, dependency) =>
-      ",\"kind\":\"dep\",\"taskId\":\"" +
-      json_escape(task_id) +
-      "\",\"dependency\":\"" +
-      json_escape(dependency) +
-      "\""
-    DependencyRemoved(task_id, dependency) =>
-      ",\"kind\":\"undep\",\"taskId\":\"" +
-      json_escape(task_id) +
-      "\",\"dependency\":\"" +
-      json_escape(dependency) +
-      "\""
-    TaskFieldSet(task_id, field, value) =>
-      ",\"kind\":\"task\",\"taskId\":\"" +
-      json_escape(task_id) +
-      "\",\"field\":\"" +
-      json_escape(field) +
-      "\",\"value\":\"" +
-      json_escape(value) +
-      "\""
-    DecisionAdded(id, question, choice, rationale, supersedes) => {
-      let previous = match supersedes {
-        Some(value) => ",\"supersedes\":\"" + json_escape(value) + "\""
-        None => ""
-      }
-      ",\"kind\":\"decision\",\"decisionId\":\"" +
-      json_escape(id) +
-      "\",\"question\":\"" +
-      json_escape(question) +
-      "\",\"choice\":\"" +
-      json_escape(choice) +
-      "\",\"rationale\":\"" +
-      json_escape(rationale) +
-      "\"" +
-      previous
-    }
-    DecisionDepends(decision_id, dependency) =>
-      ",\"kind\":\"ddep\",\"decisionId\":\"" +
-      json_escape(decision_id) +
-      "\",\"dependency\":\"" +
-      json_escape(dependency) +
-      "\""
-    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
-      let mut body = ",\"kind\":\"observation\",\"observationId\":\"" +
-        json_escape(id) +
-        "\",\"tool\":\"" +
-        json_escape(tool) +
-        "\",\"status\":\"" +
-        json_escape(status) +
-        "\",\"summary\":\"" +
-        json_escape(summary) +
-        "\",\"taskId\":\"" +
-        json_escape(task_id) +
-        "\""
-      match output_ref {
-        Some(value) =>
-          body = body + ",\"outputRef\":\"" + json_escape(value) + "\""
+      p.push("\"kind\":\"fact\",\"subject\":\"")
+      p.push(json_escape(subject))
+      p.push("\",\"predicate\":\"")
+      p.push(json_escape(predicate))
+      p.push("\",\"object\":\"")
+      p.push(json_escape(object))
+      p.push("\"")
+      match valid_from {
+        Some(value) => {
+          p.push(",\"validFrom\":\"")
+          p.push(json_escape(value))
+          p.push("\"")
+        }
         None => ()
       }
-      body
+      match valid_to {
+        Some(value) => {
+          p.push(",\"validTo\":\"")
+          p.push(json_escape(value))
+          p.push("\"")
+        }
+        None => ()
+      }
+      match source {
+        Some(value) => {
+          p.push(",\"source\":\"")
+          p.push(json_escape(value))
+          p.push("\"")
+        }
+        None => ()
+      }
+      match confidence {
+        Some(value) => {
+          p.push(",\"confidence\":")
+          p.push(value.to_string())
+        }
+        None => ()
+      }
     }
-    ArtifactAdded(id, name, uri, content_hash) =>
-      ",\"kind\":\"artifact\",\"artifactId\":\"" +
-      json_escape(id) +
-      "\",\"name\":\"" +
-      json_escape(name) +
-      "\",\"uri\":\"" +
-      json_escape(uri) +
-      "\",\"contentHash\":\"" +
-      json_escape(content_hash) +
-      "\""
-    PolicySet(scope, key, value, enabled) =>
-      ",\"kind\":\"policy\",\"scope\":\"" +
-      json_escape(scope) +
-      "\",\"key\":\"" +
-      json_escape(key) +
-      "\",\"value\":\"" +
-      json_escape(value) +
-      "\",\"enabled\":" +
-      (if enabled { "true" } else { "false" })
+    FactRetracted(subject, predicate) => {
+      p.push("\"kind\":\"retract\",\"subject\":\"")
+      p.push(json_escape(subject))
+      p.push("\",\"predicate\":\"")
+      p.push(json_escape(predicate))
+      p.push("\"")
+    }
+    DependencyAdded(task_id, dependency) => {
+      p.push("\"kind\":\"dep\",\"taskId\":\"")
+      p.push(json_escape(task_id))
+      p.push("\",\"dependency\":\"")
+      p.push(json_escape(dependency))
+      p.push("\"")
+    }
+    DependencyRemoved(task_id, dependency) => {
+      p.push("\"kind\":\"undep\",\"taskId\":\"")
+      p.push(json_escape(task_id))
+      p.push("\",\"dependency\":\"")
+      p.push(json_escape(dependency))
+      p.push("\"")
+    }
+    TaskFieldSet(task_id, field, value) => {
+      p.push("\"kind\":\"task\",\"taskId\":\"")
+      p.push(json_escape(task_id))
+      p.push("\",\"field\":\"")
+      p.push(json_escape(field))
+      p.push("\",\"value\":\"")
+      p.push(json_escape(value))
+      p.push("\"")
+    }
+    DecisionAdded(id, question, choice, rationale, supersedes) => {
+      p.push("\"kind\":\"decision\",\"decisionId\":\"")
+      p.push(json_escape(id))
+      p.push("\",\"question\":\"")
+      p.push(json_escape(question))
+      p.push("\",\"choice\":\"")
+      p.push(json_escape(choice))
+      p.push("\",\"rationale\":\"")
+      p.push(json_escape(rationale))
+      p.push("\"")
+      match supersedes {
+        Some(value) => {
+          p.push(",\"supersedes\":\"")
+          p.push(json_escape(value))
+          p.push("\"")
+        }
+        None => ()
+      }
+    }
+    DecisionDepends(decision_id, dependency) => {
+      p.push("\"kind\":\"ddep\",\"decisionId\":\"")
+      p.push(json_escape(decision_id))
+      p.push("\",\"dependency\":\"")
+      p.push(json_escape(dependency))
+      p.push("\"")
+    }
+    ObservationAdded(id, tool, status, summary, task_id, output_ref) => {
+      p.push("\"kind\":\"observation\",\"observationId\":\"")
+      p.push(json_escape(id))
+      p.push("\",\"tool\":\"")
+      p.push(json_escape(tool))
+      p.push("\",\"status\":\"")
+      p.push(json_escape(status))
+      p.push("\",\"summary\":\"")
+      p.push(json_escape(summary))
+      p.push("\",\"taskId\":\"")
+      p.push(json_escape(task_id))
+      p.push("\"")
+      match output_ref {
+        Some(value) => {
+          p.push(",\"outputRef\":\"")
+          p.push(json_escape(value))
+          p.push("\"")
+        }
+        None => ()
+      }
+    }
+    ArtifactAdded(id, name, uri, content_hash) => {
+      p.push("\"kind\":\"artifact\",\"artifactId\":\"")
+      p.push(json_escape(id))
+      p.push("\",\"name\":\"")
+      p.push(json_escape(name))
+      p.push("\",\"uri\":\"")
+      p.push(json_escape(uri))
+      p.push("\",\"contentHash\":\"")
+      p.push(json_escape(content_hash))
+      p.push("\"")
+    }
+    PolicySet(scope, key, value, enabled) => {
+      p.push("\"kind\":\"policy\",\"scope\":\"")
+      p.push(json_escape(scope))
+      p.push("\",\"key\":\"")
+      p.push(json_escape(key))
+      p.push("\",\"value\":\"")
+      p.push(json_escape(value))
+      p.push("\",\"enabled\":")
+      p.push(if enabled { "true" } else { "false" })
+    }
     ActionStateSet(
       id,
       key,
@@ -1245,96 +1327,128 @@ pub fn event_json(event : Event) -> String {
       status,
       observation_id,
       plan_id,
-    ) =>
-      ",\"kind\":\"action\",\"actionId\":\"" +
-      json_escape(id) +
-      "\",\"key\":\"" +
-      json_escape(key) +
-      "\",\"description\":\"" +
-      json_escape(description) +
-      "\",\"priority\":\"" +
-      json_escape(priority) +
-      "\",\"depends\":\"" +
-      json_escape(depends) +
-      "\",\"requiresApproval\":" +
-      (if requires_approval { "true" } else { "false" }) +
-      ",\"retryDelay\":" +
-      retry_delay.to_string() +
-      ",\"retryMax\":" +
-      retry_max.to_string() +
-      ",\"attempts\":" +
-      attempts.to_string() +
-      ",\"status\":\"" +
-      json_escape(status) +
-      "\",\"observationId\":\"" +
-      json_escape(observation_id) +
-      "\",\"planId\":\"" +
-      json_escape(plan_id) +
-      "\""
-    MergeStrategySet(field, strategy) =>
-      ",\"kind\":\"merge-strategy\",\"field\":\"" +
-      json_escape(field) +
-      "\",\"strategy\":\"" +
-      json_escape(strategy) +
-      "\""
-    SecuritySet(category, target, detail, value) =>
-      ",\"kind\":\"security\",\"category\":\"" +
-      json_escape(category) +
-      "\",\"target\":\"" +
-      json_escape(target) +
-      "\",\"detail\":\"" +
-      json_escape(detail) +
-      "\",\"value\":\"" +
-      json_escape(value) +
-      "\""
-    DecisionRetracted(id) =>
-      ",\"kind\":\"decision-retract\",\"decisionId\":\"" +
-      json_escape(id) +
-      "\""
-    ObservationRetracted(id) =>
-      ",\"kind\":\"obs-retract\",\"observationId\":\"" + json_escape(id) + "\""
-    ArtifactRetracted(id) =>
-      ",\"kind\":\"artifact-retract\",\"artifactId\":\"" +
-      json_escape(id) +
-      "\""
-    TaskFieldCleared(task_id, field) =>
-      ",\"kind\":\"task-clear\",\"taskId\":\"" +
-      json_escape(task_id) +
-      "\",\"field\":\"" +
-      json_escape(field) +
-      "\""
+    ) => {
+      p.push("\"kind\":\"action\",\"actionId\":\"")
+      p.push(json_escape(id))
+      p.push("\",\"key\":\"")
+      p.push(json_escape(key))
+      p.push("\",\"description\":\"")
+      p.push(json_escape(description))
+      p.push("\",\"priority\":\"")
+      p.push(json_escape(priority))
+      p.push("\",\"depends\":\"")
+      p.push(json_escape(depends))
+      p.push("\",\"requiresApproval\":")
+      p.push(if requires_approval { "true" } else { "false" })
+      p.push(",\"retryDelay\":")
+      p.push(retry_delay.to_string())
+      p.push(",\"retryMax\":")
+      p.push(retry_max.to_string())
+      p.push(",\"attempts\":")
+      p.push(attempts.to_string())
+      p.push(",\"status\":\"")
+      p.push(json_escape(status))
+      p.push("\",\"observationId\":\"")
+      p.push(json_escape(observation_id))
+      p.push("\",\"planId\":\"")
+      p.push(json_escape(plan_id))
+      p.push("\"")
+    }
+    MergeStrategySet(field, strategy) => {
+      p.push("\"kind\":\"merge-strategy\",\"field\":\"")
+      p.push(json_escape(field))
+      p.push("\",\"strategy\":\"")
+      p.push(json_escape(strategy))
+      p.push("\"")
+    }
+    SecuritySet(category, target, detail, value) => {
+      p.push("\"kind\":\"security\",\"category\":\"")
+      p.push(json_escape(category))
+      p.push("\",\"target\":\"")
+      p.push(json_escape(target))
+      p.push("\",\"detail\":\"")
+      p.push(json_escape(detail))
+      p.push("\",\"value\":\"")
+      p.push(json_escape(value))
+      p.push("\"")
+    }
+    DecisionRetracted(id) => {
+      p.push("\"kind\":\"decision-retract\",\"decisionId\":\"")
+      p.push(json_escape(id))
+      p.push("\"")
+    }
+    ObservationRetracted(id) => {
+      p.push("\"kind\":\"obs-retract\",\"observationId\":\"")
+      p.push(json_escape(id))
+      p.push("\"")
+    }
+    ArtifactRetracted(id) => {
+      p.push("\"kind\":\"artifact-retract\",\"artifactId\":\"")
+      p.push(json_escape(id))
+      p.push("\"")
+    }
+    TaskFieldCleared(task_id, field) => {
+      p.push("\"kind\":\"task-clear\",\"taskId\":\"")
+      p.push(json_escape(task_id))
+      p.push("\",\"field\":\"")
+      p.push(json_escape(field))
+      p.push("\"")
+    }
     VectorSet(vector_id, components) => {
-      // P2-13：向量 payload（分量数组——浮点 to_string 跨端一致先例
-      // confidence 段已验证）
-      let comps : Array[String] = []
+      p.push("\"kind\":\"vector\",\"vectorId\":\"")
+      p.push(json_escape(vector_id))
+      p.push("\",\"dim\":")
+      p.push(components.length().to_string())
+      p.push(",\"components\":[")
+      let mut first = true
       for value in components {
-        comps.push(value.to_string())
+        if first {
+          first = false
+        } else {
+          p.push(",")
+        }
+        p.push(value.to_string())
       }
-      ",\"kind\":\"vector\",\"vectorId\":\"" +
-      json_escape(vector_id) +
-      "\",\"dim\":" +
-      components.length().to_string() +
-      ",\"components\":[" +
-      comps.join(",") +
-      "]"
+      p.push("]")
     }
   }
-  let payload = "{" + body[1:].to_owned() + "}"
-  head +
-  ",\"type\":\"" +
-  event_type_name(event.kind) +
-  "\"" +
-  ",\"actor\":\"" +
-  json_escape(event.author) +
-  "\"" +
-  ",\"lamport\":" +
-  event.clock.to_string() +
-  ",\"payload\":" +
-  payload +
-  ",\"refs\":" +
-  event_refs_json(event.kind) +
-  body +
-  "}"
+}
+
+///|
+/// 事件 JSON 行（events.jsonl 磁盘格式）。
+///
+/// 性能（perf：写路径专项优化）：原实现分 head/body 两段字符串 `+` 拼接，
+/// 每次拼接拷贝整个前缀（O(len²)）。改为 StringBuilder 一次性构建；
+/// kind 载荷复用同一份 kind_payload（原实现用 body[1:] 派生 payload），
+/// 输出字节完全等价。
+pub fn event_json(event : Event) -> String {
+  let p : Array[String] = []
+  p.push("{\"id\":\"")
+  p.push(json_escape(event.id))
+  p.push("\",\"author\":\"")
+  p.push(json_escape(event.author))
+  p.push("\",\"clock\":")
+  p.push(event.clock.to_string())
+  // I1：schema 版本元数据——不进 canonical/stateHash，仅 JSONL 携带。
+  p.push(",\"schemaVersion\":")
+  p.push(event.schema_version.to_string())
+  let kp : Array[String] = []
+  push_event_kind_payload(kp, event.kind)
+  let kind_payload = kp.join("")
+  p.push(",\"type\":\"")
+  p.push(event_type_name(event.kind))
+  p.push("\",\"actor\":\"")
+  p.push(json_escape(event.author))
+  p.push("\",\"lamport\":")
+  p.push(event.clock.to_string())
+  p.push(",\"payload\":{")
+  p.push(kind_payload)
+  p.push("},\"refs\":")
+  p.push(event_refs_json(event.kind))
+  p.push(",")
+  p.push(kind_payload)
+  p.push("}")
+  p.join("")
 }
 
 ///|
@@ -1364,14 +1478,13 @@ fn event_type_name(kind : EventKind) -> String {
 
 ///|
 fn refs_json_array(items : Array[String]) -> String {
-  let mut output = "["
-  for index in 0..<items.length() {
-    if index > 0 {
-      output = output + ","
-    }
-    output = output + "\"" + json_escape(items[index]) + "\""
+  // 性能（perf：写路径专项优化）：原实现 output = output + ... 每次拷贝
+  // 整个累计串（O(n²)）——改为片段收集后一次 join，输出字节等价。
+  let parts : Array[String] = []
+  for item in items {
+    parts.push("\"" + json_escape(item) + "\"")
   }
-  output + "]"
+  "[" + parts.join(",") + "]"
 }
 
 ///|

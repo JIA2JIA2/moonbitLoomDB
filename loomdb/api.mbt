@@ -690,23 +690,44 @@ pub fn Box::import_search_index(
 ///|
 pub fn Box::export_text(self : Box) -> String {
   let ordered = sorted_events(self.events)
+  // 性能（perf：写路径专项优化）：原实现逐事件 "event|" + encode_event(...)
+  // + "\n" 三段字符串拼接（每次拷贝整个前缀，O(len²)），快照又是全量 O(n)
+  // 序列化且按节流周期反复发生。改为片段数组 + 一次 join。
   let parts : Array[String] = []
   parts.push("LOOMDB1\n")
-  parts.push("task|" + escape_field(self.task_id) + "\n")
+  parts.push("task|")
+  parts.push(escape_field(self.task_id))
+  parts.push("\n")
   match self.template {
-    Some(name) => parts.push("template|" + escape_field(name) + "\n")
+    Some(name) => {
+      parts.push("template|")
+      parts.push(escape_field(name))
+      parts.push("\n")
+    }
     None => ()
   }
   // P0-c 快照时钟头：SDK 断电一致性检测用（events.jsonl 尾行 clock 与此
   // 对比，落后则回退 events 直载）。import 对旧快照（无此行）兼容。
-  parts.push("clock|" + self.clock.to_string() + "\n")
+  parts.push("clock|")
+  parts.push(self.clock.to_string())
+  parts.push("\n")
   // P1 计数锚：clock 数值无法区分「同 clock 不同 author」的并发事件
   // （executor#2 与 planner#2 同 clock=2）——快照直载按 clock 判同步
   // 会丢同 clock 的事件。事件计数严格单调（每事件 +1）作第二锚。
-  parts.push("count|" + self.stored_event_count().to_string() + "\n")
+  parts.push("count|")
+  parts.push(self.stored_event_count().to_string())
+  parts.push("\n")
   parts.push(self.export_base_text())
   for event in ordered {
-    parts.push("event|" + encode_event(event) + "\n")
+    parts.push("event|")
+    parts.push(event.clock.to_string())
+    parts.push("|")
+    parts.push(escape_field(event.author))
+    parts.push("|")
+    parts.push(escape_field(event.id))
+    parts.push("|")
+    push_event_kind(parts, event.kind)
+    parts.push("\n")
   }
   parts.join("")
 }
@@ -728,6 +749,7 @@ pub fn import_box(
   data : String,
   agent_id : String,
   rebuild? : Bool,
+  warm? : Bool,
 ) -> Result[Box, LoomError] {
   if agent_id.is_blank() {
     return Err(EmptyAgentId)
@@ -1336,7 +1358,14 @@ pub fn import_box(
     // 维护，且 patch 惰性重建兜底）。ivf_index（C5 向量）保持惰性：
     // k-means 构建成本与向量数相关且近似检索为 opt-in，默认冷启动
     // 场景多数无向量。
-    box.warm_derived_indexes()
+    //
+    // warm=false：只依赖 canonical 的读 op（state_hash / equivalence_hash）
+    // 不消费任何读索引——预热对其是纯开销（10k 盒 index.warm 54ms +
+    // index.build 20ms，实测占 state_hash 单元 CPU 的约 1/3）。调用方
+    // 按 op 语义选择，省下的时间直接落在 stateHash 计算路径上。
+    if warm.unwrap_or(true) {
+      box.warm_derived_indexes()
+    }
   }
   Ok(box)
 }

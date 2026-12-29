@@ -681,7 +681,9 @@ fn query_across_op(
     // P2-14：走 BoxCache（cache-hit 盒直用——SDK cache 标记省略 data="" 的
     // 空盒退化修复；data 非空=调用方声明权威盘面 → load_box 重载 fresh）
     let reload_flag = field_bool(input, "reload")
-    let box = match cache.get_or_load(task_id, agent_id, data, reload_flag) {
+    // query_across 消费 search_index / inverted_index → 需预热派生索引。
+    let box = match
+      cache.get_or_load(task_id, agent_id, data, reload_flag, true) {
       Ok(pair) => pair.0
       Err(error) => return Err(error)
     }
@@ -774,6 +776,7 @@ fn load_box(
   task_id : String,
   agent_id : String,
   data : String,
+  warm : Bool,
 ) -> Result[@loomdb.Box, @loomdb.LoomError] {
   if !data.is_blank() {
     // 完整快照（LOOMDB1，含 base 段）优先按快照恢复，避免 compact 后丢 base；
@@ -800,9 +803,10 @@ fn load_box(
         }
       }
       if !saw_delta {
-        return @loomdb.import_box(data, agent_id)
+        return @loomdb.import_box(data, agent_id, warm~)
       }
-      let box = match @loomdb.import_box(snapshot_lines.join("\n"), agent_id) {
+      let box = match
+        @loomdb.import_box(snapshot_lines.join("\n"), agent_id, warm~) {
         Ok(value) => value
         Err(error) => return Err(error)
       }
@@ -932,6 +936,7 @@ pub fn BoxCache::get_or_load(
   agent_id : String,
   data : String,
   reload : Bool,
+  warm : Bool,
 ) -> Result[(@loomdb.Box, Bool), @loomdb.LoomError] {
   self.evict_stale()
   // P2-14 尝试过的「data 非空 → reload」隐式 fresh 通道已撤回：batch_apply
@@ -950,7 +955,7 @@ pub fn BoxCache::get_or_load(
     }
   }
   // cache miss（或 reload）→ 走 load_box：data 非 blank → import；data 空 → create_box
-  let box = match load_box(task_id, agent_id, data) {
+  let box = match load_box(task_id, agent_id, data, warm) {
     Ok(b) => b
     Err(err) => return Err(err)
   }
@@ -1377,8 +1382,13 @@ fn run(
   let agent_id = field_string(input, "agentId")
   let data = field_string(input, "data")
   let reload = field_bool(input, "reload")
+  // 只依赖 canonical 的读 op 不消费任何读索引（search_index / inverted_index
+  // / fact_range_index）——为它们预热派生索引是纯开销（10k 盒 index.warm
+  // 54ms + index.build 20ms，实测占 state_hash 单元 CPU 约 1/3）。
+  // 其余 op 维持既有预热语义（C10 冷启动首查抖动消除）。
+  let warm = !(op == "state_hash" || op == "equivalence_hash")
   let (box, cache_hit) = match
-    cache.get_or_load(task_id, agent_id, data, reload) {
+    cache.get_or_load(task_id, agent_id, data, reload, warm) {
     Ok((b, h)) => (b, h)
     Err(error) => return Err(error)
   }

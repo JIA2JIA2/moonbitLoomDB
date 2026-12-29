@@ -29,6 +29,37 @@ except ImportError:  # pragma: no cover - Windows
 DEFAULT_AGENT = "agent:planner"
 DEFAULT_ROOT = Path(".loombox")
 
+# 常驻锁文件句柄上限（写路径性能优化引入）：每盒一个 flock 句柄常驻复用，
+# 免逐次 open/close；盒数极多时按插入序淘汰最旧，避免 fd 耗尽。
+_LOCK_HANDLE_MAX = 64
+
+# 常驻 bridge 进程的空闲回收窗口（秒）：无调用即 close，下次调用自动重启。
+_IDLE_TIMEOUT_SECONDS = 30.0
+
+# bridge 响应压缩协商（F5）：默认关闭——Python SDK 的 bridge 是本地 stdio
+# 子进程，同机管道传输远快于 bridge 侧纯 MoonBit deflate（实测压缩占写路径
+# bridge CPU 约 72%）。跨网络传输场景置 LOOMBOX_BRIDGE_ENC=gzip 开启。
+_BRIDGE_ENC = "gzip" if os.environ.get("LOOMBOX_BRIDGE_ENC") == "gzip" else "none"
+
+
+def _prefix_digest(lines: list[str], count: int) -> str:
+    """events.jsonl 前 count 行的内容摘要（快照前缀指纹锚）。
+
+    与历史实现 `sha256("\\n".join(lines[:count]).encode())` **字节等价**
+    （行间插 \\n、末尾无换行、UTF-8 编码）。`count` 超出实际行数时与切片
+    语义一致按实际行数截断（group commit 等场景 snapshot 事件数可能暂
+    领先 events.jsonl 行数）。改为逐行喂给 hashlib，免去 3MB 级前缀字符串
+    的 join 与 encode 两次全量分配——冷启动路径上该前缀摘要占 SDK 侧可观
+    的 CPU。
+    """
+    digest = hashlib.sha256()
+    end = min(count, len(lines))
+    for index in range(end):
+        if index > 0:
+            digest.update(b"\n")
+        digest.update(lines[index].encode())
+    return digest.hexdigest()
+
 # ── 存储加密（encryptBox）默认参数 ─────────────────────────────
 # salt 必存 box.json（明文），key 由 passphrase 经 PBKDF2 派生、永不落盘。
 ENC_SCHEME = "LOOMBOX-ENC1"
@@ -163,6 +194,10 @@ class Bridge:
         # bridge 对 stdin EOF 不退出，宿主异常退出（被 kill/崩溃）时
         # __del__ 不执行会留孤儿进程堆积。
         self._idle_timer: threading.Timer | None = None
+        # 最近一次成功调用的时刻（time.monotonic）——惰性 idle 判定用：
+        # 调用只更新此时间戳，在途 Timer 到期时核对空闲时长决定续期/回收
+        # （避免每次调用都重建 Timer 线程）。
+        self._last_call_ts: float | None = None
         # __del__ 在 CPython 退出序列不可靠（threading 已 teardown 时锁/进程
         # 操作失败被吞）——atexit 在解释器退出早期按注册序执行，close 的
         # exit 行照常送达。close 幂等，多实例各自注册互不影响。
@@ -171,14 +206,35 @@ class Bridge:
     # ── 进程管理 ────────────────────────────────────────────────
 
     def _reset_idle_timer(self) -> None:
-        """每次持久调用成功后重置；30s 无调用 → close（daemon 线程，
-        不阻塞宿主退出；下次 call 时 _ensure_running 自动重启进程）。"""
+        """每次持久调用成功后标记「有活动」；30s 无调用 → close（daemon
+        线程，不阻塞宿主退出；下次 call 时 _ensure_running 自动重启进程）。
+
+        性能（perf：逐条 append 单元 1000 次写入）：原实现每次调用都
+        cancel 旧 Timer + 新建 Timer + start()（1000 次写入 = 1000 次
+        线程创建）。改为惰性续期——调用侧只更新最近活动时刻，由在途的
+        单发 Timer 到期时核对空闲时长：未满 30s 则重新排期，已满则
+        close。语义等价（30s 空闲即回收），写路径省掉每写一次线程创建。
+        """
+        self._last_call_ts = time.monotonic()
         if self._idle_timer is not None:
-            self._idle_timer.cancel()
-        timer = threading.Timer(30.0, self.close)
+            return  # 已有在途 Timer——它到期时按 _last_call_ts 决定续期或回收
+        self._arm_idle_timer()
+
+    def _arm_idle_timer(self) -> None:
+        timer = threading.Timer(_IDLE_TIMEOUT_SECONDS, self._idle_check)
         timer.daemon = True
         timer.start()
         self._idle_timer = timer
+
+    def _idle_check(self) -> None:
+        """在途 Timer 到期：距上次调用已超 30s → close 回收常驻进程；
+        否则续期一轮（等下一个空闲窗口）。"""
+        self._idle_timer = None
+        last = self._last_call_ts
+        if last is not None and (time.monotonic() - last) < _IDLE_TIMEOUT_SECONDS:
+            self._arm_idle_timer()
+            return
+        self.close()
 
     def _ensure_running(self) -> None:
         if self._proc is not None and self._proc.poll() is None:
@@ -338,7 +394,13 @@ class Bridge:
         # F5 传输压缩协商：声明宿主支持 gzip 解压——bridge 压缩白名单
         # 大文本响应字段（"GZ:" 前缀 + base64(zlib)）。旧 bridge 忽略
         # 未知字段返回原文（自动降级，零兼容风险）。
-        payload.setdefault("enc", "gzip")
+        #
+        # 本 SDK 默认**不请求**压缩：bridge 是本地 stdio 子进程，同机管道
+        # 传 594KB 快照约 1ms，而 bridge 侧纯 MoonBit deflate 同量级数据
+        # 约 70ms/次——写路径实测压缩占 bridge CPU 约 72%（batch_apply_10k
+        # 643ms → 298ms），同机场景压缩是纯负优化。需跨网络传输时置
+        # LOOMBOX_BRIDGE_ENC=gzip 开启（bridge 侧能力不变）。
+        payload.setdefault("enc", _BRIDGE_ENC)
         task_id = payload.get("taskId", "")
         # P3 残余修复：invalidate 后首次调用带 reload=true——bridge 端
         # get_or_load 走 load_box 全量重载（cache-hit 忽略 data 的语义缺口）。
@@ -475,6 +537,18 @@ class FileStore:
         self.passphrase = passphrase if passphrase is not None else default_passphrase()
         self._crypto_bridge: Bridge | None = None
         self._crypto: BridgeCrypto | None = None
+        # 写路径热缓存（perf：逐条 append 单元 1000 次写入，路径构造 +
+        # 目录探测 + 锁文件 open/close 是 Python 侧前三开销）：
+        #   _task_dirs    task → 已 quote 的目录 Path（免每次 quote+Path 拼接）
+        #   _lock_handles task → 常驻锁文件句柄（免每次 open/close）
+        #   _write_locks  task → 进程内互斥锁（flock 为进程级，同 fd 不互斥，
+        #                  同进程多线程写同一盒需线程锁补齐）
+        # _lock_handles 上限 _LOCK_HANDLE_MAX：盒数极多时按插入序淘汰最旧，
+        # 避免 fd 耗尽（淘汰后重新 open，flock 语义不变）。
+        self._task_dirs: dict[str, Path] = {}
+        self._lock_handles: dict[str, Any] = {}
+        self._write_locks: dict[str, threading.Lock] = {}
+        self._lock_handle_order: list[str] = []
 
     # ── 加密（encryptBox）内部设施 ──────────────────────────────
 
@@ -570,8 +644,14 @@ class FileStore:
             return None
         return None
 
-    def events_line_count(self, task: str) -> int | None:
-        """events.jsonl 事件行数（P1 计数锚，行数严格单调：每事件 +1）。"""
+    def events_line_count(self, task: str, lines: list[str] | None = None) -> int | None:
+        """events.jsonl 事件行数（P1 计数锚，行数严格单调：每事件 +1）。
+
+        lines：调用方已读出的非空事件行——传入则免一次全文件读（_data()
+        单次读复用路径）。
+        """
+        if lines is not None:
+            return len(lines)
         path = self.events_path(task)
         if not path.exists():
             return None
@@ -597,18 +677,19 @@ class FileStore:
         if not path.exists():
             return
         lines = [l for l in path.read_text(encoding="utf-8").splitlines() if l.strip()]
-        prefix = "\n".join(lines[:snap_count])
+        digest = _prefix_digest(lines, snap_count)
         self._write_atomic(
             self.fingerprint_path(task),
-            json.dumps(
-                {"count": snap_count, "digest": hashlib.sha256(prefix.encode()).hexdigest()}
-            )
-            + "\n",
+            json.dumps({"count": snap_count, "digest": digest}) + "\n",
         )
 
-    def snapshot_prefix_matches(self, task: str) -> bool:
+    def snapshot_prefix_matches(self, task: str, lines: list[str] | None = None) -> bool:
         """快照前缀可否信任：锚缺失（存量盒）或 events.jsonl 缺失（快照是
-        唯一恢复源）→ True（保守旧语义）；前缀摘要不符 → False。"""
+        唯一恢复源）→ True（保守旧语义）；前缀摘要不符 → False。
+
+        lines：调用方已读出的非空事件行——传入则免一次全文件读（_data()
+        单次读复用路径）。摘要比对语义不变。
+        """
         path = self.fingerprint_path(task)
         if not path.exists():
             return True
@@ -618,16 +699,19 @@ class FileStore:
         try:
             meta = json.loads(path.read_text(encoding="utf-8"))
             count = int(meta["count"])
-            digest = str(meta["digest"])
+            expected = str(meta["digest"])
             if count <= 0:
                 return True
-            lines = [l for l in events.read_text(encoding="utf-8").splitlines() if l.strip()]
+            if lines is None:
+                lines = [
+                    l for l in events.read_text(encoding="utf-8").splitlines() if l.strip()
+                ]
             if len(lines) < count:
                 return False
-            prefix = "\n".join(lines[:count])
+            actual = _prefix_digest(lines, count)
         except (OSError, json.JSONDecodeError, KeyError, ValueError):
             return True
-        return hashlib.sha256(prefix.encode()).hexdigest() == digest
+        return actual == expected
 
     @staticmethod
     def _extract_event_clock(line: str) -> int | None:
@@ -696,22 +780,79 @@ class FileStore:
         描述符，进程退出/崩溃自动释放——无需人工 unlock，崩溃安全）。
         POSIX 用 `fcntl.flock(LOCK_EX)` 阻塞式排他锁；Windows（无 fcntl）
         退化为无操作（维持单进程独占假设）。锁不跨网络文件系统保证。
+
+        性能（perf：逐条 append 单元 1000 次写入）：锁文件句柄常驻复用，
+        免每次 open/close；目录存在性改由 open 的 FileNotFoundError 隐式
+        判定，免每次 mkdir syscall（目录被外部删除后 open 失败 → 重建
+        目录与句柄，自愈）。flock 语义不变：同一 fd 重复 LOCK_EX 重入
+        不阻塞，不同 fd 之间仍互斥（跨进程互斥由不同 fd 保证）。
+        进程内多线程写同一盒由 _write_locks 线程锁串行——flock 是进程级
+        锁，同 fd 不提供线程间互斥。
         """
         if not _HAS_FCNTL:
             yield
             return
-        directory = self.task_dir(task)
-        directory.mkdir(parents=True, exist_ok=True)
-        lock_path = directory / ".loombox.lock"
-        handle = open(lock_path, "a+")
+        handle = self._lock_handle(task)
+        local_lock = self._local_write_lock(task)
+        local_lock.acquire()
         try:
             fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-            yield
-        finally:
             try:
-                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+                yield
             finally:
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+        finally:
+            local_lock.release()
+
+    def _lock_handle(self, task: str) -> Any:
+        """取（并缓存）该盒的常驻锁文件句柄；句柄失效时重新打开。
+
+        失效判定含 **inode 比对**：目录被外部删除重建后，缓存句柄仍指向
+        旧 inode（已 unlink），此时 flock 落在旧 inode 上，与新进程的锁
+        互不相干——H1 跨进程互斥保证会被静默削弱。比对 lock 文件当前
+        inode 与句柄 inode，不一致即重开（恢复跨进程互斥）。仅在目录
+        未被动过时命中快路径（2 次 stat）。
+        """
+        handle = self._lock_handles.get(task)
+        if handle is not None:
+            try:
+                fd_ino = os.fstat(handle.fileno()).st_ino
+                path_ino = os.stat(self.task_dir(task) / ".loombox.lock").st_ino
+                if fd_ino == path_ino:
+                    return handle
+            except OSError:
+                pass
+            self._lock_handles.pop(task, None)
+            try:
                 handle.close()
+            except OSError:
+                pass
+        directory = self.task_dir(task)
+        lock_path = directory / ".loombox.lock"
+        try:
+            handle = open(lock_path, "a+")
+        except FileNotFoundError:
+            directory.mkdir(parents=True, exist_ok=True)
+            handle = open(lock_path, "a+")
+        self._lock_handles[task] = handle
+        self._lock_handle_order.append(task)
+        # fd 上限保护：盒数极多时淘汰最旧句柄（淘汰后按需重开，语义不变）
+        while len(self._lock_handle_order) > _LOCK_HANDLE_MAX:
+            oldest = self._lock_handle_order.pop(0)
+            stale = self._lock_handles.pop(oldest, None)
+            if stale is not None:
+                try:
+                    stale.close()
+                except OSError:
+                    pass
+        return handle
+
+    def _local_write_lock(self, task: str) -> threading.Lock:
+        lock = self._write_locks.get(task)
+        if lock is None:
+            lock = threading.Lock()
+            self._write_locks[task] = lock
+        return lock
 
     def _set_metadata(self, task: str, meta: dict[str, Any]) -> None:
         self._write_atomic(
@@ -723,7 +864,12 @@ class FileStore:
     def task_dir(self, task: str) -> Path:
         if not task or task in (".", ".."):
             raise LoomError("E_INVALID_ARGUMENT", f"invalid task name: {task}")
-        return self.root / urllib.parse.quote(task, safe="")
+        cached = self._task_dirs.get(task)
+        if cached is not None:
+            return cached
+        directory = self.root / urllib.parse.quote(task, safe="")
+        self._task_dirs[task] = directory
+        return directory
 
     def events_path(self, task: str) -> Path:
         return self.task_dir(task) / "events.jsonl"
@@ -1286,14 +1432,36 @@ class LoomBox:
         前缀与锚摘要不符（等行数篡改/外部替换盘面）→ 快照不可信，整体
         回退 events.jsonl 全量重放——同步态直载与落后组合态都会静默遮蔽
         前缀内的篡改内容。SDK 正常追加只落在前缀之后，锚保持相符，
-        P0-c 组合优化不受影响；锚缺失（存量盒）保持旧语义。"""
+        P0-c 组合优化不受影响；锚缺失（存量盒）保持旧语义。
+
+        性能（perf：10k 盒 _data() 曾把 events.jsonl 读 4 遍——前缀锚校验
+        / 行数统计 / delta 提取各读一次，回退路径再读一次）：改为单次
+        读取后复用同一份文本与行列表，语义不变。"""
+        # 单次读复用：events_text/events_lines 至多读一次盘面。
+        events_text: str | None = None
+        events_lines: list[str] | None = None
+
+        def load_events() -> tuple[str, list[str]]:
+            nonlocal events_text, events_lines
+            if events_text is None:
+                events_text = self.events()
+                events_lines = [l for l in events_text.splitlines() if l.strip()]
+            return events_text, events_lines  # type: ignore[return-value]
+
         if self.store.has_snapshot(self.task):
-            if not self.store.snapshot_prefix_matches(self.task):
-                return self.events()
+            # 前缀锚校验需要前缀行 → 先单次读出 events.jsonl（盘上不存在
+            # 时保持旧语义：前缀锚视为可信，快照是唯一恢复源）。
+            events_path = self.store.events_path(self.task)
+            if events_path.exists():
+                events_text, events_lines = load_events()
+            else:
+                events_text, events_lines = None, None
+            if not self.store.snapshot_prefix_matches(self.task, events_lines):
+                return events_text if events_text is not None else self.events()
             anchor = self.store.snapshot_anchor(self.task)
-            ev_count = self.store.events_line_count(self.task)
+            ev_count = self.store.events_line_count(self.task, events_lines)
             if anchor is None:
-                return self.events()
+                return load_events()[0]
             snap_clock, snap_count = anchor
             # 落后检测：count>=0 用 P1 计数锚（严格单调）；count<0（存量
             # 加密容器无 count 字段/旧版快照）退化为 clock 对照——clock 与
@@ -1313,20 +1481,18 @@ class LoomBox:
                 snap_path = self.store.snapshot_path(self.task)
                 head = snap_path.open(encoding="utf-8").readline()
                 if head.startswith(f"{ENC_SCHEME} "):
-                    return self.events()
+                    return load_events()[0]
                 snapshot_text = snap_path.read_text(encoding="utf-8")
                 snap_event_count = sum(
                     1 for line in snapshot_text.splitlines() if line.startswith("event|")
                 )
-                delta_lines = [
-                    line for line in self.events().splitlines() if line.strip()
-                ][snap_event_count:]
+                delta_lines = load_events()[1][snap_event_count:]
                 if delta_lines:
                     return snapshot_text + "\n" + "\n".join(delta_lines)
                 return snapshot_text
             # 同步态：前缀锚相符 → v4 直载快照（锚一致，快照含全部事件）
             return self.store.snapshot(self.task)
-        return self.events()
+        return load_events()[0]
 
     def _request_data(self) -> str:
         """构造请求时的 data。

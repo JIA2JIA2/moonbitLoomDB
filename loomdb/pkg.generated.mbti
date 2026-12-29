@@ -52,7 +52,7 @@ pub fn hex_encode(Array[UInt32]) -> String
 
 pub fn hmac_sha256(Array[UInt32], Array[UInt32]) -> Array[UInt32]
 
-pub fn import_box(String, String, rebuild? : Bool) -> Result[Box, LoomError]
+pub fn import_box(String, String, rebuild? : Bool, warm? : Bool) -> Result[Box, LoomError]
 
 pub fn import_events(String, agent_id? : String, template? : String) -> Result[Box, LoomError]
 
