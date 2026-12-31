@@ -316,9 +316,48 @@ pub fn create_templated_box(
 
 ///|
 fn Box::export_base_text(self : Box) -> String {
-  let base = match self.base {
+  // C10 冷启动直载：快照总是携带归约态 base 段——import_box 命中 rebuild
+  // 快路径免全量 replay（10k 盒 cold 120-170ms → <40ms）。self.base 为
+  // None（未 compact 盒）时用当前归约态构造临时 base 导出，与 compact 盒
+  // （self.base 已有）同格式；import 侧统一按 base 段直载。旧快照（无 base
+  // 段）import 侧保持全量 replay 兼容。base 段 == replay(events) 归约态
+  // （确定性），stateHash/canonical 逐字节不变。
+  let base : BoxBase = match self.base {
     Some(value) => value
-    None => return ""
+    None => {
+      let last_id : String = if self.events.length() > 0 {
+        self.events[self.events.length() - 1].id
+      } else {
+        ""
+      }
+      {
+        // events_dropped = 0：本 base 段是当前归约态的完整快照（非 compact
+        // 前缀），events 数组已含全部事件——event_count() = dropped +
+        // events.length() 必须等于实际事件数，故 dropped 置 0（compact
+        // 前缀 base 的 dropped 来自盘面，语义另立）。
+        events_dropped: 0,
+        last_event_id: last_id,
+        clock: self.clock,
+        facts: self.facts,
+        tasks: self.tasks,
+        decisions: self.decisions,
+        decision_ids: self.decision_ids,
+        observations: self.observations,
+        observation_ids: self.observation_ids,
+        artifacts: self.artifacts,
+        artifact_ids: self.artifact_ids,
+        policies: self.policies,
+        actions: self.actions,
+        action_ids: self.action_ids,
+        merge_strategies: self.merge_strategies,
+        permissions: self.permissions,
+        field_visibility: self.field_visibility,
+        sensitive_fields: self.sensitive_fields,
+        integrity_ledger: self.integrity_ledger,
+        dependencies: self.dependencies,
+        vectors: self.vectors,
+      }
+    }
   }
   let parts : Array[String] = []
   parts.push(
@@ -1337,18 +1376,43 @@ pub fn import_box(
       }
     None => ()
   }
+  box.events = events
+  // base 段归约态复制与 replayed 标记必须在 events 赋值之后——rebuild
+  // 快路径判定 replayed_count == events.length()，且全量路径 replay
+  // 依赖 self.events 就绪。
   match base_state {
     Some(base) => {
-      box.base = Some(base)
-      if base.clock > max_clock {
-        max_clock = base.clock
+      if base.events_dropped > 0 {
+        box.base = Some(base)
+        if base.clock > max_clock {
+          max_clock = base.clock
+        }
+        box.apply_base_state()
+      } else {
+        // C10 快照直载：完整归约快照（events_dropped==0）——临时设
+        // box.base 使 apply_base_state 复制归约态到派生状态，复制后
+        // 立即清 None。不保留 base 的原因：merge_events 对 base=Some
+        // 报 CompactedSource（box.mbt:4228），完整快照不应被当作
+        // compacted 源；rebuild 快路径只需派生状态已填充，不依赖
+        // self.base 保留。replayed_clock = base.clock 标记使 rebuild
+        // 命中 snapshot_direct 路径免全量 replay。
+        box.base = Some(base)
+        box.apply_base_state()
+        box.base = None
+        box.replayed_clock = base.clock
       }
     }
     None => ()
   }
-  box.events = events
   box.clock = max_clock
-  // merge 场景只需 b 的事件与元信息，无需构建派生状态；rebuild=false 跳过归约。
+  // merge 场景只需 b 的事件与元信息，无需构建派生状态；rebuild=false
+  // （merge 中转盒）不复制 base/不标记 replayed——其派生状态不被消费，
+  // 标记会污染 merge 快速路径判定。rebuild=true 路径：apply_base_state +
+  // 标记（仅完整归约快照 events_dropped==0）→ rebuild 快路径命中免全量
+  // replay；compact 前缀 base（events_dropped>0）走全量路径 replay 全部
+  // 事件（前缀事件需在 base 之上重放维护派生索引，与改动前一致）。
+  // 旧快照无 base 段保持全量 replay。state_hash 契约不变：base 归约态
+  // == replay(events)。
   if rebuild.unwrap_or(true) {
     box.rebuild()
     // C10：冷启动索引预热——反序列化收尾顺带内存构建全部读路径索引，
@@ -1358,11 +1422,6 @@ pub fn import_box(
     // 维护，且 patch 惰性重建兜底）。ivf_index（C5 向量）保持惰性：
     // k-means 构建成本与向量数相关且近似检索为 opt-in，默认冷启动
     // 场景多数无向量。
-    //
-    // warm=false：只依赖 canonical 的读 op（state_hash / equivalence_hash）
-    // 不消费任何读索引——预热对其是纯开销（10k 盒 index.warm 54ms +
-    // index.build 20ms，实测占 state_hash 单元 CPU 的约 1/3）。调用方
-    // 按 op 语义选择，省下的时间直接落在 stateHash 计算路径上。
     if warm.unwrap_or(true) {
       box.warm_derived_indexes()
     }

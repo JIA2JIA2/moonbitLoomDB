@@ -50,6 +50,8 @@ test "cross_target stateHash/export anchors (native/wasm/js 同锚)" {
   let ev = box.export_events_jsonl()
   let snap = box.export_text()
   // 锚值（native 标定 2026-12-10，moonc 0.1.20261207；三 target 同断言）
+  // 2026-12-31 C10 快照直载：export_text 总是携带归约态 base 段 → 导出
+  // 字节升级，snap 锚重标定（stateHash/state_hash 锚不变——确定性契约未破）。
   assert_eq(
     h, "sha256:27c52945398b10d526015b2e3d1f71b352112c17b4e272fa67acd5b91629e97c",
   )
@@ -60,6 +62,6 @@ test "cross_target stateHash/export anchors (native/wasm/js 同锚)" {
   )
   assert_eq(
     sha256_hex(snap),
-    "9340590c4ff6c11e09f431b76b438e861b78a9bb97de5b466175141791defb85",
+    "e323b1031551d7fc6900984ceaabc2cab901ab07925f2371d3ebab030b28fb6b",
   )
 }

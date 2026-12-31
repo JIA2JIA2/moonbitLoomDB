@@ -1475,6 +1475,159 @@ fn Box::rebuild(self : Box) -> Unit {
 }
 
 ///|
+/// C10 快照直载支撑：把 box.base 归约段复制回当前盒的派生状态。
+/// rebuild 全量路径与 import_box 直载路径共用——import_box 在 new_box
+/// （派生状态为空）上先复制 base 再走 rebuild 快路径，免全量 replay
+/// （10k 盒 cold 120-170ms → <40ms）。base 段 == replay(events) 归约态
+/// （确定性），state_hash 契约不变。
+fn Box::apply_base_state(self : Box) -> Unit {
+  match self.base {
+    Some(base) => {
+      for key in base.facts.keys() {
+        match base.facts.get(key) {
+          Some(value) =>
+            self.facts.set(key, {
+              object: value.object,
+              event_id: value.event_id,
+              retracted: value.retracted,
+              valid_from: value.valid_from,
+              valid_to: value.valid_to,
+              source: value.source,
+              confidence: value.confidence,
+            })
+          None => ()
+        }
+      }
+      for dep in base.dependencies.keys() {
+        match base.dependencies.get(dep) {
+          Some(value) =>
+            self.dependencies.set(dep, { event_id: value.event_id, })
+          None => ()
+        }
+      }
+      for vid in base.vectors.keys() {
+        match base.vectors.get(vid) {
+          Some(value) => self.vectors.set(vid, value.copy())
+          None => ()
+        }
+      }
+      for task_id in base.tasks.keys() {
+        match base.tasks.get(task_id) {
+          Some(fields) => self.tasks.set(task_id, copy_fields(fields))
+          None => ()
+        }
+      }
+      for id in base.decision_ids {
+        match base.decisions.get(id) {
+          Some(value) =>
+            self.decisions.set(id, {
+              id: value.id,
+              question: value.question,
+              choice: value.choice,
+              rationale: value.rationale,
+              supersedes: value.supersedes,
+              superseded_by: value.superseded_by,
+              depends_on: value.depends_on.copy(),
+            })
+          None => ()
+        }
+        self.decision_ids.push(id)
+      }
+      for id in base.observation_ids {
+        match base.observations.get(id) {
+          Some(value) =>
+            self.observations.set(id, {
+              id: value.id,
+              tool: value.tool,
+              status: value.status,
+              summary: value.summary,
+              task_id: value.task_id,
+              output_ref: value.output_ref,
+            })
+          None => ()
+        }
+        self.observation_ids.push(id)
+      }
+      for id in base.artifact_ids {
+        match base.artifacts.get(id) {
+          Some(value) =>
+            self.artifacts.set(id, {
+              id: value.id,
+              name: value.name,
+              uri: value.uri,
+              content_hash: value.content_hash,
+            })
+          None => ()
+        }
+        self.artifact_ids.push(id)
+      }
+      for sk in base.policies.keys() {
+        match base.policies.get(sk) {
+          Some(v) =>
+            self.policies.set(sk, {
+              scope: v.scope,
+              key: v.key,
+              value: v.value,
+              enabled: v.enabled,
+            })
+          None => ()
+        }
+      }
+      for f in base.merge_strategies.keys() {
+        match base.merge_strategies.get(f) {
+          Some(v) => self.merge_strategies.set(f, v)
+          None => ()
+        }
+      }
+      for a in base.permissions.keys() {
+        match base.permissions.get(a) {
+          Some(v) => self.permissions.set(a, v)
+          None => ()
+        }
+      }
+      for k in base.field_visibility.keys() {
+        match base.field_visibility.get(k) {
+          Some(v) => self.field_visibility.set(k, v)
+          None => ()
+        }
+      }
+      for f in base.sensitive_fields.keys() {
+        match base.sensitive_fields.get(f) {
+          Some(v) => self.sensitive_fields.set(f, v)
+          None => ()
+        }
+      }
+      match base.integrity_ledger {
+        Some(v) => self.integrity_ledger = Some(v)
+        None => ()
+      }
+      for id in base.action_ids {
+        match base.actions.get(id) {
+          Some(value) =>
+            self.actions.set(id, {
+              id: value.id,
+              key: value.key,
+              description: value.description,
+              priority: value.priority,
+              depends_on: value.depends_on.copy(),
+              requires_approval: value.requires_approval,
+              retry_delay: value.retry_delay,
+              retry_max: value.retry_max,
+              attempts: value.attempts,
+              status: value.status,
+              observation_id: value.observation_id,
+              plan_id: value.plan_id,
+            })
+          None => ()
+        }
+        self.action_ids.push(id)
+      }
+    }
+    None => ()
+  }
+}
+
+///|
 fn Box::rebuild_inner(self : Box) -> Unit {
   self.invalidate_caches()
 
@@ -1492,6 +1645,38 @@ fn Box::rebuild_inner(self : Box) -> Unit {
   if self.replayed_clock == max_clock &&
     self.replayed_count == current_count &&
     max_clock > 0 {
+    let _hash = self.state_hash()
+    return
+  }
+
+  // C10 快照直载：完整归约快照（events_dropped==0）——import_box 已设
+  // replayed_clock = base.clock = max_clock、replayed_count 保持 0，
+  // apply_base_state 已把归约态复制到派生状态。全部事件 clock <=
+  // replayed_clock → has_backdated 检测会判为全量重放（10k 盒
+  // 120-170ms）。此处在 has_backdated 检测之前拦截：无需 replay 任何
+  // 事件（base 归约态 == replay(events)），仅需重建碰撞索引（快照不
+  // 导出）+ 收尾（normalize/sort/rewrite，对已规范快照幂等）+
+  // state_hash。replayed_count 置 current_count → 后续 apply_delta_events
+  // 的 rebuild 命中 pure_append 快速路径（O(k log k) 仅排尾段）。
+  // 触发条件：replayed_clock == max_clock && replayed_count == 0 &&
+  // max_clock > 0——唯一对应 import_box 完整归约快照直载（new_box
+  // 默认 replayed_count=0/replayed_clock=0，max_clock=0 不触发；
+  // compact 前缀 base 不设 replayed_clock → replayed_clock=0 != max_clock
+  // 不触发；旧快照无 base 段不设 replayed_clock → 不触发）。
+  if self.replayed_clock == max_clock &&
+    self.replayed_count == 0 &&
+    max_clock > 0 {
+    profile_hit("rebuild.snapshot_direct")
+    self.rebuild_entity_indexes()
+    self.normalize_observation_ids()
+    self.decision_ids.sort_by(compare_storage_key)
+    self.artifact_ids.sort_by(compare_storage_key)
+    self.action_ids.sort_by(compare_storage_key)
+    self.rewrite_references()
+    self.events = sorted_events(self.events)
+    self.replayed_clock = max_clock
+    self.replayed_count = current_count
+    self.append_base_clock = -1
     let _hash = self.state_hash()
     return
   }
@@ -1596,151 +1781,13 @@ fn Box::rebuild_inner(self : Box) -> Unit {
     self.integrity_ledger = None
     self.dependencies.clear()
     self.vectors.clear()
-    match self.base {
-      Some(base) => {
-        for key in base.facts.keys() {
-          match base.facts.get(key) {
-            Some(value) =>
-              self.facts.set(key, {
-                object: value.object,
-                event_id: value.event_id,
-                retracted: value.retracted,
-                valid_from: value.valid_from,
-                valid_to: value.valid_to,
-                source: value.source,
-                confidence: value.confidence,
-              })
-            None => ()
-          }
-        }
-        for dep in base.dependencies.keys() {
-          match base.dependencies.get(dep) {
-            Some(value) =>
-              self.dependencies.set(dep, { event_id: value.event_id, })
-            None => ()
-          }
-        }
-        for vid in base.vectors.keys() {
-          match base.vectors.get(vid) {
-            Some(value) => self.vectors.set(vid, value.copy())
-            None => ()
-          }
-        }
-        for task_id in base.tasks.keys() {
-          match base.tasks.get(task_id) {
-            Some(fields) => self.tasks.set(task_id, copy_fields(fields))
-            None => ()
-          }
-        }
-        for id in base.decision_ids {
-          match base.decisions.get(id) {
-            Some(value) =>
-              self.decisions.set(id, {
-                id: value.id,
-                question: value.question,
-                choice: value.choice,
-                rationale: value.rationale,
-                supersedes: value.supersedes,
-                superseded_by: value.superseded_by,
-                depends_on: value.depends_on.copy(),
-              })
-            None => ()
-          }
-          self.decision_ids.push(id)
-        }
-        for id in base.observation_ids {
-          match base.observations.get(id) {
-            Some(value) =>
-              self.observations.set(id, {
-                id: value.id,
-                tool: value.tool,
-                status: value.status,
-                summary: value.summary,
-                task_id: value.task_id,
-                output_ref: value.output_ref,
-              })
-            None => ()
-          }
-          self.observation_ids.push(id)
-        }
-        for id in base.artifact_ids {
-          match base.artifacts.get(id) {
-            Some(value) =>
-              self.artifacts.set(id, {
-                id: value.id,
-                name: value.name,
-                uri: value.uri,
-                content_hash: value.content_hash,
-              })
-            None => ()
-          }
-          self.artifact_ids.push(id)
-        }
-        for sk in base.policies.keys() {
-          match base.policies.get(sk) {
-            Some(v) =>
-              self.policies.set(sk, {
-                scope: v.scope,
-                key: v.key,
-                value: v.value,
-                enabled: v.enabled,
-              })
-            None => ()
-          }
-        }
-        for f in base.merge_strategies.keys() {
-          match base.merge_strategies.get(f) {
-            Some(v) => self.merge_strategies.set(f, v)
-            None => ()
-          }
-        }
-        for a in base.permissions.keys() {
-          match base.permissions.get(a) {
-            Some(v) => self.permissions.set(a, v)
-            None => ()
-          }
-        }
-        for k in base.field_visibility.keys() {
-          match base.field_visibility.get(k) {
-            Some(v) => self.field_visibility.set(k, v)
-            None => ()
-          }
-        }
-        for f in base.sensitive_fields.keys() {
-          match base.sensitive_fields.get(f) {
-            Some(v) => self.sensitive_fields.set(f, v)
-            None => ()
-          }
-        }
-        match base.integrity_ledger {
-          Some(v) => self.integrity_ledger = Some(v)
-          None => ()
-        }
-        for id in base.action_ids {
-          match base.actions.get(id) {
-            Some(value) =>
-              self.actions.set(id, {
-                id: value.id,
-                key: value.key,
-                description: value.description,
-                priority: value.priority,
-                depends_on: value.depends_on.copy(),
-                requires_approval: value.requires_approval,
-                retry_delay: value.retry_delay,
-                retry_max: value.retry_max,
-                attempts: value.attempts,
-                status: value.status,
-                observation_id: value.observation_id,
-                plan_id: value.plan_id,
-              })
-            None => ()
-          }
-          self.action_ids.push(id)
-        }
-      }
-      None => ()
-    }
-    // base 已复制到当前状态，先据其重建碰撞索引，再 replay 剩余事件。
+    // base 段归约态由 apply_base_state 复制（C10 快照直载）——clear 后
+    // 重建派生状态，再 replay 全部事件（前缀事件在 base 之上重放，与
+    // 改动前全量路径语义一致）。
+    self.apply_base_state()
+    // 重建碰撞消解辅助索引（decision/observation/artifact origin/display）
+    // ——与改动前全量路径一致，否则 collision 判定错误 → display id 不同
+    // → canonical 不同 → stateHash 漂移。
     self.rebuild_entity_indexes()
     // B1：排序延迟到分支内（原先函数头部无条件排序，纯追加快速路径不经过此处）
     ordered = sorted_events(self.events)

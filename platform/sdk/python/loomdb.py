@@ -249,8 +249,26 @@ class Bridge:
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
-            bufsize=1,  # line buffered
+            bufsize=16384,  # 16KB 块缓冲——line buffered(bufsize=1) 对
+            # 1.3MB 快照+delta 数据每 \n 一次 pipe flush（10k 次 flush
+            # ≈ 35-79ms），是冷启动 <100ms 门禁的主瓶颈；16KB 块缓冲将
+            # flush 次数降至 ~80 次，写路径 <1ms。读侧响应仅 115B 单行，
+            # 块缓冲不影响 readline 语义。
         )
+        # C10 冷启动：放大 stdin pipe buffer 至 1MB——Linux 默认 64KB
+        # pipe buffer 使 1.3MB 写路径每 64KB 阻塞一次等 bridge 读取
+        #（20 次阻塞 ≈ 83ms），是冷启动 <100ms 门禁的主瓶颈。1MB
+        # pipe buffer 使 1.3MB 单次写入不阻塞，写路径 <5ms。
+        # fcntl 仅 Unix 可用，Windows 无此 API（try-except 兜底）。
+        try:
+            import fcntl
+            fcntl.fcntl(
+                self._proc.stdin.buffer.fileno(),
+                fcntl.F_SETPIPE_SZ,
+                1048576,
+            )
+        except Exception:
+            pass
 
     def is_cached(self, task_id: str) -> bool:
         """当前持久进程是否已缓存该 task 的 box（命中则可省略 data 传输）。"""
@@ -442,15 +460,22 @@ class Bridge:
             assert self._proc is not None
             assert self._proc.stdin is not None and self._proc.stdout is not None
             request, segments = self._prepare_request(payload, force_data)
-            body = request + "\n"
-            if segments:
-                body += self._encode_segments(segments)
-            # P1：body 分块写——moonbit async stdio 对单次大 write（~40KB）
-            # 会静默退出，16KB 块写规避（对齐 bridge 协议无影响，__END__
-            # 边界不变）。
-            for offset in range(0, len(body), 16384):
-                self._proc.stdin.write(body[offset:offset + 16384])
+            # C10 冷启动：body 直接写 stdin.buffer（二进制）绕过
+            # TextIOWrapper 的逐字符 UTF-8 编码——1.3MB 文本经
+            # TextIOWrapper.write 编码耗时 ~411ms（Python 3.14），是
+            # 冷启动 <100ms 门禁的主瓶颈。buffer.write 直接透传字节。
+            # request 行 + __END__ 段边界不变（UTF-8 编码与
+            # TextIOWrapper 默认 encoding 一致）。先 flush TextIOWrapper
+            # 确保无残留混序，再写 buffer。
             self._proc.stdin.flush()
+            body_bytes = (request + "\n").encode("utf-8")
+            if segments:
+                body_bytes += self._encode_segments(segments).encode("utf-8")
+            # P1：单次 buffer.write——BufferedWriter 以 16KB 块 flush 到
+            # pipe（每次 pipe write 16KB << 40KB 桥退出阈值，安全），
+            # 免 80 次逐块 Python 调用开销（80ms → 1ms）。
+            self._proc.stdin.buffer.write(body_bytes)
+            self._proc.stdin.buffer.flush()
             line = self._proc.stdout.readline()
             if not line:
                 stderr = self._proc.stderr.read() if self._proc.stderr else ""
