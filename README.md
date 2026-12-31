@@ -14,7 +14,7 @@ curl -fsSL https://cli.moonbitlang.com/install/unix.sh | bash
 
 # 编译 & 跑测试
 git clone <repo-url> moonbitLoomDB && cd moonbitLoomDB
-moon test -p loomdb           # 350 单元测试全过
+moon test -p loomdb           # 575 单元测试全过
 bash scripts/build_wasm.sh    # → dist/loomdb.wasm + dist/loombox-bridge.wasm（含 moonrun 运行冒烟）
 bash scripts/build_wasm.sh --gc  # 追加 wasm-gc release 产物 dist/loombox-bridge-gc.wasm（link -O0 绕过工具链 ICE，见下）
 bash scripts/build_bridge.sh  # → dist/loombox-bridge（native bridge）
@@ -22,8 +22,8 @@ python3 scripts/platform_smoke.py  # CLI + Python SDK 端到端
 python3 scripts/multi_agent_demo.py  # 3 场景 23 断言（跨 taskId merge + fork 幂等）
 python3 scripts/two_agent_test.py  # 两个 Agent 并发操作（9 断言 · pytest 友好）
 sh scripts/run_mcp_test.sh  # MCP 协议级回归（18 用例 · 真实 bridge 后端）
-sh scripts/run_js_test.sh   # JS 侧运行时回归（25 用例 · wasm ABI + SDK + IndexedDB）
-sh scripts/run_all_tests.sh # 聚合入口：一条命令跑完核心 + 十一套平台链（--skip-core 可跳过 moon test）
+sh scripts/run_js_test.sh   # JS 侧运行时回归（31 用例 · wasm ABI + SDK + IndexedDB）
+sh scripts/run_all_tests.sh # 聚合入口：一条命令跑完核心 + 33 条平台链（--skip-core 可跳过 moon test）
 python3 scripts/benchmark.py       # 性能 benchmark（200 facts · 12-57× 提升）
 bash scripts/loombridge.sh start  # 后台 daemon 化 bridge（可选，Python SDK 已内置 persistent）
 
@@ -89,7 +89,7 @@ python3 platform/cli/loombox.py causal bugfix-101
 ### 一键全场景演示
 
 ```bash
-bash scripts/demo.sh    # 多 Agent 协作 + 加密协作，自动清理临时数据
+bash scripts/demo.sh    # 多 Agent 协作 + 加密协作（数据留在 .loombox_demo，结束打印清理命令）
 ```
 
 ---
@@ -682,7 +682,7 @@ bash scripts/build_wasm.sh --gc
 ## 测试与验收
 
 ```
-moon test -p loomdb              # 374 tests · 全过零警告（含 RFC 向量/加密格式/倒排检索/计数锚回归）
+moon test -p loomdb              # 575 tests · 全过零警告（含 RFC 向量/加密格式/倒排检索/计数锚回归）
 python3 scripts/platform_smoke.py  # CLI + Python SDK + bridge
 python3 scripts/encrypt_box_test.py  # 存储加密端到端（CLI/SDK/转换/错 key/fork/互操作）
 python3 scripts/p0_acceptance.py  # P0 三指标验收：10k 冷启动 <100ms / 写放大 / 断电一致
@@ -693,7 +693,7 @@ python3 -m pytest scripts/two_agent_test.py -v -s  # 也能用 pytest 跑
 python3 scripts/benchmark.py      # 200 facts · persistent vs one-shot 性能对比（12-57× 提升）
 bash scripts/build_wasm.sh       # wasm 编译 + selftest + bridge moonrun 冒烟 + gzip ≤ 500KB
 bash scripts/build_wasm.sh --gc  # 追加 wasm-gc release 产物（两段式，link -O0）
-sh scripts/run_all_tests.sh      # 聚合入口：核心 + 十一套平台链一条命令跑完（12/12 全绿）
+sh scripts/run_all_tests.sh      # 聚合入口：核心 + 33 条平台链一条命令跑完（34 套件）
 ```
 
 按 **LoomDB 需求清单 v1.0**（本地评审文件，未随仓库分发）的 **103 项需求**全部「已验收」，覆盖 M0 内核 → M1 记忆闭环 → M2 解释回溯 → M3 协作行动 → M4 检索安全接入五个里程碑。现行需求范围基准见 [`docs/requirements-v1.7.md`](docs/requirements-v1.7.md)——v1.6 曾把 `encryptBox` 列为「暂不做」，已被 0.4.0 实际交付推翻，v1.7 将超范围交付全部纳入基线。
@@ -767,7 +767,7 @@ moonbitLoomDB/
 ├── scripts/                # 构建 & 冒烟 & 演示 & 集成测试 & benchmark
 │   ├── build_wasm.sh
 │   ├── build_bridge.sh
-│   ├── run_all_tests.sh    # 聚合验证入口：核心 + 十一套平台链一条命令（bridge 缺失自动重建）
+│   ├── run_all_tests.sh    # 聚合验证入口：核心 + 33 条平台链一条命令（bridge 缺失自动重建）
 │   ├── run_mcp_test.sh
 │   ├── run_js_test.sh
 │   ├── platform_smoke.py

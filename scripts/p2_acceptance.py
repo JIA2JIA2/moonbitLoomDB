@@ -149,7 +149,7 @@ def main() -> int:
                 results.append((label, f"FAIL {exc}"))
         # wasm（moonrun 跑 dist/loomdb.wasm 的 selftest——core 行为一致代表）
         wasm_ok = os.path.exists(BRIDGE_WASM)
-        wasm_note = "dist/loomdb.wasm 存在（moonrun smoke 已入 build_wasm.sh 主链）" if wasm_ok else "缺失"
+        wasm_note = "dist/loomdb.wasm 存在（moonrun smoke 已入 build_wasm.sh 主链）" if wasm_ok else "缺失（先跑 bash scripts/build_wasm.sh）"
         unique_hashes = {h for _, h in results if not str(h).startswith("FAIL")}
         ok_four = len(unique_hashes) == 1 and wasm_ok
         for label, hash_value in results:

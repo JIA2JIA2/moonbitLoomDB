@@ -89,11 +89,13 @@ run_suite "sync hub http probe" bash scripts/sync_hub_http_probe.sh
 # Phase 3 自动化同步 daemon：双 daemon 收敛/反向/hash 一致——冻结回归修复
 # （invalidate→reload 通道）后时序窗口依赖已消除（daemon 首轮标志轮询）
 run_suite "sync watch probe" bash scripts/sync_watch_probe.sh
-run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 # 跨 target 差分：同一输入 native/wasm(MVP) 桥进程逐字节比对 + 内核级
 # wbtest 锚三 target（cross_target_wbtest.mbt 经 moon test --target wasm/js，
 # 由 moon test 全量覆盖）。wasm 产物现场构建（build_wasm.sh 含冒烟）。
+# 必须排 p2 之前：p2 指标 4 检查 dist/loomdb.wasm 存在性，冷启动时 wasm
+# 在本套件首次产出；排后面会让 p2 在聚合链中恒 FAIL（单独跑则 PASS）。
 run_suite "cross-target probe" bash -c 'sh scripts/build_wasm.sh >/dev/null 2>&1 && python3 scripts/cross_target_probe.py'
+run_suite "p2 acceptance" python3 scripts/p2_acceptance.py
 # P1-b 跨盒查询：filter/limit 下推 + BoxCache 接入（cache-hit 省略全量
 # data 拉取）+ 多实例 fresh 自愈（mtime 检测→invalidate→reload）
 run_suite "query_across probe" python3 scripts/query_across_probe.py
